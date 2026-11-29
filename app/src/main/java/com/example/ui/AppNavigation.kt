@@ -1,0 +1,694 @@
+package com.example.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.data.model.LiveRoomType
+import com.example.data.model.MemberDirectoryProfile
+import com.example.data.model.UserAccount
+import com.example.data.repository.AccountStreamState
+import com.example.ui.components.GiftPickerSheet
+import com.example.ui.components.HirayaBottomNavBar
+import com.example.ui.components.HirayaGradientButton
+import com.example.ui.components.HirayaMainTab
+import com.example.ui.components.HirayaNavRail
+import com.example.ui.components.HirayaTopBar
+import com.example.ui.components.MemberProfileBottomSheet
+import com.example.ui.components.MinimizedRoomPipBar
+import com.example.ui.components.NotificationCenterSheet
+import com.example.ui.components.ReportDialog
+import com.example.ui.components.SearchOverlayDialog
+import com.example.ui.components.StatusBanner
+import com.example.ui.screens.AdminDashboardScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.ChatsScreen
+import com.example.ui.screens.CompleteProfileScreen
+import com.example.ui.screens.DiscoveryHomeScreen
+import com.example.ui.screens.EventsMissionsScreen
+import com.example.ui.screens.FamilyGovernanceScreen
+import com.example.ui.screens.LiveSetupStudioScreen
+import com.example.ui.screens.LiveStageScreen
+import com.example.ui.screens.MediaFeedScreen
+import com.example.ui.screens.PartyRoomsScreen
+import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WalletScreen
+import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaTextSecondary
+import com.example.ui.theme.HirayaViolet
+import com.example.ui.theme.HirayaVoid
+import kotlinx.serialization.Serializable
+
+@Serializable
+object HomeRoute
+
+@Serializable
+data class LiveSetupRoute(val roomType: String = "standard_live")
+
+@Serializable
+data class LiveStageRoute(val roomId: String)
+
+@Serializable
+object WalletRoute
+
+@Serializable
+object EventsRoute
+
+@Serializable
+object FamilyRoute
+
+@Serializable
+object SettingsRoute
+
+@Serializable
+object AdminRoute
+
+@Composable
+fun HirayaAppRoot(viewModel: MainViewModel) {
+    val context = LocalContext.current
+    val accountState by viewModel.accountState.collectAsStateWithLifecycle()
+    val isSigningIn by viewModel.isSigningIn.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
+
+    when (val state = accountState) {
+        AccountStreamState.Loading -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(HirayaVoid),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = HirayaViolet)
+            }
+        }
+
+        AccountStreamState.Unauthenticated -> {
+            AuthScreen(
+                isSigningIn = isSigningIn,
+                statusMessage = statusMessage,
+                statusIsError = statusIsError,
+                onDismissBanner = viewModel::clearBanner,
+                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) }
+            )
+        }
+
+        is AccountStreamState.NeedsProfile -> {
+            CompleteProfileScreen(
+                firebaseUser = state.firebaseUser,
+                isBusy = isBusy,
+                statusMessage = statusMessage,
+                statusIsError = statusIsError,
+                onDismissBanner = viewModel::clearBanner,
+                onSubmitProfile = viewModel::completeProfile,
+                onSignOut = viewModel::signOut
+            )
+        }
+
+        is AccountStreamState.Error -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(HirayaVoid)
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.widthIn(max = 420.dp)
+                ) {
+                    Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaGold))
+                    Text(
+                        text = state.message,
+                        style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                    HirayaGradientButton(
+                        text = "Sign Out & Retry",
+                        onClick = viewModel::signOut,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        is AccountStreamState.Ready -> {
+            key(state.account.uid) {
+                AuthenticatedAppShell(
+                    account = state.account,
+                    viewModel = viewModel
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthenticatedAppShell(
+    account: UserAccount,
+    viewModel: MainViewModel
+) {
+    val navController = rememberNavController()
+    val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
+    val discoveryTab by viewModel.discoveryTab.collectAsStateWithLifecycle()
+    val discoveryCategory by viewModel.discoveryCategory.collectAsStateWithLifecycle()
+    val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
+    val selectedCity by viewModel.selectedCity.collectAsStateWithLifecycle()
+
+    val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
+    val members by viewModel.members.collectAsStateWithLifecycle()
+    val follows by viewModel.follows.collectAsStateWithLifecycle()
+    val events by viewModel.events.collectAsStateWithLifecycle()
+    val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
+    val leadershipRoster by viewModel.leadershipRoster.collectAsStateWithLifecycle()
+
+    val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
+    val postComments by viewModel.postComments.collectAsStateWithLifecycle()
+    val selectedPostForComments by viewModel.selectedPostForComments.collectAsStateWithLifecycle()
+    val groupMessages by viewModel.groupMessages.collectAsStateWithLifecycle()
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
+    val directMessages by viewModel.directMessages.collectAsStateWithLifecycle()
+    val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
+
+    val wallet by viewModel.wallet.collectAsStateWithLifecycle()
+    val walletTransactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
+    val rechargeOrders by viewModel.rechargeOrders.collectAsStateWithLifecycle()
+    val withdrawalRequests by viewModel.withdrawalRequests.collectAsStateWithLifecycle()
+    val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
+    val userMissions by viewModel.userMissions.collectAsStateWithLifecycle()
+    val watchMinutesToday by viewModel.watchMinutesToday.collectAsStateWithLifecycle()
+
+    val reports by viewModel.reports.collectAsStateWithLifecycle()
+    val moderationQueue by viewModel.moderationQueue.collectAsStateWithLifecycle()
+    val userWarnings by viewModel.userWarnings.collectAsStateWithLifecycle()
+    val reportAppeals by viewModel.reportAppeals.collectAsStateWithLifecycle()
+    val platformSettings by viewModel.platformSettings.collectAsStateWithLifecycle()
+
+    val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
+    val minimizedRoomId by viewModel.minimizedRoomId.collectAsStateWithLifecycle()
+    val activeRoomSeats by viewModel.activeRoomSeats.collectAsStateWithLifecycle()
+    val activeRoomViewers by viewModel.activeRoomViewers.collectAsStateWithLifecycle()
+    val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
+    val activeRoomSeatRequests by viewModel.activeRoomSeatRequests.collectAsStateWithLifecycle()
+    val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
+
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
+
+    val diamondPackages by viewModel.diamondPackages.collectAsStateWithLifecycle()
+    val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
+    val isSearchingYoutube by viewModel.isSearchingYoutube.collectAsStateWithLifecycle()
+
+    val liveKitStatus by viewModel.liveKitController.status.collectAsStateWithLifecycle()
+    val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
+    val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
+    val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    LaunchedEffect(account.uid) {
+        viewModel.refreshWatchMinutes()
+        val hasPushPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        viewModel.syncFcmTokenOnLaunch(hasPushPerm)
+    }
+
+    var showSearch by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
+    var inspectedMember by remember { mutableStateOf<MemberDirectoryProfile?>(null) }
+    var giftTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // uid to name
+    var reportTarget by remember { mutableStateOf<Triple<String, String, Pair<String, String>>?>(null) }
+    // Triple(targetUid, targetLabel, targetType to targetId)
+
+    val unreadNotifications = remember(notifications) { notifications.count { !it.read } }
+    val unreadChats = remember(conversations, account.uid) {
+        conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
+    }
+    val minimizedRoom = remember(liveRooms, minimizedRoomId) {
+        if (minimizedRoomId.isNullOrBlank()) null
+        else liveRooms.firstOrNull { it.id == minimizedRoomId }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = navController,
+            startDestination = HomeRoute
+        ) {
+            composable<HomeRoute> {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val useRail = maxWidth >= 600.dp
+
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (useRail) {
+                            HirayaNavRail(
+                                activeTab = activeTab,
+                                unreadChatsCount = unreadChats,
+                                onSelectTab = viewModel::selectTab
+                            )
+                        }
+
+                        Scaffold(
+                            containerColor = HirayaVoid,
+                            topBar = {
+                                Column {
+                                    HirayaTopBar(
+                                        diamonds = wallet.diamondBalance,
+                                        unreadNotifications = unreadNotifications,
+                                        onOpenSearch = { showSearch = true },
+                                        onOpenNotifications = { showNotifications = true },
+                                        onOpenWallet = { navController.navigate(WalletRoute) }
+                                    )
+                                    StatusBanner(
+                                        message = statusMessage,
+                                        isError = statusIsError,
+                                        onDismiss = viewModel::clearBanner,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                    if (minimizedRoom != null) {
+                                        MinimizedRoomPipBar(
+                                            room = minimizedRoom,
+                                            onRestore = {
+                                                viewModel.restoreMinimizedRoom()
+                                                navController.navigate(LiveStageRoute(minimizedRoom.id))
+                                            },
+                                            onClose = viewModel::leaveActiveOrMinimizedRoom
+                                        )
+                                    }
+                                }
+                            },
+                            bottomBar = {
+                                if (!useRail) {
+                                    HirayaBottomNavBar(
+                                        activeTab = activeTab,
+                                        unreadChatsCount = unreadChats,
+                                        onSelectTab = viewModel::selectTab
+                                    )
+                                }
+                            }
+                        ) { innerPadding ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding)
+                            ) {
+                                when (activeTab) {
+                                    HirayaMainTab.LIVE -> DiscoveryHomeScreen(
+                                        account = account,
+                                        activeTab = discoveryTab,
+                                        activeCategory = discoveryCategory,
+                                        selectedCountry = selectedCountry,
+                                        selectedCity = selectedCity,
+                                        liveRooms = liveRooms,
+                                        members = members,
+                                        follows = follows,
+                                        events = events,
+                                        pkBattles = pkBattles,
+                                        onSelectTab = viewModel::selectDiscoveryTab,
+                                        onSelectCategory = viewModel::selectDiscoveryCategory,
+                                        onSelectCountry = viewModel::selectCountry,
+                                        onSelectCity = viewModel::selectCity,
+                                        onDetectGpsLocation = viewModel::detectCurrentCity,
+                                        onEnterRoom = { room ->
+                                            viewModel.enterRoom(room.id)
+                                            navController.navigate(LiveStageRoute(room.id))
+                                        },
+                                        onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
+                                        onOpenMemberProfile = { inspectedMember = it },
+                                        onOpenEvents = { navController.navigate(EventsRoute) },
+                                        onOpenFamilyDirectory = { navController.navigate(FamilyRoute) }
+                                    )
+
+                                    HirayaMainTab.PARTY -> PartyRoomsScreen(
+                                        liveRooms = liveRooms,
+                                        onEnterRoom = { room ->
+                                            viewModel.enterRoom(room.id)
+                                            navController.navigate(LiveStageRoute(room.id))
+                                        },
+                                        onStartPartyRoom = { t ->
+                                            navController.navigate(LiveSetupRoute(t.value))
+                                        }
+                                    )
+
+                                    HirayaMainTab.FEED -> MediaFeedScreen(
+                                        account = account,
+                                        posts = mediaPosts,
+                                        announcements = announcements,
+                                        selectedPostIdForComments = selectedPostForComments,
+                                        comments = postComments,
+                                        isBusy = isBusy,
+                                        onPublishPost = viewModel::createMediaPostWithAiCheck,
+                                        onToggleReaction = viewModel::toggleMediaReaction,
+                                        onOpenComments = viewModel::openPostComments,
+                                        onAddComment = viewModel::addMediaComment,
+                                        onDeletePost = viewModel::deleteMediaPost,
+                                        onGiftAuthor = { uid, name -> giftTarget = uid to name },
+                                        onReportPost = { post ->
+                                            reportTarget = Triple(
+                                                post.authorUid,
+                                                post.authorDisplayName,
+                                                "post" to post.id
+                                            )
+                                        }
+                                    )
+
+                                    HirayaMainTab.CHATS -> ChatsScreen(
+                                        account = account,
+                                        groupMessages = groupMessages,
+                                        conversations = conversations,
+                                        selectedConversationId = selectedConversationId,
+                                        directMessages = directMessages,
+                                        members = members,
+                                        isBusy = isBusy,
+                                        onSendGroupMessage = viewModel::sendGroupMessage,
+                                        onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
+                                        onSelectConversation = viewModel::selectConversation,
+                                        onOpenConversationWithMember = viewModel::openConversationWithMember,
+                                        onSendDirectMessage = viewModel::sendDirectMessage
+                                    )
+
+                                    HirayaMainTab.ME -> ProfileScreen(
+                                        account = account,
+                                        wallet = wallet,
+                                        follows = follows,
+                                        myPosts = mediaPosts.filter { it.authorUid == account.uid },
+                                        myRooms = liveRooms.filter { it.hostUid == account.uid },
+                                        myGifts = giftTransactions.filter {
+                                            it.receiverUid == account.uid || it.senderUid == account.uid
+                                        },
+                                        onOpenWallet = { navController.navigate(WalletRoute) },
+                                        onOpenEvents = { navController.navigate(EventsRoute) },
+                                        onOpenFamily = { navController.navigate(FamilyRoute) },
+                                        onOpenSettings = { navController.navigate(SettingsRoute) },
+                                        onOpenAdmin = { navController.navigate(AdminRoute) },
+                                        onEnterRoom = { room ->
+                                            viewModel.enterRoom(room.id)
+                                            navController.navigate(LiveStageRoute(room.id))
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            composable<LiveSetupRoute> { entry ->
+                val args = entry.toRoute<LiveSetupRoute>()
+                val initialType = LiveRoomType.fromString(args.roomType)
+                LiveSetupStudioScreen(
+                    account = account,
+                    initialRoomType = initialType,
+                    isBusy = isBusy,
+                    onBack = { navController.popBackStack() },
+                    onGoLive = { title, type, maxSeats, access, category, coverUri, setup ->
+                        viewModel.createLiveRoom(
+                            title = title,
+                            roomType = type,
+                            maxSeats = maxSeats,
+                            accessMode = access,
+                            category = category,
+                            coverUri = coverUri,
+                            setupConfig = setup
+                        ) { roomId ->
+                            navController.popBackStack()
+                            navController.navigate(LiveStageRoute(roomId))
+                        }
+                    }
+                )
+            }
+
+            composable<LiveStageRoute> { entry ->
+                val args = entry.toRoute<LiveStageRoute>()
+                LaunchedEffect(args.roomId) {
+                    if (activeRoom?.id != args.roomId) {
+                        viewModel.enterRoom(args.roomId)
+                    }
+                }
+                val room = activeRoom ?: liveRooms.firstOrNull { it.id == args.roomId }
+                if (room == null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(HirayaVoid),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("This live room has ended.", style = MaterialTheme.typography.titleMedium)
+                            HirayaGradientButton(
+                                text = "Return to Discovery",
+                                onClick = {
+                                    viewModel.leaveActiveOrMinimizedRoom()
+                                    navController.popBackStack()
+                                },
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    LiveStageScreen(
+                        room = room,
+                        account = account,
+                        seats = activeRoomSeats,
+                        viewers = activeRoomViewers,
+                        messages = activeRoomMessages,
+                        seatRequests = activeRoomSeatRequests,
+                        dailyTask = activeRoomDailyTask,
+                        otherLiveRooms = liveRooms,
+                        pkBattles = pkBattles,
+                        walletBalance = wallet.diamondBalance,
+                        liveKitStatus = liveKitStatus,
+                        liveKitMessage = liveKitMessage,
+                        liveKitTracks = liveKitTracks,
+                        activeSpeakerUids = activeSpeakerUids,
+                        youtubeResults = youtubeResults,
+                        isSearchingYoutube = isSearchingYoutube,
+                        onInitLiveKitRenderer = viewModel.liveKitController::initRenderer,
+                        onConnectLiveKit = viewModel::connectLiveKitForRoom,
+                        onSyncLiveKitControls = viewModel::syncLiveKitControls,
+                        onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,
+                        onSearchYouTube = viewModel::searchYouTubeVideos,
+                        onStartYouTube = viewModel::startRoomYouTubeVideo,
+                        onStopYouTube = viewModel::stopRoomYouTubeVideo,
+                        onMinimize = {
+                            viewModel.minimizeRoom()
+                            navController.popBackStack()
+                        },
+                        onLeave = {
+                            viewModel.leaveActiveOrMinimizedRoom()
+                            navController.popBackStack()
+                        },
+                        onEndRoom = { id ->
+                            viewModel.endLiveRoom(id)
+                            navController.popBackStack()
+                        },
+                        onJoinSeat = viewModel::joinSeat,
+                        onLeaveSeat = viewModel::leaveSeat,
+                        onToggleSeatMedia = viewModel::toggleSeatMedia,
+                        onToggleSeatLock = viewModel::toggleSeatLock,
+                        onRequestSeat = viewModel::requestSeat,
+                        onSendChat = viewModel::sendRoomChat,
+                        onSendGift = viewModel::sendVirtualGift,
+                        onCreatePkChallenge = viewModel::createPkChallenge,
+                        onRespondPk = viewModel::respondToPkBattle,
+                        onEndPk = viewModel::endPkBattle,
+                        onOpenRecharge = { navController.navigate(WalletRoute) },
+                        onRecordWatchMinute = viewModel::recordRoomWatchMinute
+                    )
+                }
+            }
+
+            composable<WalletRoute> {
+                WalletScreen(
+                    account = account,
+                    wallet = wallet,
+                    diamondPackages = diamondPackages,
+                    transactions = walletTransactions,
+                    rechargeOrders = rechargeOrders,
+                    withdrawalRequests = withdrawalRequests,
+                    platformSettings = platformSettings,
+                    isServerConfigured = viewModel.container.backendBridge.isConfigured,
+                    isBusy = isBusy,
+                    onBack = { navController.popBackStack() },
+                    onRefreshPackages = viewModel::refreshDiamondPackages,
+                    onStartCheckout = viewModel::startPaymongoCheckout,
+                    onVerifyOrder = viewModel::verifyPaymongoOrder,
+                    onVerifyLatestPending = viewModel::verifyLatestPendingOrder,
+                    onSubmitWithdrawal = viewModel::requestWithdrawal
+                )
+            }
+
+            composable<EventsRoute> {
+                EventsMissionsScreen(
+                    account = account,
+                    events = events,
+                    userMissions = userMissions,
+                    giftTransactions = giftTransactions,
+                    liveRooms = liveRooms,
+                    follows = follows,
+                    members = members,
+                    watchMinutesToday = watchMinutesToday,
+                    onBack = { navController.popBackStack() },
+                    onClaimMission = viewModel::claimMissionReward
+                )
+            }
+
+            composable<FamilyRoute> {
+                FamilyGovernanceScreen(
+                    leadershipRoster = leadershipRoster,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable<SettingsRoute> {
+                SettingsScreen(
+                    account = account,
+                    warnings = userWarnings,
+                    appeals = reportAppeals,
+                    isBusy = isBusy,
+                    onBack = { navController.popBackStack() },
+                    onSaveProfile = viewModel::updateOwnProfile,
+                    onTogglePushNotifications = viewModel::setPushNotificationsEnabled,
+                    onSubmitAppeal = viewModel::submitAppeal,
+                    onSignOut = viewModel::signOut
+                )
+            }
+
+            composable<AdminRoute> {
+                AdminDashboardScreen(
+                    members = members,
+                    liveRooms = liveRooms,
+                    reports = reports,
+                    moderationQueue = moderationQueue,
+                    announcements = announcements,
+                    onBack = { navController.popBackStack() },
+                    onUpdateMember = viewModel::adminUpdateMember,
+                    onEndLiveRoom = viewModel::endLiveRoom,
+                    onResolveModeration = viewModel::adminResolveModerationItem,
+                    onResolveReport = viewModel::adminUpdateReportStatus,
+                    onCreateAnnouncement = viewModel::adminCreateAnnouncement,
+                    onDeleteAnnouncement = viewModel::adminDeleteAnnouncement
+                )
+            }
+        }
+    }
+
+    if (showSearch) {
+        SearchOverlayDialog(
+            liveRooms = liveRooms,
+            members = members,
+            onDismiss = { showSearch = false },
+            onSelectRoom = { room ->
+                viewModel.enterRoom(room.id)
+                navController.navigate(LiveStageRoute(room.id))
+            },
+            onSelectMember = { m -> inspectedMember = m }
+        )
+    }
+
+    if (showNotifications) {
+        NotificationCenterSheet(
+            notifications = notifications,
+            onDismiss = { showNotifications = false },
+            onNotificationClick = { n ->
+                viewModel.markNotificationRead(n.id)
+                showNotifications = false
+                when (n.linkSection) {
+                    "messages" -> viewModel.handleNotificationIntent("messages", n.linkTargetId)
+                    "live" -> {
+                        if (n.linkTargetId.isNotBlank()) {
+                            viewModel.enterRoom(n.linkTargetId)
+                            navController.navigate(LiveStageRoute(n.linkTargetId))
+                        } else {
+                            viewModel.selectTab(HirayaMainTab.LIVE)
+                        }
+                    }
+                    "feed" -> viewModel.selectTab(HirayaMainTab.FEED)
+                    "profile" -> viewModel.selectTab(HirayaMainTab.ME)
+                }
+            }
+        )
+    }
+
+    inspectedMember?.let { m ->
+        val isFollowing = follows.any { it.followerUid == account.uid && it.targetUid == m.uid }
+        val followerCount = follows.count { it.targetUid == m.uid }
+        MemberProfileBottomSheet(
+            member = m,
+            isSelf = m.uid == account.uid,
+            isFollowing = isFollowing,
+            followerCount = followerCount,
+            onDismiss = { inspectedMember = null },
+            onToggleFollow = { viewModel.toggleFollow(m.uid) },
+            onMessage = {
+                inspectedMember = null
+                viewModel.openConversationWithMember(m)
+            },
+            onReport = {
+                inspectedMember = null
+                reportTarget = Triple(m.uid, m.displayName, "member" to m.uid)
+            }
+        )
+    }
+
+    giftTarget?.let { (uid, name) ->
+        GiftPickerSheet(
+            recipientName = name,
+            walletBalance = wallet.diamondBalance,
+            onDismiss = { giftTarget = null },
+            onSendGift = { gift, qty ->
+                giftTarget = null
+                viewModel.sendVirtualGift(uid, gift, qty)
+            },
+            onOpenRecharge = {
+                giftTarget = null
+                navController.navigate(WalletRoute)
+            }
+        )
+    }
+
+    reportTarget?.let { (uid, label, typePair) ->
+        ReportDialog(
+            targetLabel = label,
+            onDismiss = { reportTarget = null },
+            onSubmit = { reason ->
+                reportTarget = null
+                viewModel.submitReport(uid, label, typePair.first, typePair.second, reason)
+            }
+        )
+    }
+}

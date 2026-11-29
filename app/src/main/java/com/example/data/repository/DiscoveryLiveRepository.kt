@@ -1,0 +1,816 @@
+package com.example.data.repository
+
+import com.example.core.FirestoreErrorHandler
+import com.example.core.OperationType
+import com.example.core.SecretsConfig
+import com.example.core.TimeUtils
+import com.example.data.model.LiveRoom
+import com.example.data.model.LiveRoomMessage
+import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveRoomSetupConfig
+import com.example.data.model.LiveRoomType
+import com.example.data.model.LiveRoomViewer
+import com.example.data.model.LiveRoomYouTubeState
+import com.example.data.model.LiveSeatRequest
+import com.example.data.model.PkBattle
+import com.example.data.model.RoomDailyTaskDoc
+import com.example.data.model.UserAccount
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.UUID
+
+data class YouTubeSearchResult(
+    val videoId: String,
+    val title: String,
+    val channelTitle: String,
+    val thumbnailUrl: String
+)
+
+class DiscoveryLiveRepository(
+    private val auth: FirebaseAuth,
+    private val firestore: FirebaseFirestore,
+    private val backendBridge: BackendBridgeClient
+) {
+    fun observeActiveLiveRooms(): Flow<List<LiveRoom>> = callbackFlow {
+        val reg = firestore.collection("liveRooms")
+            .whereEqualTo("isActive", true)
+            .limit(80)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handle(error, OperationType.LIST, "liveRooms")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { mapLiveRoom(it) }
+                    ?.sortedWith(compareByDescending<LiveRoom> { it.heatScore }.thenByDescending { it.diamondScore })
+                    .orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    fun observeRoom(roomId: String): Flow<LiveRoom?> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId)
+            .addSnapshotListener { snap, error ->
+                if (error != null || snap == null || !snap.exists()) {
+                    trySend(null)
+                    return@addSnapshotListener
+                }
+                trySend(mapLiveRoom(snap))
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(null)
+    }
+
+    suspend fun createLiveRoom(
+        account: UserAccount,
+        title: String,
+        roomType: LiveRoomType,
+        maxSeats: Int,
+        accessMode: String,
+        category: String,
+        coverUrl: String,
+        setupConfig: LiveRoomSetupConfig
+    ): Result<String> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val cleanTitle = title.trim().ifBlank { "${account.displayName}'s Live" }.take(100)
+        if (cleanTitle.length < 2) {
+            return Result.failure(IllegalArgumentException("Room title must be at least 2 characters."))
+        }
+        val roomId = "room_${uid.take(8)}_${System.currentTimeMillis()}"
+        val effectiveSeats = maxSeats.coerceIn(0, 12)
+        return try {
+            val ts = FieldValue.serverTimestamp()
+            val payload = buildMap<String, Any> {
+                put("id", roomId)
+                put("title", cleanTitle)
+                put("roomType", roomType.value)
+                put("hostUid", uid)
+                put("hostName", account.displayName.take(60))
+                put("hostAvatar", account.profilePicture.take(65536))
+                put("hostBigoId", account.bigoId.take(64))
+                put("maxSeats", effectiveSeats)
+                put("lockedSeats", emptyList<Int>())
+                put("accessMode", if (accessMode == "private") "private" else "public")
+                put("isRestricted", false)
+                put("isActive", true)
+                put("coverUrl", coverUrl.take(131072))
+                put("category", category.take(64))
+                put("setupConfig", setupConfig.toMap())
+                put("diamondScore", 0)
+                put("heat_score", 0)
+                put("heartCount", 0)
+                put("peakViewers", 1)
+                put("adminIds", emptyList<String>())
+                put("hostNetworkStatus", "stable")
+                put("createdAt", ts)
+                put("updatedAt", ts)
+            }
+            firestore.collection("liveRooms").document(roomId).set(payload).await()
+            Result.success(roomId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId"), e))
+        }
+    }
+
+    suspend fun endLiveRoom(roomId: String): Result<Unit> = try {
+        firestore.collection("liveRooms").document(roomId).update(
+            mapOf(
+                "isActive" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
+    }
+
+    suspend fun toggleSeatLock(room: LiveRoom, seatIndex: Int): Result<Unit> = try {
+        val next = room.lockedSeats.toMutableList()
+        if (seatIndex in next) next.remove(seatIndex) else next.add(seatIndex)
+        firestore.collection("liveRooms").document(room.id).update(
+            mapOf(
+                "lockedSeats" to next.sorted(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
+    }
+
+    fun observeSeats(roomId: String): Flow<List<LiveRoomSeat>> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId).collection("seats")
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    LiveRoomSeat(
+                        id = d.id,
+                        roomId = d.getString("roomId") ?: roomId,
+                        seatIndex = (d.get("seatIndex") as? Number)?.toInt() ?: 0,
+                        uid = d.getString("uid") ?: "",
+                        username = d.getString("username") ?: "",
+                        displayName = d.getString("displayName") ?: "Guest",
+                        avatarUrl = d.getString("avatarUrl") ?: "",
+                        bigoId = d.getString("bigoId") ?: "",
+                        familyRole = d.getString("familyRole") ?: "Member",
+                        isCameraOn = d.getBoolean("isCameraOn") ?: false,
+                        isMicOn = d.getBoolean("isMicOn") ?: true,
+                        networkStatus = d.getString("networkStatus") ?: "stable",
+                        joinedAt = d.getTimestamp("joinedAt"),
+                        updatedAt = d.getTimestamp("updatedAt")
+                    )
+                }?.sortedBy { it.seatIndex }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun joinSeat(
+        room: LiveRoom,
+        seatIndex: Int,
+        account: UserAccount,
+        isCameraOn: Boolean,
+        isMicOn: Boolean
+    ): Result<Unit> {
+        if (account.uid == room.hostUid) {
+            return Result.failure(IllegalArgumentException("Host already holds the main stage."))
+        }
+        return try {
+            val ts = FieldValue.serverTimestamp()
+            firestore.collection("liveRooms").document(room.id)
+                .collection("seats").document(seatIndex.toString())
+                .set(
+                    mapOf(
+                        "roomId" to room.id,
+                        "seatIndex" to seatIndex,
+                        "uid" to account.uid,
+                        "username" to account.username.take(32),
+                        "displayName" to account.displayName.take(60),
+                        "avatarUrl" to account.profilePicture.take(65536),
+                        "bigoId" to account.bigoId.take(64),
+                        "familyRole" to account.familyRole.take(32),
+                        "isCameraOn" to isCameraOn,
+                        "isMicOn" to isMicOn,
+                        "networkStatus" to "stable",
+                        "joinedAt" to ts,
+                        "updatedAt" to ts
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/${room.id}/seats/$seatIndex"), e))
+        }
+    }
+
+    suspend fun toggleSeatMedia(
+        roomId: String,
+        seatIndex: Int,
+        isCameraOn: Boolean,
+        isMicOn: Boolean
+    ): Result<Unit> = try {
+        firestore.collection("liveRooms").document(roomId)
+            .collection("seats").document(seatIndex.toString())
+            .update(
+                mapOf(
+                    "isCameraOn" to isCameraOn,
+                    "isMicOn" to isMicOn,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId/seats/$seatIndex"), e))
+    }
+
+    suspend fun leaveSeat(roomId: String, seatIndex: Int): Result<Unit> = try {
+        firestore.collection("liveRooms").document(roomId)
+            .collection("seats").document(seatIndex.toString())
+            .delete().await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.DELETE, "liveRooms/$roomId/seats/$seatIndex"), e))
+    }
+
+    fun observeViewers(roomId: String): Flow<List<LiveRoomViewer>> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId).collection("viewers")
+            .limit(80)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    LiveRoomViewer(
+                        uid = d.getString("uid") ?: d.id,
+                        roomId = d.getString("roomId") ?: roomId,
+                        username = d.getString("username") ?: "",
+                        displayName = d.getString("displayName") ?: "Viewer",
+                        avatarUrl = d.getString("avatarUrl") ?: "",
+                        bigoId = d.getString("bigoId") ?: "",
+                        familyRole = d.getString("familyRole") ?: "Member",
+                        familyName = d.getString("familyName") ?: "",
+                        userLevel = (d.get("userLevel") as? Number)?.toInt() ?: 1,
+                        vipLevel = (d.get("vipLevel") as? Number)?.toInt() ?: 0,
+                        isVerifiedBadge = d.getBoolean("isVerifiedBadge") ?: false,
+                        joinedAt = d.getTimestamp("joinedAt"),
+                        lastSeenAt = d.getTimestamp("lastSeenAt")
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun joinViewer(roomId: String, account: UserAccount) {
+        val uid = auth.currentUser?.uid ?: return
+        runCatching {
+            val ts = FieldValue.serverTimestamp()
+            val ref = firestore.collection("liveRooms").document(roomId).collection("viewers").document(uid)
+            val snap = ref.get().await()
+            val payload = mapOf(
+                "uid" to uid,
+                "roomId" to roomId,
+                "username" to account.username.take(32),
+                "displayName" to account.displayName.take(60),
+                "avatarUrl" to account.profilePicture.take(65536),
+                "bigoId" to account.bigoId.take(64),
+                "familyRole" to account.familyRole.take(32),
+                "familyName" to account.familyName.take(40),
+                "userLevel" to account.userLevel.coerceIn(1, 999),
+                "vipLevel" to account.vipLevel.coerceIn(0, 99),
+                "isVerifiedBadge" to account.isVerifiedBadge,
+                "joinedAt" to (snap.getTimestamp("joinedAt") ?: ts),
+                "lastSeenAt" to ts
+            )
+            ref.set(payload).await()
+        }
+    }
+
+    suspend fun leaveViewer(roomId: String, uid: String) {
+        if (roomId.isBlank() || uid.isBlank()) return
+        runCatching {
+            firestore.collection("liveRooms").document(roomId)
+                .collection("viewers").document(uid)
+                .delete().await()
+        }
+    }
+
+    fun observeRoomMessages(roomId: String): Flow<List<LiveRoomMessage>> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limitToLast(120)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    LiveRoomMessage(
+                        id = d.id,
+                        roomId = d.getString("roomId") ?: roomId,
+                        senderUid = d.getString("senderUid") ?: "",
+                        senderName = d.getString("senderName") ?: "Viewer",
+                        senderAvatar = d.getString("senderAvatar") ?: "",
+                        senderRole = d.getString("senderRole") ?: "Member",
+                        text = d.getString("text") ?: "",
+                        type = d.getString("type") ?: "chat",
+                        giftId = d.getString("giftId") ?: "",
+                        giftIcon = d.getString("giftIcon") ?: "",
+                        createdAt = d.getTimestamp("createdAt")
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun sendRoomMessage(
+        roomId: String,
+        account: UserAccount,
+        text: String,
+        type: String = "chat",
+        giftId: String = "",
+        giftIcon: String = ""
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val cleanText = text.trim().take(400)
+        if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Message cannot be empty."))
+        return try {
+            val payload = buildMap<String, Any> {
+                put("roomId", roomId)
+                put("senderUid", uid)
+                put("senderName", account.displayName.take(60))
+                put("senderAvatar", account.profilePicture.take(65536))
+                put("senderRole", account.familyRole.take(32))
+                put("text", cleanText)
+                put("type", if (type in setOf("chat", "gift", "system")) type else "chat")
+                if (giftId.isNotBlank()) put("giftId", giftId)
+                if (giftIcon.isNotBlank()) put("giftIcon", giftIcon)
+                put("createdAt", FieldValue.serverTimestamp())
+            }
+            firestore.collection("liveRooms").document(roomId).collection("messages").add(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId/messages"), e))
+        }
+    }
+
+    fun observeSeatRequests(roomId: String): Flow<List<LiveSeatRequest>> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId).collection("seatRequests")
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    LiveSeatRequest(
+                        uid = d.getString("uid") ?: d.id,
+                        roomId = d.getString("roomId") ?: roomId,
+                        username = d.getString("username") ?: "",
+                        displayName = d.getString("displayName") ?: "Viewer",
+                        avatarUrl = d.getString("avatarUrl") ?: "",
+                        requestMode = d.getString("requestMode") ?: "voice",
+                        status = d.getString("status") ?: "pending",
+                        createdAt = d.getTimestamp("createdAt")
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun requestSeat(roomId: String, account: UserAccount, mode: String = "voice"): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        return try {
+            firestore.collection("liveRooms").document(roomId)
+                .collection("seatRequests").document(uid)
+                .set(
+                    mapOf(
+                        "uid" to uid,
+                        "roomId" to roomId,
+                        "username" to account.username.take(32),
+                        "displayName" to account.displayName.take(60),
+                        "avatarUrl" to account.profilePicture.take(65536),
+                        "requestMode" to if (mode == "video") "video" else "voice",
+                        "status" to "pending",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId/seatRequests/$uid"), e))
+        }
+    }
+
+    suspend fun removeSeatRequest(roomId: String, reqUid: String) {
+        runCatching {
+            firestore.collection("liveRooms").document(roomId)
+                .collection("seatRequests").document(reqUid)
+                .delete().await()
+        }
+    }
+
+    fun observeRoomDailyTask(roomId: String): Flow<RoomDailyTaskDoc?> = callbackFlow {
+        val dateKey = TimeUtils.getManilaDateKey()
+        if (roomId.isBlank()) {
+            trySend(null)
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId)
+            .collection("daily_tasks").document(dateKey)
+            .addSnapshotListener { snap, _ ->
+                if (snap == null || !snap.exists()) {
+                    trySend(RoomDailyTaskDoc(dateKey = dateKey, roomId = roomId))
+                    return@addSnapshotListener
+                }
+                trySend(
+                    RoomDailyTaskDoc(
+                        dateKey = snap.getString("dateKey") ?: dateKey,
+                        roomId = snap.getString("roomId") ?: roomId,
+                        hostUid = snap.getString("hostUid") ?: "",
+                        beansReceived = (snap.get("beans_received") as? Number)?.toInt() ?: 0,
+                        uniqueGiversCount = (snap.get("unique_givers_count") as? Number)?.toInt() ?: 0,
+                        uniqueGuestsCount = (snap.get("unique_guests_count") as? Number)?.toInt() ?: 0,
+                        heartCount = (snap.get("heart_count") as? Number)?.toInt() ?: 0,
+                        hostRewardClaimed = snap.getBoolean("hostRewardClaimed") ?: false,
+                        participantClaimsCount = (snap.get("participantClaimsCount") as? Number)?.toInt() ?: 0
+                    )
+                )
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(null)
+    }
+
+    fun observePkBattles(): Flow<List<PkBattle>> = callbackFlow {
+        val reg = firestore.collection("pkBattles").limit(50)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    PkBattle(
+                        id = d.getString("id") ?: d.id,
+                        challengerRoomId = d.getString("challengerRoomId") ?: "",
+                        challengerUid = d.getString("challengerUid") ?: "",
+                        challengerName = d.getString("challengerName") ?: "",
+                        challengerAvatar = d.getString("challengerAvatar") ?: "",
+                        challengerScore = (d.get("challengerScore") as? Number)?.toInt() ?: 0,
+                        opponentRoomId = d.getString("opponentRoomId") ?: "",
+                        opponentUid = d.getString("opponentUid") ?: "",
+                        opponentName = d.getString("opponentName") ?: "",
+                        opponentAvatar = d.getString("opponentAvatar") ?: "",
+                        opponentScore = (d.get("opponentScore") as? Number)?.toInt() ?: 0,
+                        status = d.getString("status") ?: "pending",
+                        durationSec = (d.get("durationSec") as? Number)?.toInt() ?: 180,
+                        startedAtMs = (d.get("startedAtMs") as? Number)?.toLong() ?: 0L,
+                        endsAtMs = (d.get("endsAtMs") as? Number)?.toLong() ?: 0L,
+                        winnerUid = d.getString("winnerUid") ?: "",
+                        createdAtIso = d.getString("createdAtIso") ?: ""
+                    )
+                }?.sortedByDescending { it.createdAtIso }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun createPkChallenge(
+        challenger: UserAccount,
+        challengerRoomId: String,
+        opponentRoom: LiveRoom,
+        durationSec: Int = 180
+    ): Result<String> {
+        val battleId = "pk_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
+        return try {
+            firestore.collection("pkBattles").document(battleId).set(
+                mapOf(
+                    "id" to battleId,
+                    "challengerRoomId" to challengerRoomId,
+                    "challengerUid" to challenger.uid,
+                    "challengerName" to challenger.displayName.take(60),
+                    "challengerAvatar" to challenger.profilePicture.take(65536),
+                    "challengerScore" to 0,
+                    "opponentRoomId" to opponentRoom.id,
+                    "opponentUid" to opponentRoom.hostUid,
+                    "opponentName" to opponentRoom.hostName.take(60),
+                    "opponentAvatar" to opponentRoom.hostAvatar.take(65536),
+                    "opponentScore" to 0,
+                    "status" to "pending",
+                    "durationSec" to durationSec,
+                    "startedAtMs" to 0L,
+                    "endsAtMs" to 0L,
+                    "winnerUid" to "",
+                    "createdAtIso" to TimeUtils.nowIso()
+                )
+            ).await()
+            Result.success(battleId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "pkBattles/$battleId"), e))
+        }
+    }
+
+    suspend fun respondToPkBattle(battle: PkBattle, accept: Boolean): Result<Unit> = try {
+        if (!accept) {
+            firestore.collection("pkBattles").document(battle.id)
+                .update("status", "declined").await()
+        } else {
+            val nowMs = System.currentTimeMillis()
+            val batch = firestore.batch()
+            batch.update(
+                firestore.collection("pkBattles").document(battle.id),
+                mapOf(
+                    "status" to "active",
+                    "startedAtMs" to nowMs,
+                    "endsAtMs" to (nowMs + battle.durationSec * 1000L)
+                )
+            )
+            if (battle.challengerRoomId.isNotBlank()) {
+                batch.update(
+                    firestore.collection("liveRooms").document(battle.challengerRoomId),
+                    mapOf("pkBattleId" to battle.id, "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            if (battle.opponentRoomId.isNotBlank()) {
+                batch.update(
+                    firestore.collection("liveRooms").document(battle.opponentRoomId),
+                    mapOf("pkBattleId" to battle.id, "updatedAt" to FieldValue.serverTimestamp())
+                )
+            }
+            batch.commit().await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "pkBattles/${battle.id}"), e))
+    }
+
+    suspend fun endPkBattle(battle: PkBattle): Result<Unit> = try {
+        val winner = when {
+            battle.challengerScore > battle.opponentScore -> battle.challengerUid
+            battle.opponentScore > battle.challengerScore -> battle.opponentUid
+            else -> "draw"
+        }
+        firestore.collection("pkBattles").document(battle.id).update(
+            mapOf("status" to "ended", "winnerUid" to winner)
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "pkBattles/${battle.id}"), e))
+    }
+
+    suspend fun searchYouTubeVideos(query: String): Result<List<YouTubeSearchResult>> {
+        val cleanQuery = query.trim()
+        if (cleanQuery.length < 2) {
+            return Result.failure(IllegalArgumentException("Enter at least 2 characters to search YouTube."))
+        }
+        val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(cleanQuery, "UTF-8") }
+
+        // 1. Prefer HIRAYA backend /api/youtube/search
+        if (backendBridge.isConfigured) {
+            val backendRes = backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
+            if (backendRes.isSuccess) {
+                val json = backendRes.getOrThrow()
+                val arr = json.optJSONArray("videos")
+                    ?: json.optJSONArray("results")
+                    ?: json.optJSONArray("items")
+                if (arr != null) {
+                    val results = parseYouTubeSearchArray(arr)
+                    return Result.success(results)
+                }
+            } else if (SecretsConfig.youtubeApiKey.isBlank()) {
+                return Result.failure(backendRes.exceptionOrNull() ?: IllegalStateException("YouTube search failed."))
+            }
+        }
+
+        // 2. Fallback to direct YouTube Data API v3 if YOUTUBE_API_KEY is configured in Secrets
+        val apiKey = SecretsConfig.youtubeApiKey
+        if (apiKey.isBlank()) {
+            return Result.failure(
+                IllegalStateException(
+                    "YouTube search requires HIRAYA_API_BASE_URL (/api/youtube/search) or YOUTUBE_API_KEY in AI Studio Secrets."
+                )
+            )
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&videoEmbeddable=true&q=$encoded&key=$apiKey"
+                val req = Request.Builder().url(url).get().build()
+                backendBridge.httpClient.newCall(req).execute().use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+                    if (!resp.isSuccessful) {
+                        val msg = json.optJSONObject("error")?.optString("message")
+                            ?: "YouTube API returned HTTP ${resp.code}"
+                        return@withContext Result.failure(IllegalStateException(msg))
+                    }
+                    val arr = json.optJSONArray("items") ?: return@withContext Result.success(emptyList())
+                    Result.success(parseYouTubeSearchArray(arr))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(IllegalStateException(e.localizedMessage ?: "YouTube search failed.", e))
+            }
+        }
+    }
+
+    private fun parseYouTubeSearchArray(arr: org.json.JSONArray): List<YouTubeSearchResult> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val idObj = obj.optJSONObject("id")
+                val snippet = obj.optJSONObject("snippet")
+                val videoId = idObj?.optString("videoId")?.ifBlank { null }
+                    ?: obj.optString("videoId").ifBlank { obj.optString("id") }
+                if (!videoId.matches(Regex("^[a-zA-Z0-9_\\-]{11}$"))) continue
+                val title = snippet?.optString("title")?.ifBlank { null }
+                    ?: obj.optString("title").ifBlank { "YouTube Video" }
+                val channel = snippet?.optString("channelTitle")?.ifBlank { null }
+                    ?: obj.optString("channelTitle").orEmpty()
+                val thumb = snippet?.optJSONObject("thumbnails")?.optJSONObject("medium")?.optString("url")
+                    ?.ifBlank { snippet.optJSONObject("thumbnails")?.optJSONObject("default")?.optString("url") }
+                    ?: obj.optString("thumbnailUrl").ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                add(
+                    YouTubeSearchResult(
+                        videoId = videoId,
+                        title = title.take(160),
+                        channelTitle = channel.take(100),
+                        thumbnailUrl = thumb.take(512)
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun updateRoomYouTubeVideo(roomId: String, video: LiveRoomYouTubeState?): Result<Unit> = try {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val ytValue: Any? = video?.let {
+            mapOf(
+                "videoId" to it.videoId.take(11),
+                "title" to it.title.take(160),
+                "channelTitle" to it.channelTitle.take(100),
+                "thumbnailUrl" to it.thumbnailUrl.take(512),
+                "startedByUid" to it.startedByUid.ifBlank { uid },
+                "isPlaying" to it.isPlaying,
+                "startedAtMs" to it.startedAtMs.coerceAtLeast(0L)
+            )
+        }
+        firestore.collection("liveRooms").document(roomId).update(
+            mapOf(
+                "youtubeVideo" to ytValue,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
+    }
+
+    private fun mapLiveRoom(d: DocumentSnapshot): LiveRoom {
+        val cfgMap = d.get("setupConfig") as? Map<*, *>
+        val setup = cfgMap?.let {
+            LiveRoomSetupConfig(
+                themeId = it["themeId"] as? String ?: "twilight",
+                backgroundId = it["backgroundId"] as? String ?: "theme_twilight",
+                multiGuestLayout = it["multiGuestLayout"] as? String ?: "asymmetric",
+                audioLayout = it["audioLayout"] as? String ?: "audio_9_standard",
+                micDecorId = it["micDecorId"] as? String ?: "plus",
+                voiceWaveId = it["voiceWaveId"] as? String ?: "violet_pulse",
+                announcement = it["announcement"] as? String ?: "",
+                hashtags = (it["hashtags"] as? List<*>)?.mapNotNull { h -> h as? String }.orEmpty(),
+                selectedGame = it["selectedGame"] as? String ?: ""
+            )
+        }
+        val ytMap = d.get("youtubeVideo") as? Map<*, *>
+        val ytState = ytMap?.let {
+            LiveRoomYouTubeState(
+                videoId = it["videoId"] as? String ?: "",
+                title = it["title"] as? String ?: "",
+                channelTitle = it["channelTitle"] as? String ?: "",
+                thumbnailUrl = it["thumbnailUrl"] as? String ?: "",
+                startedByUid = it["startedByUid"] as? String ?: "",
+                isPlaying = it["isPlaying"] as? Boolean ?: true,
+                startedAtMs = (it["startedAtMs"] as? Number)?.toLong() ?: 0L
+            )
+        }
+        val locked = (d.get("lockedSeats") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+        return LiveRoom(
+            id = d.getString("id") ?: d.id,
+            title = d.getString("title") ?: "HIRAYA Live",
+            roomType = d.getString("roomType") ?: "standard_live",
+            hostUid = d.getString("hostUid") ?: "",
+            hostName = d.getString("hostName") ?: "Creator",
+            hostAvatar = d.getString("hostAvatar") ?: "",
+            hostBigoId = d.getString("hostBigoId") ?: "",
+            maxSeats = (d.get("maxSeats") as? Number)?.toInt() ?: 0,
+            lockedSeats = locked,
+            accessMode = d.getString("accessMode") ?: "public",
+            isRestricted = d.getBoolean("isRestricted") ?: false,
+            isActive = d.getBoolean("isActive") ?: true,
+            coverUrl = d.getString("coverUrl") ?: "",
+            category = d.getString("category") ?: "All",
+            activeEventTitle = d.getString("activeEventTitle") ?: "",
+            setupConfig = setup,
+            pkBattleId = d.getString("pkBattleId") ?: "",
+            diamondScore = (d.get("diamondScore") as? Number)?.toInt() ?: 0,
+            heatScore = (d.get("heat_score") as? Number)?.toInt() ?: 0,
+            heartCount = (d.get("heartCount") as? Number)?.toInt() ?: 0,
+            peakViewers = (d.get("peakViewers") as? Number)?.toInt() ?: 0,
+            adminIds = (d.get("adminIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
+            hostNetworkStatus = d.getString("hostNetworkStatus") ?: "stable",
+            youtubeVideo = ytState,
+            createdAt = d.getTimestamp("createdAt"),
+            updatedAt = d.getTimestamp("updatedAt")
+        )
+    }
+}

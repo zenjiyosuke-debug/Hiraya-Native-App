@@ -1,0 +1,63 @@
+package com.example.core
+
+import android.content.Context
+import com.example.R
+import com.example.data.repository.AdminRepository
+import com.example.data.repository.AiModerationRepository
+import com.example.data.repository.AuthRepository
+import com.example.data.repository.BackendBridgeClient
+import com.example.data.repository.CommunityRepository
+import com.example.data.repository.DiscoveryLiveRepository
+import com.example.data.repository.EconomyRepository
+import com.example.data.repository.MediaUploadRepository
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class AppContainer(context: Context) {
+    val appContext: Context = context.applicationContext
+
+    val auth: FirebaseAuth = FirebaseAuth.getInstance()
+
+    // Always bind to the named Firestore database ID from firebase_applet_config.xml
+    val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
+        appContext.getString(R.string.firestore_database_id)
+    )
+
+    val backendBridge = BackendBridgeClient(auth = auth)
+    val mediaUploadRepository = MediaUploadRepository(
+        context = appContext,
+        backendBridge = backendBridge
+    )
+    val liveKitController = LiveKitRoomController(
+        appContext = appContext,
+        backendBridge = backendBridge
+    )
+    val authRepository = AuthRepository(
+        context = appContext,
+        auth = auth,
+        firestore = firestore
+    )
+    val communityRepository = CommunityRepository(
+        auth = auth,
+        firestore = firestore
+    )
+    val discoveryLiveRepository = DiscoveryLiveRepository(
+        auth = auth,
+        firestore = firestore,
+        backendBridge = backendBridge
+    )
+    val economyRepository = EconomyRepository(
+        context = appContext,
+        auth = auth,
+        firestore = firestore,
+        backendBridge = backendBridge
+    )
+    val aiModerationRepository = AiModerationRepository(
+        auth = auth,
+        firestore = firestore
+    )
+    val adminRepository = AdminRepository(
+        auth = auth,
+        firestore = firestore
+    )
+}

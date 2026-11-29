@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Hiraya" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#161423</item>
+    </style>
+</resources>

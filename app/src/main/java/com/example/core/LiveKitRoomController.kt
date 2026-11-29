@@ -1,0 +1,236 @@
+package com.example.core
+
+import android.content.Context
+import android.util.Log
+import com.example.data.repository.BackendBridgeClient
+import io.livekit.android.LiveKit
+import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.LocalVideoTrack
+import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+
+enum class LiveKitStatus {
+    IDLE,
+    CONNECTING,
+    CONNECTED,
+    FALLBACK_LOCAL,
+    ERROR
+}
+
+class LiveKitRoomController(
+    private val appContext: Context,
+    private val backendBridge: BackendBridgeClient
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private var room: Room? = null
+    private var eventJob: Job? = null
+    private var currentRoomId: String? = null
+    private var currentHostUid: String? = null
+    private var currentLocalUid: String? = null
+
+    private val _status = MutableStateFlow(LiveKitStatus.IDLE)
+    val status: StateFlow<LiveKitStatus> = _status.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val _videoTracksByUid = MutableStateFlow<Map<String, VideoTrack>>(emptyMap())
+    val videoTracksByUid: StateFlow<Map<String, VideoTrack>> = _videoTracksByUid.asStateFlow()
+
+    private val _activeSpeakerUids = MutableStateFlow<Set<String>>(emptySet())
+    val activeSpeakerUids: StateFlow<Set<String>> = _activeSpeakerUids.asStateFlow()
+
+    suspend fun connectToRoom(
+        roomId: String,
+        hostUid: String,
+        localUid: String,
+        canPublish: Boolean,
+        cameraEnabled: Boolean,
+        micEnabled: Boolean
+    ) {
+        if (roomId.isBlank()) return
+        if (currentRoomId == roomId && _status.value == LiveKitStatus.CONNECTED) {
+            syncMediaControls(canPublish, cameraEnabled, micEnabled)
+            return
+        }
+
+        disconnect()
+        currentRoomId = roomId
+        currentHostUid = hostUid
+        currentLocalUid = localUid
+
+        if (!backendBridge.isConfigured) {
+            _status.value = LiveKitStatus.FALLBACK_LOCAL
+            _statusMessage.value = "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
+            return
+        }
+
+        _status.value = LiveKitStatus.CONNECTING
+        _statusMessage.value = null
+
+        val payload = JSONObject().apply {
+            put("roomId", roomId)
+            put("roomName", roomId)
+            put("canPublish", canPublish)
+        }
+
+        val tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+        if (tokenRes.isFailure) {
+            val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
+            _status.value = LiveKitStatus.FALLBACK_LOCAL
+            _statusMessage.value = err
+            return
+        }
+
+        val json = tokenRes.getOrThrow()
+        val token = json.optString("token")
+        val wsUrl = json.optString("url")
+            .ifBlank { json.optString("wsUrl") }
+            .ifBlank { json.optString("serverUrl") }
+            .ifBlank { SecretsConfig.livekitUrl }
+
+        if (token.isBlank() || wsUrl.isBlank()) {
+            _status.value = LiveKitStatus.FALLBACK_LOCAL
+            _statusMessage.value = "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
+            return
+        }
+
+        try {
+            val lkRoom = LiveKit.create(appContext)
+            room = lkRoom
+
+            eventJob = scope.launch {
+                lkRoom.events.collect { event ->
+                    when (event) {
+                        is RoomEvent.TrackSubscribed,
+                        is RoomEvent.TrackUnsubscribed,
+                        is RoomEvent.ParticipantConnected,
+                        is RoomEvent.ParticipantDisconnected,
+                        is RoomEvent.TrackMuted,
+                        is RoomEvent.TrackUnmuted -> refreshVideoTracks()
+
+                        is RoomEvent.ActiveSpeakersChanged -> {
+                            _activeSpeakerUids.value = event.speakers
+                                .mapNotNull { it.identity?.value }
+                                .toSet()
+                        }
+
+                        is RoomEvent.Disconnected -> {
+                            if (currentRoomId == roomId) {
+                                _status.value = LiveKitStatus.ERROR
+                                _statusMessage.value = "Disconnected from LiveKit room."
+                            }
+                        }
+
+                        is RoomEvent.Reconnecting -> {
+                            _status.value = LiveKitStatus.CONNECTING
+                            _statusMessage.value = "Reconnecting LiveKit stream..."
+                        }
+
+                        is RoomEvent.Reconnected -> {
+                            _status.value = LiveKitStatus.CONNECTED
+                            _statusMessage.value = null
+                            refreshVideoTracks()
+                        }
+
+                        else -> Unit
+                    }
+                }
+            }
+
+            lkRoom.connect(url = wsUrl, token = token)
+            _status.value = LiveKitStatus.CONNECTED
+            _statusMessage.value = null
+            syncMediaControls(canPublish, cameraEnabled, micEnabled)
+            refreshVideoTracks()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("HirayaLiveKit", "LiveKit connection failed", e)
+            disconnect()
+            _status.value = LiveKitStatus.FALLBACK_LOCAL
+            _statusMessage.value = e.localizedMessage ?: "LiveKit connection failed; using local preview."
+        }
+    }
+
+    suspend fun syncMediaControls(
+        canPublish: Boolean,
+        cameraEnabled: Boolean,
+        micEnabled: Boolean
+    ) {
+        val lkRoom = room ?: return
+        if (_status.value != LiveKitStatus.CONNECTED) return
+        runCatching {
+            lkRoom.localParticipant.setMicrophoneEnabled(canPublish && micEnabled)
+            lkRoom.localParticipant.setCameraEnabled(canPublish && cameraEnabled)
+            refreshVideoTracks()
+        }.onFailure {
+            Log.w("HirayaLiveKit", "Unable to sync media controls", it)
+        }
+    }
+
+    fun switchCamera() {
+        val lkRoom = room ?: return
+        val localTrack = lkRoom.localParticipant
+            .getTrackPublication(Track.Source.CAMERA)
+            ?.track as? LocalVideoTrack
+        runCatching { localTrack?.switchCamera() }
+    }
+
+    fun initRenderer(renderer: TextureViewRenderer): Boolean {
+        val lkRoom = room ?: return false
+        return runCatching {
+            lkRoom.initVideoRenderer(renderer)
+            true
+        }.getOrElse { false }
+    }
+
+    fun disconnect() {
+        eventJob?.cancel()
+        eventJob = null
+        currentRoomId = null
+        currentHostUid = null
+        currentLocalUid = null
+        runCatching { room?.disconnect() }
+        runCatching { room?.release() }
+        room = null
+        _videoTracksByUid.value = emptyMap()
+        _activeSpeakerUids.value = emptySet()
+        _status.value = LiveKitStatus.IDLE
+        _statusMessage.value = null
+    }
+
+    private fun refreshVideoTracks() {
+        val lkRoom = room ?: return
+        val tracks = linkedMapOf<String, VideoTrack>()
+
+        val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
+        val localCam = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
+        if (!localId.isNullOrBlank() && localCam != null) {
+            tracks[localId] = localCam
+        }
+
+        lkRoom.remoteParticipants.values.forEach { participant ->
+            val id = participant.identity?.value
+            val remoteCam = participant.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
+            if (!id.isNullOrBlank() && remoteCam != null) {
+                tracks[id] = remoteCam
+            }
+        }
+        _videoTracksByUid.value = tracks
+    }
+}

@@ -1,0 +1,105 @@
+package com.example.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import kotlin.math.min
+
+object ImageUtils {
+    const val MAX_AVATAR_LEN = 65536
+    const val MAX_COVER_LEN = 131072
+    const val MAX_PROFILE_COVER_LEN = 204800
+    const val MAX_FEED_IMAGE_LEN = 262144
+
+    suspend fun compressUriToDataUrl(
+        context: Context,
+        uri: Uri,
+        maxWidth: Int = 720,
+        maxHeight: Int = 720,
+        maxDataUrlLength: Int = MAX_FEED_IMAGE_LEN
+    ): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = decodeScaledBitmap(context, uri, maxWidth, maxHeight)
+                ?: error("Unable to read selected image.")
+            val qualities = listOf(82, 70, 58, 45, 34)
+            val scales = listOf(1.0f, 0.8f, 0.65f, 0.5f)
+            for (scale in scales) {
+                val targetW = (bitmap.width * scale).toInt().coerceAtLeast(64)
+                val targetH = (bitmap.height * scale).toInt().coerceAtLeast(64)
+                val scaled = if (scale == 1.0f) {
+                    bitmap
+                } else {
+                    Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+                }
+                for (q in qualities) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, q, out)
+                    val encoded = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    val dataUrl = "data:image/jpeg;base64,$encoded"
+                    if (dataUrl.length <= maxDataUrlLength) {
+                        if (scaled !== bitmap) scaled.recycle()
+                        bitmap.recycle()
+                        return@runCatching dataUrl
+                    }
+                }
+                if (scaled !== bitmap) scaled.recycle()
+            }
+            bitmap.recycle()
+            error("Image is too large even after compression. Please pick a smaller image.")
+        }
+    }
+
+    suspend fun decodeBitmapForAi(
+        context: Context,
+        uri: Uri,
+        maxDim: Int = 768
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        runCatching { decodeScaledBitmap(context, uri, maxDim, maxDim) }.getOrNull()
+    }
+
+    fun decodeDataUrlToBytes(dataUrl: String): ByteArray? {
+        if (!dataUrl.startsWith("data:image/")) return null
+        val commaIdx = dataUrl.indexOf(',')
+        if (commaIdx <= 0) return null
+        val b64 = dataUrl.substring(commaIdx + 1)
+        return runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+    }
+
+    private fun decodeScaledBitmap(
+        context: Context,
+        uri: Uri,
+        maxWidth: Int,
+        maxHeight: Int
+    ): Bitmap? {
+        val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, boundsOpts)
+        }
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        var sampleSize = 1
+        while (rawW / sampleSize > maxWidth * 2 || rawH / sampleSize > maxHeight * 2) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: return null
+
+        val ratio = min(maxWidth.toFloat() / decoded.width, maxHeight.toFloat() / decoded.height)
+            .coerceAtMost(1f)
+        if (ratio >= 0.99f) return decoded
+        val outW = (decoded.width * ratio).toInt().coerceAtLeast(1)
+        val outH = (decoded.height * ratio).toInt().coerceAtLeast(1)
+        val resized = Bitmap.createScaledBitmap(decoded, outW, outH, true)
+        if (resized !== decoded) decoded.recycle()
+        return resized
+    }
+}

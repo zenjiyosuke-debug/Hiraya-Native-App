@@ -1,0 +1,1067 @@
+{
+  "entities": {
+    "SiteVisitStats": {
+      "title": "SiteVisitStats",
+      "description": "Tracks unique IP-based website visits cleanly without storing any raw IP addresses or personal user data.",
+      "type": "object",
+      "properties": {
+        "totalVisits": {
+          "type": "integer",
+          "description": "Cumulative count of unique visitor IPs (initializes at 1 and increments strictly by 1)."
+        },
+        "lastVisitorHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "One-way SHA-256 hex digest of the newest recorded visitor IP."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest unique visit."
+        }
+      },
+      "required": ["totalVisits", "lastVisitorHash", "updatedAt"]
+    },
+    "UniqueVisitorMarker": {
+      "title": "UniqueVisitorMarker",
+      "description": "Immutable marker preventing duplicate visit counts from the same IP hash.",
+      "type": "object",
+      "properties": {
+        "visitorHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Salted SHA-256 hex digest matching the document ID."
+        },
+        "firstSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this IP hash was first recorded."
+        }
+      },
+      "required": ["visitorHash", "firstSeenAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated TNO member account record containing PII (email, notification prefs, FCM tokens, moderation flags). Readable only by account owner or verified admins.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_.]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "bigoId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "bigoIdLower": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_.\\-]+$" },
+        "profilePicture": { "type": "string", "maxLength": 65536 },
+        "coverPhoto": { "type": "string", "maxLength": 204800 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "familyRole": {
+          "type": "string",
+          "enum": ["Owner", "Head Founder", "Founder", "Manager", "Member"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"]
+        },
+        "isMuted": { "type": "boolean" },
+        "socialLinks": { "type": "object" },
+        "notificationPrefs": { "type": "object" },
+        "fcmTokens": { "type": "array" },
+        "blockedUids": { "type": "array" },
+        "vipLevel": { "type": "integer" },
+        "userLevel": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "isVerifiedBadge": { "type": "boolean" },
+        "isCreatorBadge": { "type": "boolean" },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "familyName": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "maxLength": 32 },
+        "age": { "type": "integer" },
+        "height": { "type": "string", "maxLength": 32 },
+        "weight": { "type": "string", "maxLength": 32 },
+        "hobbies": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 40 },
+          "maxItems": 12
+        },
+        "privacyPrefs": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "username",
+        "usernameLower",
+        "displayName",
+        "bigoId",
+        "bigoIdLower",
+        "familyRole",
+        "accountStatus",
+        "isMuted",
+        "createdAt",
+        "updatedAt",
+        "lastActive"
+      ]
+    },
+    "MemberDirectoryProfile": {
+      "title": "MemberDirectoryProfile",
+      "description": "Community-visible member profile (zero email/PII) used for the TNO Member Directory, individual profile pages, and chat presence.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "usernameLower": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-z0-9_.]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "bigoId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "bigoIdLower": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-z0-9_.\\-]+$" },
+        "profilePicture": { "type": "string", "maxLength": 65536 },
+        "coverPhoto": { "type": "string", "maxLength": 204800 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "familyRole": {
+          "type": "string",
+          "enum": ["Owner", "Head Founder", "Founder", "Manager", "Member"]
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected", "suspended"]
+        },
+        "isMuted": { "type": "boolean" },
+        "socialLinks": { "type": "object" },
+        "isOnline": { "type": "boolean" },
+        "vipLevel": { "type": "integer" },
+        "userLevel": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "isVerifiedBadge": { "type": "boolean" },
+        "isCreatorBadge": { "type": "boolean" },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "familyName": { "type": "string", "maxLength": 40 },
+        "gender": { "type": "string", "maxLength": 32 },
+        "age": { "type": "integer" },
+        "height": { "type": "string", "maxLength": 32 },
+        "weight": { "type": "string", "maxLength": 32 },
+        "hobbies": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 40 },
+          "maxItems": 12
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "username",
+        "usernameLower",
+        "displayName",
+        "bigoId",
+        "bigoIdLower",
+        "familyRole",
+        "accountStatus",
+        "isMuted",
+        "isOnline",
+        "createdAt",
+        "updatedAt",
+        "lastActive"
+      ]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Atomic uniqueness lock guaranteeing each normalized username belongs to one UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "BigoIdReservation": {
+      "title": "BigoIdReservation",
+      "description": "Atomic uniqueness lock guaranteeing each Bigo ID belongs to a single TNO member account.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "bigoId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "bigoId", "createdAt", "updatedAt"]
+    },
+    "GroupMessage": {
+      "title": "GroupMessage",
+      "description": "Real-time message in the shared TNO FAMILY GROUP CHAT.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUsername": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "senderDisplayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "senderAvatar": { "type": "string", "maxLength": 65536 },
+        "senderRole": { "type": "string", "maxLength": 32 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 262144 },
+        "videoUrl": { "type": "string", "maxLength": 680000 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToSender": { "type": "string", "maxLength": 60 },
+        "replyToText": { "type": "string", "maxLength": 240 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderUid",
+        "senderUsername",
+        "senderDisplayName",
+        "senderRole",
+        "text",
+        "isDeleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Strict 1-to-1 private conversation metadata between two approved TNO members.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array" },
+        "participantProfiles": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 400 },
+        "lastSenderUid": { "type": "string", "maxLength": 128 },
+        "unreadCounts": { "type": "object" },
+        "blockedBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantUids",
+        "participantProfiles",
+        "lastMessage",
+        "lastSenderUid",
+        "unreadCounts",
+        "blockedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Private 1-to-1 direct message readable exclusively by the two conversation participants.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 262144 },
+        "videoUrl": { "type": "string", "maxLength": 680000 },
+        "isDeleted": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantUids",
+        "senderUid",
+        "text",
+        "isDeleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Official TNO family announcement managed by authorized administrators.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 4000 },
+        "category": { "type": "string", "enum": ["general", "urgent", "event", "policy"] },
+        "pinned": { "type": "boolean" },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorRole": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "body",
+        "category",
+        "pinned",
+        "authorUid",
+        "authorName",
+        "authorRole",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time notification delivered to a specific member UID.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "type": {
+          "type": "string",
+          "enum": [
+            "approval",
+            "rejection",
+            "announcement",
+            "group_chat",
+            "direct_message",
+            "admin_notice"
+          ]
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "linkSection": { "type": "string", "maxLength": 40 },
+        "linkTargetId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recipientUid",
+        "type",
+        "title",
+        "body",
+        "read",
+        "createdAt"
+      ]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Moderation report submitted by an approved member for administrator review.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterUsername": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "enum": ["member", "group_message", "direct_message"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed", "resolved"] },
+        "adminNote": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reporterUid",
+        "reporterUsername",
+        "targetType",
+        "targetId",
+        "reason",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaPost": {
+      "title": "MediaPost",
+      "description": "Community feed post supporting text, photo, or photo with caption, plus per-UID reactions and comment counters.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatar": { "type": "string", "maxLength": 65536 },
+        "authorRole": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "caption": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 262144 },
+        "videoUrl": { "type": "string", "maxLength": 680000 },
+        "reactions": { "type": "object" },
+        "commentCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authorUid",
+        "authorUsername",
+        "authorDisplayName",
+        "authorAvatar",
+        "authorRole",
+        "caption",
+        "imageUrl",
+        "reactions",
+        "commentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaComment": {
+      "title": "MediaComment",
+      "description": "Real-time comment on a community MediaPost.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorUsername": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "authorDisplayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "authorAvatar": { "type": "string", "maxLength": 65536 },
+        "authorRole": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "postId",
+        "authorUid",
+        "authorUsername",
+        "authorDisplayName",
+        "authorAvatar",
+        "authorRole",
+        "text",
+        "createdAt"
+      ]
+    },
+    "LeadershipRosterEntry": {
+      "title": "LeadershipRosterEntry",
+      "description": "Editable and expandable TNO Owner & Family Roles showcase card managed by administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "Owner",
+            "Head Founder",
+            "Founder",
+            "Manager",
+            "Head Admin",
+            "Admin",
+            "Editor",
+            "Bigo Host"
+          ]
+        },
+        "specialty": { "type": "string", "maxLength": 120 },
+        "bio": { "type": "string", "maxLength": 600 },
+        "avatarUrl": { "type": "string", "maxLength": 131072 },
+        "bigoId": { "type": "string", "maxLength": 64 },
+        "sortOrder": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "name",
+        "role",
+        "specialty",
+        "bio",
+        "avatarUrl",
+        "bigoId",
+        "sortOrder",
+        "updatedAt"
+      ]
+    },
+    "VideoAsset": {
+      "title": "VideoAsset",
+      "description": "Metadata header for an original-quality chunked video uploaded by an approved TNO member.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mimeType": { "type": "string", "minLength": 7, "maxLength": 64 },
+        "totalChunks": { "type": "integer" },
+        "totalBytes": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "mimeType",
+        "totalChunks",
+        "totalBytes",
+        "createdAt"
+      ]
+    },
+    "VideoChunk": {
+      "title": "VideoChunk",
+      "description": "Sequential base64 slice belonging to a VideoAsset document.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "index": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 940000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerUid", "index", "data", "createdAt"]
+    },
+    "LiveRoom": {
+      "title": "LiveRoom",
+      "description": "LiveKit-powered TNO camera or voice room with dedicated host stage, 1..12 adjustable guest seats (excluding host), and 100+ listeners.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "roomType": { "type": "string", "enum": ["camera", "voice", "standard_live", "multi_guest", "video", "game_live"] },
+        "hostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "hostAvatar": { "type": "string", "maxLength": 65536 },
+        "hostBigoId": { "type": "string", "maxLength": 64 },
+        "maxSeats": { "type": "integer" },
+        "lockedSeats": {
+          "type": "array",
+          "items": { "type": "integer" },
+          "maxItems": 12
+        },
+        "accessMode": { "type": "string", "enum": ["public", "private"] },
+        "isRestricted": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "coverUrl": { "type": "string", "maxLength": 131072 },
+        "category": { "type": "string", "maxLength": 64 },
+        "activeEventTitle": { "type": "string", "maxLength": 120 },
+        "setupConfig": {
+          "type": "object",
+          "description": "Synced live setup visual configuration (theme, backdrop, multi-guest/audio layout, mic decor, voice wave, announcement, hashtags, game) visible to all joining viewers."
+        },
+        "pkBattleId": { "type": "string", "maxLength": 128 },
+        "diamondScore": { "type": "integer" },
+        "heat_score": { "type": "integer" },
+        "heartCount": { "type": "integer" },
+        "peakViewers": { "type": "integer" },
+        "adminIds": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 128 },
+          "maxItems": 20
+        },
+        "hostNetworkStatus": { "type": "string", "enum": ["stable", "weak", "connecting"] },
+        "youtubeVideo": {
+          "type": "object",
+          "description": "Active YouTube video watch-party state for the live room grid spotlight."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "roomType",
+        "hostUid",
+        "hostName",
+        "maxSeats",
+        "isRestricted",
+        "isActive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoomSeat": {
+      "title": "LiveRoomSeat",
+      "description": "Occupied guest seat (0..11, excluding the room host) in a LiveKit-backed HIRAYA live room.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seatIndex": { "type": "integer" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarUrl": { "type": "string", "maxLength": 65536 },
+        "bigoId": { "type": "string", "maxLength": 64 },
+        "familyRole": { "type": "string", "maxLength": 32 },
+        "isCameraOn": { "type": "boolean" },
+        "isMicOn": { "type": "boolean" },
+        "networkStatus": { "type": "string", "enum": ["stable", "weak", "connecting"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "seatIndex",
+        "uid",
+        "username",
+        "displayName",
+        "isCameraOn",
+        "isMicOn",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRoomViewer": {
+      "title": "LiveRoomViewer",
+      "description": "Active viewer presence entry (no PII) inside a HIRAYA live room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarUrl": { "type": "string", "maxLength": 65536 },
+        "bigoId": { "type": "string", "maxLength": 64 },
+        "familyRole": { "type": "string", "maxLength": 32 },
+        "familyName": { "type": "string", "maxLength": 40 },
+        "userLevel": { "type": "integer" },
+        "vipLevel": { "type": "integer" },
+        "isVerifiedBadge": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "username",
+        "displayName",
+        "familyRole",
+        "joinedAt",
+        "lastSeenAt"
+      ]
+    },
+    "RoomDailyTask": {
+      "title": "RoomDailyTask",
+      "description": "Manila-day room mission aggregate document keyed by YYYY-MM-DD under liveRooms/{roomId}/daily_tasks.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "beans_received": { "type": "integer" },
+        "unique_givers_count": { "type": "integer" },
+        "unique_guests_count": { "type": "integer" },
+        "heart_count": { "type": "integer" },
+        "hostRewardClaimed": { "type": "boolean" },
+        "hostRewardClaimedAtIso": { "type": "string", "format": "date-time" },
+        "participantClaimsCount": { "type": "integer" },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "dateKey", "beans_received", "unique_givers_count", "unique_guests_count", "heart_count"]
+    },
+    "RoomDailyTaskMarker": {
+      "title": "RoomDailyTaskMarker",
+      "description": "Idempotent per-user deduplication marker for unique daily gift-givers and seated guests.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "dateKey", "createdAtIso"]
+    },
+    "RoomDailyTaskClaim": {
+      "title": "RoomDailyTaskClaim",
+      "description": "Idempotent one-time per-user daily task participant or host reward claim marker.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rewardDiamonds": { "type": "integer" },
+        "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "claimedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "roomId", "rewardDiamonds", "dateKey", "claimedAtIso"]
+    },
+    "RankingRulesConfig": {
+      "title": "RankingRulesConfig",
+      "description": "Server-authoritative scoring rules, region definitions, timezone, and promotional bonus weights.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "timezoneOffsetMinutes": { "type": "integer" },
+        "minQualifyingScore": { "type": "object" },
+        "regionRoomWeights": { "type": "object" },
+        "popularityWeights": { "type": "object" },
+        "richWeights": { "type": "object" },
+        "regions": { "type": "array" },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "timezone", "timezoneOffsetMinutes", "updatedAtIso"]
+    },
+    "RankingPeriod": {
+      "title": "RankingPeriod",
+      "description": "Server-authoritative hourly, daily, or weekly ranking window and rollover state.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "startsAtMs": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "status": { "type": "string", "enum": ["active", "finalized"] },
+        "finalizedAtIso": { "type": "string", "maxLength": 64 },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "category",
+        "period",
+        "periodKey",
+        "scopeId",
+        "regionId",
+        "startsAtMs",
+        "endsAtMs",
+        "status",
+        "updatedAtIso"
+      ]
+    },
+    "RankingLeaderboardEntry": {
+      "title": "RankingLeaderboardEntry",
+      "description": "Public, PII-free leaderboard entry computed server-side for a ranking category, period, and scope.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "periodDocId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "entryType": { "type": "string", "enum": ["room", "user"] },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "avatarUrl": { "type": "string", "maxLength": 65536 },
+        "roomName": { "type": "string", "maxLength": 100 },
+        "roomThumbnail": { "type": "string", "maxLength": 65536 },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 60 },
+        "regionLabel": { "type": "string", "maxLength": 64 },
+        "beansEarned": { "type": "integer" },
+        "uniqueViewers": { "type": "integer" },
+        "userLevel": { "type": "integer" },
+        "vipLevel": { "type": "integer" },
+        "supporterTier": { "type": "string", "maxLength": 40 },
+        "score": { "type": "integer" },
+        "giftContributionDiamonds": { "type": "integer" },
+        "giftCount": { "type": "integer" },
+        "engagementScore": { "type": "integer" },
+        "eventBonusScore": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "previousRank": { "type": "integer" },
+        "movement": { "type": "string", "enum": ["up", "down", "new", "same"] },
+        "rankDelta": { "type": "integer" },
+        "updatedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "periodDocId",
+        "category",
+        "period",
+        "periodKey",
+        "scopeId",
+        "uid",
+        "displayName",
+        "score",
+        "rank",
+        "movement",
+        "updatedAtIso"
+      ]
+    },
+    "RankingContribution": {
+      "title": "RankingContribution",
+      "description": "Idempotent contribution ledger linking verified gift transactions or server-validated engagement events to ranking scores.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sourceType": { "type": "string", "enum": ["gift", "heart", "chat_engagement", "unique_viewer", "event_bonus", "gift_reversal", "admin_adjust"] },
+        "txId": { "type": "string", "maxLength": 128 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "points": { "type": "integer" },
+        "diamondValue": { "type": "integer" },
+        "beansValue": { "type": "integer" },
+        "verified": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "category",
+        "period",
+        "periodKey",
+        "scopeId",
+        "sourceType",
+        "uid",
+        "points",
+        "verified",
+        "createdAtIso"
+      ]
+    },
+    "RankingSnapshot": {
+      "title": "RankingSnapshot",
+      "description": "Immutable historical ranking winner archive created when a ranking period ends.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "periodDocId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "periodLabel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "regionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "startsAtMs": { "type": "integer" },
+        "endsAtMs": { "type": "integer" },
+        "winners": { "type": "array" },
+        "totalParticipants": { "type": "integer" },
+        "totalScore": { "type": "integer" },
+        "finalizedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "periodDocId",
+        "category",
+        "period",
+        "periodKey",
+        "scopeId",
+        "startsAtMs",
+        "endsAtMs",
+        "winners",
+        "finalizedAtIso"
+      ]
+    },
+    "RankingBadge": {
+      "title": "RankingBadge",
+      "description": "Period-scoped or archived champion badge earned by top leaderboard performers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "badgeKey": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "label": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rank": { "type": "integer" },
+        "isPermanent": { "type": "boolean" },
+        "expiresAtMs": { "type": "integer" },
+        "awardedAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "uid",
+        "badgeKey",
+        "label",
+        "category",
+        "period",
+        "periodKey",
+        "rank",
+        "isPermanent",
+        "expiresAtMs",
+        "awardedAtIso"
+      ]
+    },
+    "RankingAuditLog": {
+      "title": "RankingAuditLog",
+      "description": "Immutable append-only audit log for gift refund reversals and administrative ranking adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "action": { "type": "string", "enum": ["gift_reverse", "score_adjust"] },
+        "category": { "type": "string", "enum": ["region_room", "popularity", "rich"] },
+        "period": { "type": "string", "enum": ["hourly", "daily", "weekly"] },
+        "periodKey": { "type": "string", "minLength": 4, "maxLength": 48 },
+        "scopeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "txId": { "type": "string", "maxLength": 128 },
+        "deltaScore": { "type": "integer" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 400 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdAtIso": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "action",
+        "category",
+        "period",
+        "periodKey",
+        "scopeId",
+        "targetId",
+        "deltaScore",
+        "reason",
+        "actorUid",
+        "createdAtIso"
+      ]
+    }
+  },
+  "firestore": {
+    "/siteStats/{statId}": {
+      "schema": { "$ref": "#/entities/SiteVisitStats" },
+      "description": "Public aggregate unique visit counter document (/siteStats/uniqueVisitorsV2)."
+    },
+    "/uniqueVisitors/{visitorHash}": {
+      "schema": { "$ref": "#/entities/UniqueVisitorMarker" },
+      "description": "Per-IP SHA-256 hash deduplication markers preventing repeat counts for the same IP."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private member account & PII documents keyed by Firebase Auth UID."
+    },
+    "/memberDirectory/{userId}": {
+      "schema": { "$ref": "#/entities/MemberDirectoryProfile" },
+      "description": "Community-visible member profiles (no PII) keyed by Firebase Auth UID."
+    },
+    "/usernames/{usernameKey}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique lowercase username reservation docs."
+    },
+    "/bigoIds/{bigoIdKey}": {
+      "schema": { "$ref": "#/entities/BigoIdReservation" },
+      "description": "Unique lowercase Bigo/HIRAYA ID reservation docs."
+    },
+    "/groupMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/GroupMessage" },
+      "description": "Shared real-time HIRAYA Community Group Chat messages."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 conversation headers accessible only to participants."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private 1-to-1 direct messages accessible only to participants."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Official HIRAYA announcements."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Per-user real-time notifications."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports submitted for administrator review."
+    },
+    "/mediaPosts/{postId}": {
+      "schema": { "$ref": "#/entities/MediaPost" },
+      "description": "HIRAYA Community Feed posts."
+    },
+    "/mediaPosts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/MediaComment" },
+      "description": "Comments posted on HIRAYA Community Feed posts."
+    },
+    "/leadershipRoster/{entryId}": {
+      "schema": { "$ref": "#/entities/LeadershipRosterEntry" },
+      "description": "Editable HIRAYA Leadership & Family Roles showcase cards."
+    },
+    "/videoAssets/{videoId}": {
+      "schema": { "$ref": "#/entities/VideoAsset" },
+      "description": "Original-quality chunked video metadata records."
+    },
+    "/videoAssets/{videoId}/chunks/{chunkIndex}": {
+      "schema": { "$ref": "#/entities/VideoChunk" },
+      "description": "Individual sequential data chunks for a VideoAsset."
+    },
+    "/liveRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/LiveRoom" },
+      "description": "LiveKit-powered HIRAYA Live, Multi-guest, Voice, Video & Game rooms."
+    },
+    "/liveRooms/{roomId}/seats/{seatId}": {
+      "schema": { "$ref": "#/entities/LiveRoomSeat" },
+      "description": "Panel seats (0..11) inside a HIRAYA live room."
+    },
+    "/liveRooms/{roomId}/viewers/{viewerUid}": {
+      "schema": { "$ref": "#/entities/LiveRoomViewer" },
+      "description": "Real-time non-PII viewer presence inside a HIRAYA live room."
+    },
+    "/liveRooms/{roomId}/messages/{messageId}": {
+      "description": "Real-time in-room live chat and gift broadcast messages."
+    },
+    "/liveRooms/{roomId}/seatRequests/{reqUid}": {
+      "description": "Guest seat join requests inside multi-guest, voice, or video rooms."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}": {
+      "schema": { "$ref": "#/entities/RoomDailyTask" },
+      "description": "Manila-timezone daily task counters (YYYY-MM-DD) for live rooms, written strictly by server."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}/givers/{uid}": {
+      "schema": { "$ref": "#/entities/RoomDailyTaskMarker" },
+      "description": "Per-user deduplication marker ensuring unique_givers_count increments once per user per Manila day."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}/guests/{uid}": {
+      "schema": { "$ref": "#/entities/RoomDailyTaskMarker" },
+      "description": "Per-user deduplication marker ensuring unique_guests_count increments once per user per Manila day."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/RoomDailyTaskClaim" },
+      "description": "One-time host and participant daily task reward claim receipts."
+    },
+    "/follows/{followId}": {
+      "description": "Follower -> Target user social graph links."
+    },
+    "/wallets/{uid}": {
+      "description": "HIRAYA user diamond balance and creator earnings wallet."
+    },
+    "/walletTransactions/{txId}": {
+      "description": "Diamond recharge, gift, mission, withdrawal, and admin wallet ledger."
+    },
+    "/rechargeOrders/{orderId}": {
+      "description": "PayMongo GCash diamond recharge checkout & payment verification records."
+    },
+    "/giftTransactions/{txId}": {
+      "description": "Real-time virtual gift send/receive ledger."
+    },
+    "/withdrawalRequests/{reqId}": {
+      "description": "Creator diamond-to-cash GCash payout withdrawal requests."
+    },
+    "/pkBattles/{battleId}": {
+      "description": "Live room PK Battles with countdown timer and real-time diamond scores."
+    },
+    "/userMissions/{entryId}": {
+      "description": "User mission completion and claim tracking."
+    },
+    "/events/{eventId}": {
+      "description": "Platform events (Lucky Star, creator campaigns)."
+    },
+    "/moderationQueue/{itemId}": {
+      "description": "Gemini AI moderation & human review queue."
+    },
+    "/userWarnings/{warningId}": {
+      "description": "Admin moderation warnings and strikes issued to users."
+    },
+    "/reportAppeals/{appealId}": {
+      "description": "User appeals for moderation decisions or account restrictions."
+    },
+    "/adminAuditLogs/{logId}": {
+      "description": "Administrator action audit trail."
+    },
+    "/platformSettings/{settingId}": {
+      "description": "Global HIRAYA platform settings managed by administrators."
+    },
+    "/rankingRulesConfig/{configId}": {
+      "schema": { "$ref": "#/entities/RankingRulesConfig" },
+      "description": "Server-authoritative scoring rules and regional configuration for live rankings."
+    },
+    "/rankingPeriods/{periodDocId}": {
+      "schema": { "$ref": "#/entities/RankingPeriod" },
+      "description": "Authoritative hourly, daily, and weekly ranking period state and boundaries."
+    },
+    "/rankingEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/RankingLeaderboardEntry" },
+      "description": "Pre-aggregated, PII-free leaderboard entries keyed by periodDocId and UID."
+    },
+    "/rankingContributions/{contribId}": {
+      "schema": { "$ref": "#/entities/RankingContribution" },
+      "description": "Idempotent contribution ledger linking verified gift/engagement events to scores."
+    },
+    "/rankingSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/RankingSnapshot" },
+      "description": "Immutable historical ranking winner archives saved upon period rollover."
+    },
+    "/rankingBadges/{badgeId}": {
+      "schema": { "$ref": "#/entities/RankingBadge" },
+      "description": "Period-scoped and archived champion badges displayed in rooms, lists, and profiles."
+    },
+    "/rankingAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RankingAuditLog" },
+      "description": "Immutable append-only audit trail for gift reversals and admin ranking adjustments."
+    }
+  }
+}
