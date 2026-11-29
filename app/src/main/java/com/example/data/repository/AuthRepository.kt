@@ -1,6 +1,8 @@
 package com.example.data.repository
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -113,19 +115,24 @@ class AuthRepository(
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
                 .build()
+            val promptContext = activityContext.findActivity() ?: activityContext
             val result = credentialManager.getCredential(
-                context = activityContext,
+                context = promptContext,
                 request = request
             )
             handleGoogleCredential(result.credential)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(TAG, "Interactive Google Sign-In was cancelled or rejected by Play Services (check SHA-1 registration)", e)
+            Log.w(
+                "Auth",
+                "Google Sign-In cancelled or dismissed (check SHA-1 registration): type=${e.type}, msg=${e.message}",
+                e
+            )
             AuthResult.Cancelled
         } catch (e: NoCredentialException) {
             Log.w(TAG, "No Google credential available on device", e)
             AuthResult.Error("No Google account found on this device. Add a Google account in device Settings.")
         } catch (e: GetCredentialException) {
-            Log.e(TAG, "CredentialManager error during Google Sign-In", e)
+            Log.e(TAG, "CredentialManager error during Google Sign-In: type=${e.type}, msg=${e.message}", e)
             AuthResult.Error(e.localizedMessage ?: "Unable to sign in with Google.")
         } catch (e: CancellationException) {
             throw e
@@ -147,8 +154,9 @@ class AuthRepository(
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(option)
                 .build()
+            val promptContext = activityContext.findActivity() ?: activityContext
             val result = credentialManager.getCredential(
-                context = activityContext,
+                context = promptContext,
                 request = request
             )
             handleGoogleCredential(result.credential)
@@ -477,5 +485,11 @@ class AuthRepository(
             updatedAt = data["updatedAt"] as? Timestamp,
             lastActive = data["lastActive"] as? Timestamp
         )
+    }
+
+    private tailrec fun Context.findActivity(): Activity? = when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
     }
 }

@@ -42,18 +42,14 @@ jobs:
             printf '%s\n' "YOUTUBE_API_KEY=$YOUTUBE_API_KEY"
           } > .env
 
-      - name: Generate Debug Keystore
+      - name: Decode Debug Keystore
         run: |
-          keytool -genkeypair \
-            -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          else
+            echo "Missing debug.keystore.base64 in repository root" >&2
+            exit 1
+          fi
 
       - name: Build Debug APK
         run: gradle assembleDebug
