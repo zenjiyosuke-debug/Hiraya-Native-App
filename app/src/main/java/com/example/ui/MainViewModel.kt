@@ -52,12 +52,17 @@ import com.example.data.model.WithdrawalRequest
 import com.example.data.repository.AccountStreamState
 import com.example.data.repository.AuthResult
 import com.example.data.repository.YouTubeSearchResult
+import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.components.HirayaMainTab
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -116,6 +121,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedPostForComments = MutableStateFlow<String?>(null)
     val selectedPostForComments: StateFlow<String?> = _selectedPostForComments.asStateFlow()
 
+    private val _pendingRoomNavigationId = MutableStateFlow<String?>(null)
+    val pendingRoomNavigationId: StateFlow<String?> = _pendingRoomNavigationId.asStateFlow()
+
     private val _watchMinutesToday = MutableStateFlow(0)
     val watchMinutesToday: StateFlow<Int> = _watchMinutesToday.asStateFlow()
 
@@ -142,6 +150,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val currentAccount: StateFlow<UserAccount?> = readyAccountFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        observeRealtimePhoneAlerts()
+    }
+
+    private fun observeRealtimePhoneAlerts() {
+        viewModelScope.launch {
+            readyAccountFlow
+                .distinctUntilChangedBy { it?.uid }
+                .collectLatest { acc ->
+                    if (acc == null) return@collectLatest
+                    val alertedRoomIds = mutableSetOf<String>()
+                    coroutineScope {
+                        launch {
+                            var seededRooms = false
+                            val seenRoomIds = mutableSetOf<String>()
+                            combine(
+                                liveRepo.observeActiveLiveRooms(),
+                                communityRepo.observeFollows()
+                            ) { rooms, followList ->
+                                rooms to followList
+                            }.collect { (rooms, followList) ->
+                                val followingUids = followList
+                                    .asSequence()
+                                    .filter { it.followerUid == acc.uid }
+                                    .map { it.targetUid }
+                                    .toSet()
+
+                                if (!seededRooms) {
+                                    rooms.forEach { seenRoomIds.add(it.id) }
+                                    seededRooms = true
+                                    return@collect
+                                }
+
+                                val nowMs = System.currentTimeMillis()
+                                rooms.forEach { room ->
+                                    if (seenRoomIds.add(room.id) &&
+                                        room.hostUid != acc.uid &&
+                                        room.hostUid in followingUids &&
+                                        (room.createdAt == null || nowMs - room.createdAt.toDate().time < 5 * 60_000L)
+                                    ) {
+                                        alertedRoomIds.add(room.id)
+                                        HirayaFirebaseMessagingService.showLocalNotification(
+                                            context = getApplication(),
+                                            title = "${room.hostName.ifBlank { "Creator" }} is LIVE now!",
+                                            body = room.title,
+                                            linkSection = "live",
+                                            linkTargetId = room.id,
+                                            notificationId = room.id.hashCode()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        launch {
+                            var seededNotifs = false
+                            val seenNotifIds = mutableSetOf<String>()
+                            communityRepo.observeNotifications(acc.uid).collect { list ->
+                                if (!seededNotifs) {
+                                    list.forEach { seenNotifIds.add(it.id) }
+                                    seededNotifs = true
+                                    return@collect
+                                }
+                                val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
+                                list.forEach { item ->
+                                    if (!seenNotifIds.add(item.id) || item.read) return@forEach
+                                    if (item.type == "live_start" && item.linkTargetId in alertedRoomIds) {
+                                        return@forEach
+                                    }
+                                    val allowed = when (item.type) {
+                                        "direct_message" -> prefs.directMessages
+                                        "group_chat" -> prefs.groupChat
+                                        "announcement" -> prefs.announcements
+                                        else -> true
+                                    }
+                                    if (!allowed) return@forEach
+                                    if (item.type == "live_start" && item.linkTargetId.isNotBlank()) {
+                                        alertedRoomIds.add(item.linkTargetId)
+                                    }
+                                    HirayaFirebaseMessagingService.showLocalNotification(
+                                        context = getApplication(),
+                                        title = item.title.ifBlank { "HIRAYA Alert" },
+                                        body = item.body,
+                                        linkSection = item.linkSection,
+                                        linkTargetId = item.linkTargetId,
+                                        notificationId = item.id.hashCode()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
 
     val liveRooms: StateFlow<List<LiveRoom>> = readyAccountFlow
         .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else liveRepo.observeActiveLiveRooms() }
@@ -436,11 +539,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _activeTab.value = HirayaMainTab.LIVE
                 if (!linkTargetId.isNullOrBlank()) {
                     enterRoom(linkTargetId)
+                    _pendingRoomNavigationId.value = linkTargetId
                 }
             }
             "feed" -> _activeTab.value = HirayaMainTab.FEED
             "profile" -> _activeTab.value = HirayaMainTab.ME
         }
+    }
+
+    fun consumePendingRoomNavigation() {
+        _pendingRoomNavigationId.value = null
     }
 
     fun detectCurrentCity() {

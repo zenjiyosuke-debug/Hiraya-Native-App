@@ -131,11 +131,63 @@ class DiscoveryLiveRepository(
                 put("updatedAt", ts)
             }
             firestore.collection("liveRooms").document(roomId).set(payload).await()
+            notifyFollowersLiveStarted(
+                hostUid = uid,
+                hostName = account.displayName.ifBlank { "Creator" },
+                roomId = roomId,
+                roomTitle = cleanTitle
+            )
             Result.success(roomId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId"), e))
+        }
+    }
+
+    private suspend fun notifyFollowersLiveStarted(
+        hostUid: String,
+        hostName: String,
+        roomId: String,
+        roomTitle: String
+    ) {
+        runCatching {
+            val followerDocs = firestore.collection("follows")
+                .whereEqualTo("targetUid", hostUid)
+                .limit(200)
+                .get()
+                .await()
+            val followerUids = followerDocs.documents
+                .mapNotNull { it.getString("followerUid") }
+                .filter { it.isNotBlank() && it != hostUid }
+                .distinct()
+            if (followerUids.isEmpty()) return
+
+            val ts = FieldValue.serverTimestamp()
+            val cleanHost = hostName.take(60)
+            val alertTitle = "$cleanHost is LIVE now!".take(140)
+            val alertBody = roomTitle.take(400)
+            followerUids.chunked(400).forEach { chunk ->
+                val batch = firestore.batch()
+                chunk.forEach { recipientUid ->
+                    val notifRef = firestore.collection("notifications").document()
+                    batch.set(
+                        notifRef,
+                        mapOf(
+                            "recipientUid" to recipientUid,
+                            "senderUid" to hostUid,
+                            "type" to "live_start",
+                            "title" to alertTitle,
+                            "body" to alertBody,
+                            "linkSection" to "live",
+                            "linkTargetId" to roomId,
+                            "read" to false,
+                            "createdAt" to ts
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
         }
     }
 

@@ -8,7 +8,7 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const DB_ID = "ai-studio-hirayaapp-f3b5719f-6782-46ca-aecc-7359a1575f2e";
+const DB_ID = "ai-studio-android-hirayana-e13017f5-46af-4f93-9faa-6d9053554964";
 const ALICE_UID = "alice_hiraya_001";
 const BOB_UID = "bob_hiraya_002";
 
@@ -447,6 +447,34 @@ test("Authenticated mediaPosts, groupMessages, conversations, and liveRooms matc
     aliceDb.collection("notifications").where("recipientUid", "==", ALICE_UID).get()
   );
   await assertFails(aliceDb.collection("notifications").get());
+
+  // Creator can send live_start notification to a follower; spoofed senderUid fails
+  await assertSucceeds(
+    aliceDb.collection("notifications").add({
+      recipientUid: BOB_UID,
+      senderUid: ALICE_UID,
+      type: "live_start",
+      title: "Display alice is LIVE now!",
+      body: "Alice Chill Stage",
+      linkSection: "live",
+      linkTargetId: roomId,
+      read: false,
+      createdAt: aliceTs,
+    })
+  );
+  await assertFails(
+    bobDb.collection("notifications").add({
+      recipientUid: BOB_UID,
+      senderUid: ALICE_UID,
+      type: "live_start",
+      title: "Spoofed",
+      body: "Spoofed live alert",
+      linkSection: "live",
+      linkTargetId: roomId,
+      read: false,
+      createdAt: bobTs,
+    })
+  );
 
   // Client cannot directly update wallets balance
   await assertFails(

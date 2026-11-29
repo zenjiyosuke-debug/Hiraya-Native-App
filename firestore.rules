@@ -880,7 +880,7 @@ service cloud.firestore {
         ])
         && isValidId(data.recipientUid)
         && data.senderUid is string && data.senderUid.size() <= 128
-        && data.type in ['approval', 'rejection', 'announcement', 'group_chat', 'direct_message', 'admin_notice', 'gift', 'follow', 'pk_battle', 'wallet']
+        && data.type in ['approval', 'rejection', 'announcement', 'group_chat', 'direct_message', 'admin_notice', 'gift', 'follow', 'pk_battle', 'wallet', 'live_start']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 400
         && data.linkSection is string && data.linkSection.size() <= 40
@@ -904,7 +904,7 @@ service cloud.firestore {
           || (
             isApprovedMember()
             && incoming().senderUid == request.auth.uid
-            && incoming().type in ['group_chat', 'direct_message', 'gift', 'follow', 'pk_battle']
+            && incoming().type in ['group_chat', 'direct_message', 'gift', 'follow', 'pk_battle', 'live_start']
           )
         );
       allow update: if isValidId(notificationId)

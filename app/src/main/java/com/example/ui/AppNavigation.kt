@@ -3,6 +3,8 @@ package com.example.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -239,15 +241,37 @@ private fun AuthenticatedAppShell(
     val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
     val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
 
+    val pendingRoomNavigationId by viewModel.pendingRoomNavigationId.collectAsStateWithLifecycle()
+
     val context = LocalContext.current
+    val notificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.syncFcmTokenOnLaunch(granted)
+    }
+
     LaunchedEffect(account.uid) {
         viewModel.refreshWatchMinutes()
-        val hasPushPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            viewModel.syncFcmTokenOnLaunch(granted)
+            if (!granted) {
+                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
         } else {
-            true
+            viewModel.syncFcmTokenOnLaunch(true)
         }
-        viewModel.syncFcmTokenOnLaunch(hasPushPerm)
+    }
+
+    LaunchedEffect(pendingRoomNavigationId) {
+        val roomId = pendingRoomNavigationId
+        if (!roomId.isNullOrBlank()) {
+            viewModel.consumePendingRoomNavigation()
+            navController.navigate(LiveStageRoute(roomId))
+        }
     }
 
     var showSearch by remember { mutableStateOf(false) }

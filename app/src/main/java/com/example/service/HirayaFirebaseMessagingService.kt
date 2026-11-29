@@ -52,6 +52,52 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
                 }
             }
         }
+        fun showLocalNotification(
+            context: Context,
+            title: String,
+            body: String,
+            linkSection: String = "",
+            linkTargetId: String = "",
+            notificationId: Int = Random.nextInt(1000, Int.MAX_VALUE)
+        ) {
+            ensureChannel(context)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+
+            val tapIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (linkSection.isNotBlank()) putExtra(EXTRA_LINK_SECTION, linkSection)
+                if (linkTargetId.isNotBlank()) putExtra(EXTRA_LINK_TARGET_ID, linkTargetId)
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                notificationId,
+                tapIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setContentIntent(pendingIntent)
+                .build()
+
+            runCatching {
+                NotificationManagerCompat.from(context).notify(notificationId, notification)
+            }
+        }
     }
 
     override fun onCreate() {
@@ -92,13 +138,6 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        ensureChannel(this)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
 
         val title = message.notification?.title
             ?: message.data["title"]
@@ -109,30 +148,12 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
         val linkSection = message.data["linkSection"].orEmpty()
         val linkTargetId = message.data["linkTargetId"].orEmpty()
 
-        val tapIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            if (linkSection.isNotBlank()) putExtra(EXTRA_LINK_SECTION, linkSection)
-            if (linkTargetId.isNotBlank()) putExtra(EXTRA_LINK_TARGET_ID, linkTargetId)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            Random.nextInt(1, Int.MAX_VALUE),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        showLocalNotification(
+            context = this,
+            title = title,
+            body = body,
+            linkSection = linkSection,
+            linkTargetId = linkTargetId
         )
-
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        runCatching {
-            NotificationManagerCompat.from(this).notify(Random.nextInt(1000, Int.MAX_VALUE), notification)
-        }
     }
 }
