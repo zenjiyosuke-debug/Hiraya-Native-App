@@ -21,8 +21,11 @@ import com.example.data.model.UserAccount
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
+import com.google.firebase.FirebaseException
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentReference
@@ -48,7 +51,7 @@ import kotlin.random.Random
 
 sealed interface AuthResult {
     data class Success(val user: FirebaseUser) : AuthResult
-    data object Cancelled : AuthResult
+    data class Cancelled(val type: String = "", val reason: String? = null) : AuthResult
     data class Error(val message: String) : AuthResult
 }
 
@@ -69,6 +72,7 @@ class AuthRepository(
 
     companion object {
         private const val TAG = "HirayaAuthRepo"
+        const val DIAG_TAG = "HirayaAuthDiag"
         const val BOOTSTRAPPED_ADMIN_EMAIL = "markanthonydelmundo20@gmail.com"
         private val USERNAME_RE = Regex("^[a-z0-9_.]{3,32}$")
         private val BIGO_ID_RE = Regex("^[a-z0-9_.\\-]{2,64}$")
@@ -76,44 +80,91 @@ class AuthRepository(
 
     fun observeAuthUser(): Flow<FirebaseUser?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            trySend(firebaseAuth.currentUser)
+            val user = firebaseAuth.currentUser
+            Log.i(
+                DIAG_TAG,
+                "[Stage 5] AuthStateListener fired: hasUser=${user != null}, uid=${user?.uid}, email=${user?.email}, emailVerified=${user?.isEmailVerified}, providers=${user?.providerData?.map { it.providerId }}"
+            )
+            trySend(user)
         }
         auth.addAuthStateListener(listener)
-        trySend(auth.currentUser)
+        val initialUser = auth.currentUser
+        Log.i(
+            DIAG_TAG,
+            "[Stage 5] observeAuthUser initial: hasUser=${initialUser != null}, uid=${initialUser?.uid}, email=${initialUser?.email}"
+        )
+        trySend(initialUser)
         awaitClose { auth.removeAuthStateListener(listener) }
     }
 
     fun observeAccount(uid: String): Flow<AccountStreamState> = callbackFlow {
         if (uid.isBlank()) {
+            Log.w(DIAG_TAG, "[Stage 6] observeAccount called with blank uid -> Unauthenticated")
             trySend(AccountStreamState.Unauthenticated)
             close()
             return@callbackFlow
         }
+        Log.i(
+            DIAG_TAG,
+            "[Stage 6] observeAccount starting Firestore lookup for users/$uid (projectId=${firestore.app.options.projectId})"
+        )
         launch {
             runCatching { firestore.enableNetwork().await() }
-                .onFailure { Log.w(TAG, "observeAccount enableNetwork warning for uid=$uid", it) }
+                .onSuccess { Log.d(DIAG_TAG, "[Stage 6] firestore.enableNetwork() succeeded for users/$uid") }
+                .onFailure { err ->
+                    Log.w(DIAG_TAG, "[Stage 6] firestore.enableNetwork() warning for users/$uid: ${err.javaClass.name}: ${err.message}", err)
+                }
         }
         val docRef = firestore.collection("users").document(uid)
         val reg = docRef.addSnapshotListener { snap, error ->
             if (error != null) {
+                Log.e(
+                    DIAG_TAG,
+                    "[Stage 6] Firestore users/$uid snapshot error: class=${error.javaClass.name}, code=${error.code.name}, msg=${error.message}",
+                    error
+                )
                 val msg = FirestoreErrorHandler.handle(error, OperationType.GET, "users/$uid")
                 trySend(AccountStreamState.Error(msg))
                 return@addSnapshotListener
             }
             val currentUser = auth.currentUser
+            Log.i(
+                DIAG_TAG,
+                "[Stage 6] Firestore users/$uid snapshot: currentUserUid=${currentUser?.uid}, snapNull=${snap == null}, exists=${snap?.exists()}, isFromCache=${snap?.metadata?.isFromCache}, hasPendingWrites=${snap?.metadata?.hasPendingWrites()}"
+            )
             if (currentUser == null) {
+                Log.w(DIAG_TAG, "[Stage 6] auth.currentUser became null during users/$uid lookup -> emitting Unauthenticated")
                 trySend(AccountStreamState.Unauthenticated)
                 return@addSnapshotListener
             }
             if (snap == null || !snap.exists()) {
+                Log.i(DIAG_TAG, "[Stage 6] users/$uid does not exist -> emitting NeedsProfile(uid=${currentUser.uid})")
                 trySend(AccountStreamState.NeedsProfile(currentUser))
                 return@addSnapshotListener
             }
-            val account = mapUserDoc(uid, snap)
-            trySend(AccountStreamState.Ready(account))
+            try {
+                val account = mapUserDoc(uid, snap)
+                Log.i(
+                    DIAG_TAG,
+                    "[Stage 6] users/$uid loaded successfully -> emitting Ready(username=${account.username}, status=${account.accountStatus})"
+                )
+                trySend(AccountStreamState.Ready(account))
+            } catch (e: Exception) {
+                Log.e(
+                    DIAG_TAG,
+                    "[Stage 6] Failed to parse users/$uid document: class=${e.javaClass.name}, msg=${e.message}",
+                    e
+                )
+                trySend(AccountStreamState.Error("Failed to read user profile (${e.javaClass.simpleName}): ${e.message}"))
+            }
         }
         awaitClose { reg.remove() }
     }.catch { error ->
+        Log.e(
+            DIAG_TAG,
+            "[Stage 6] observeAccount flow exception for users/$uid: class=${error.javaClass.name}, msg=${error.message}",
+            error
+        )
         if (FirestoreErrorHandler.shouldRethrowCancellation(error)) throw error
         emit(AccountStreamState.Error(FirestoreErrorHandler.toFriendlyMessage(error, OperationType.GET, "users/$uid")))
     }
@@ -121,41 +172,78 @@ class AuthRepository(
     suspend fun signInWithGoogleInteractive(activityContext: Context): AuthResult {
         return try {
             val serverClientId = context.getString(R.string.default_web_client_id)
+            val promptContext = activityContext.findActivity() ?: activityContext
+            Log.i(
+                DIAG_TAG,
+                "[Stage 1] Starting interactive Google Sign-In: promptContext=${promptContext.javaClass.name}, isActivity=${promptContext is Activity}, webClientIdConfigured=${serverClientId.isNotBlank()}, webClientIdLength=${serverClientId.length}"
+            )
             val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
                 .build()
-            val promptContext = activityContext.findActivity() ?: activityContext
             val result = credentialManager.getCredential(
                 context = promptContext,
                 request = request
             )
+            Log.i(
+                DIAG_TAG,
+                "[Stage 1] Google account selection returned credential: class=${result.credential.javaClass.name}, type=${result.credential.type}"
+            )
             handleGoogleCredential(result.credential)
         } catch (e: GetCredentialCancellationException) {
-            Log.w(
-                "Auth",
-                "Google Sign-In cancelled or dismissed (check SHA-1 registration): type=${e.type}, msg=${e.message}",
+            Log.e(
+                DIAG_TAG,
+                "[Stage 1] GetCredentialCancellationException: class=${e.javaClass.name}, type=${e.type}, errorMessage=${e.errorMessage}, msg=${e.message}",
                 e
             )
-            AuthResult.Cancelled
+            AuthResult.Cancelled(
+                type = e.type,
+                reason = e.errorMessage?.toString()?.takeIf { it.isNotBlank() } ?: e.message
+            )
         } catch (e: NoCredentialException) {
-            Log.w(TAG, "No Google credential available on device", e)
-            AuthResult.Error("No Google account found on this device. Add a Google account in device Settings.")
+            Log.e(
+                DIAG_TAG,
+                "[Stage 1] NoCredentialException: class=${e.javaClass.name}, type=${e.type}, errorMessage=${e.errorMessage}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error(
+                "No Google credential available (${e.type}): ${e.errorMessage ?: e.message ?: "Add a Google account in device Settings."}"
+            )
         } catch (e: GetCredentialException) {
-            Log.e(TAG, "CredentialManager error during Google Sign-In: type=${e.type}, msg=${e.message}", e)
-            AuthResult.Error(e.localizedMessage ?: "Unable to sign in with Google.")
+            Log.e(
+                DIAG_TAG,
+                "[Stage 1] GetCredentialException: class=${e.javaClass.name}, type=${e.type}, errorMessage=${e.errorMessage}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error(
+                "Google credential error (${e.javaClass.simpleName} / ${e.type}): ${e.errorMessage ?: e.message ?: "Unknown CredentialManager error"}"
+            )
         } catch (e: CancellationException) {
+            Log.w(DIAG_TAG, "[Stage 1] Coroutine CancellationException during signInWithGoogleInteractive: ${e.message}", e)
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected sign-in error", e)
-            AuthResult.Error(e.localizedMessage ?: "Sign-in failed. Please try again.")
+            Log.e(
+                DIAG_TAG,
+                "[Stage 1] Unexpected exception during Google account selection: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error("Google Sign-In failed (${e.javaClass.simpleName}): ${e.message ?: e.localizedMessage ?: "Unexpected error"}")
         }
     }
 
     suspend fun attemptSilentGoogleSignIn(activityContext: Context): AuthResult? {
-        if (auth.currentUser != null) return null
+        val existingUser = auth.currentUser
+        if (existingUser != null) {
+            Log.d(DIAG_TAG, "[Stage 1-Silent] Skipping silent sign-in; FirebaseAuth.currentUser already present (uid=${existingUser.uid})")
+            return null
+        }
         return try {
             val serverClientId = context.getString(R.string.default_web_client_id)
+            val promptContext = activityContext.findActivity() ?: activityContext
+            Log.d(
+                DIAG_TAG,
+                "[Stage 1-Silent] Attempting silent Google Sign-In: promptContext=${promptContext.javaClass.name}, webClientIdConfigured=${serverClientId.isNotBlank()}"
+            )
             val option = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
                 .setServerClientId(serverClientId)
@@ -164,35 +252,128 @@ class AuthRepository(
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(option)
                 .build()
-            val promptContext = activityContext.findActivity() ?: activityContext
             val result = credentialManager.getCredential(
                 context = promptContext,
                 request = request
             )
+            Log.i(
+                DIAG_TAG,
+                "[Stage 1-Silent] Silent credential returned: class=${result.credential.javaClass.name}, type=${result.credential.type}"
+            )
             handleGoogleCredential(result.credential)
-        } catch (_: GetCredentialCancellationException) {
+        } catch (e: GetCredentialCancellationException) {
+            Log.d(DIAG_TAG, "[Stage 1-Silent] Cancelled: type=${e.type}, msg=${e.message}")
             null
-        } catch (_: NoCredentialException) {
+        } catch (e: NoCredentialException) {
+            Log.d(DIAG_TAG, "[Stage 1-Silent] No authorized silent credential: type=${e.type}, msg=${e.message}")
+            null
+        } catch (e: GetCredentialException) {
+            Log.w(DIAG_TAG, "[Stage 1-Silent] GetCredentialException: class=${e.javaClass.name}, type=${e.type}, msg=${e.message}", e)
             null
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(DIAG_TAG, "[Stage 1-Silent] Unexpected silent sign-in failure: class=${e.javaClass.name}, msg=${e.message}", e)
             null
         }
     }
 
     private suspend fun handleGoogleCredential(credential: androidx.credentials.Credential): AuthResult {
-        if (credential is CustomCredential &&
-            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        if (credential !is CustomCredential ||
+            credential.type != GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
         ) {
-            val googleCred = GoogleIdTokenCredential.createFrom(credential.data)
-            val firebaseCred = GoogleAuthProvider.getCredential(googleCred.idToken, null)
-            val authResult = auth.signInWithCredential(firebaseCred).await()
-            val fbUser = authResult.user
-                ?: return AuthResult.Error("Firebase sign-in returned no user.")
-            return AuthResult.Success(fbUser)
+            Log.e(
+                DIAG_TAG,
+                "[Stage 2] Unsupported credential returned: class=${credential.javaClass.name}, type=${credential.type}"
+            )
+            return AuthResult.Error("Unsupported credential type returned (${credential.javaClass.simpleName}: ${credential.type}).")
         }
-        return AuthResult.Error("Unsupported credential type returned.")
+
+        val googleCred = try {
+            GoogleIdTokenCredential.createFrom(credential.data)
+        } catch (e: GoogleIdTokenParsingException) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 2] GoogleIdTokenParsingException while extracting Google ID token: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            return AuthResult.Error("Google ID token parsing failed (${e.javaClass.simpleName}): ${e.message ?: "Invalid Google ID token payload."}")
+        } catch (e: Exception) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 2] Exception while extracting Google ID token: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            return AuthResult.Error("Google ID token retrieval failed (${e.javaClass.simpleName}): ${e.message ?: "Unknown error"}")
+        }
+
+        val tokenLen = googleCred.idToken.length
+        Log.i(
+            DIAG_TAG,
+            "[Stage 2] Google ID token retrieved: accountId=${googleCred.id}, hasDisplayName=${!googleCred.displayName.isNullOrBlank()}, idTokenPresent=${tokenLen > 0}, idTokenLength=$tokenLen"
+        )
+        if (googleCred.idToken.isBlank()) {
+            Log.e(DIAG_TAG, "[Stage 2] Retrieved GoogleIdTokenCredential has blank idToken for accountId=${googleCred.id}")
+            return AuthResult.Error("Google returned an empty ID token.")
+        }
+
+        val firebaseCred = try {
+            GoogleAuthProvider.getCredential(googleCred.idToken, null).also { cred ->
+                Log.i(
+                    DIAG_TAG,
+                    "[Stage 3] Firebase credential created: provider=${cred.provider}, signInMethod=${cred.signInMethod}"
+                )
+            }
+        } catch (e: Exception) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 3] Failed creating Firebase GoogleAuthProvider credential: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            return AuthResult.Error("Firebase credential creation failed (${e.javaClass.simpleName}): ${e.message}")
+        }
+
+        return try {
+            val authResult = auth.signInWithCredential(firebaseCred).await()
+            val signedInUser = authResult.user
+            val currentUser = auth.currentUser
+            Log.i(
+                DIAG_TAG,
+                "[Stage 4] Firebase signInWithCredential succeeded: resultUid=${signedInUser?.uid}, isNewUser=${authResult.additionalUserInfo?.isNewUser}, providerId=${authResult.additionalUserInfo?.providerId}"
+            )
+            Log.i(
+                DIAG_TAG,
+                "[Stage 5] FirebaseAuth.currentUser after signInWithCredential: hasUser=${currentUser != null}, uid=${currentUser?.uid}, email=${currentUser?.email}, emailVerified=${currentUser?.isEmailVerified}, providers=${currentUser?.providerData?.map { it.providerId }}"
+            )
+            if (signedInUser == null) {
+                Log.e(DIAG_TAG, "[Stage 4] signInWithCredential returned null user!")
+                return AuthResult.Error("Firebase sign-in returned no user.")
+            }
+            AuthResult.Success(signedInUser)
+        } catch (e: FirebaseAuthException) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 4] FirebaseAuthException in signInWithCredential: class=${e.javaClass.name}, errorCode=${e.errorCode}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error("Firebase Auth failed [${e.errorCode}] (${e.javaClass.simpleName}): ${e.message ?: e.localizedMessage}")
+        } catch (e: FirebaseException) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 4] FirebaseException in signInWithCredential: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error("Firebase error (${e.javaClass.simpleName}): ${e.message ?: e.localizedMessage}")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(
+                DIAG_TAG,
+                "[Stage 4] Unexpected exception in signInWithCredential: class=${e.javaClass.name}, msg=${e.message}",
+                e
+            )
+            AuthResult.Error("Firebase sign-in failed (${e.javaClass.simpleName}): ${e.message ?: e.localizedMessage}")
+        }
     }
 
     suspend fun completeProfile(
@@ -241,16 +422,23 @@ class AuthRepository(
 
         var currentStepPath = "auth/idToken"
         var currentOp = OperationType.CREATE
+        Log.i(
+            DIAG_TAG,
+            "[Stage 7] Starting completeProfile: uid=$uid, username=$usernameLower, bigoId=$bigoIdLower, hasAvatar=${cleanAvatar.isNotBlank()}"
+        )
         return try {
             // Verify Google/Firebase ID token is active before touching Firestore
             val tokenResult = fbUser.getIdToken(true).await()
+            val tokenLen = tokenResult.token?.length ?: 0
+            Log.i(DIAG_TAG, "[Stage 7] Firebase ID token refreshed for uid=$uid: tokenPresent=${tokenLen > 0}, tokenLength=$tokenLen")
             if (tokenResult.token.isNullOrBlank()) {
                 return Result.failure(IllegalStateException("Google authentication token is missing. Please sign in again."))
             }
 
             // Ensure Firestore transport is online after returning from Google Sign-In UI
             runCatching { firestore.enableNetwork().await() }
-                .onFailure { Log.w(TAG, "enableNetwork() warning before registration", it) }
+                .onSuccess { Log.d(DIAG_TAG, "[Stage 7] firestore.enableNetwork() succeeded before registration") }
+                .onFailure { Log.w(DIAG_TAG, "[Stage 7] enableNetwork() warning before registration: ${it.javaClass.name}: ${it.message}", it) }
 
             currentOp = OperationType.GET
             currentStepPath = "usernames/$usernameLower"
@@ -365,17 +553,21 @@ class AuthRepository(
                 }
             }
 
+            Log.i(DIAG_TAG, "[Stage 7] Batch registration committed successfully for users/$uid")
             val snap = runCatching {
                 firestore.collection("users").document(uid).get(Source.SERVER).await()
-            }.getOrElse {
+            }.getOrElse { serverErr ->
+                Log.w(DIAG_TAG, "[Stage 7] Post-commit SERVER read failed for users/$uid (${serverErr.javaClass.name}: ${serverErr.message}), trying CACHE", serverErr)
                 runCatching {
                     firestore.collection("users").document(uid).get(Source.CACHE).await()
                 }.getOrNull()
             }
 
             if (snap != null && snap.exists()) {
+                Log.i(DIAG_TAG, "[Stage 7] Registration complete; verified users/$uid from Firestore (fromCache=${snap.metadata.isFromCache})")
                 Result.success(mapUserDoc(uid, snap))
             } else {
+                Log.w(DIAG_TAG, "[Stage 7] Registration batch committed for users/$uid, returning in-memory UserAccount fallback")
                 Result.success(
                     UserAccount(
                         uid = uid,
@@ -402,9 +594,16 @@ class AuthRepository(
                 )
             }
         } catch (e: CancellationException) {
+            Log.w(DIAG_TAG, "[Stage 7] completeProfile cancelled at step=$currentStepPath: ${e.message}", e)
             throw e
         } catch (e: Exception) {
             val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            val authEx = FirestoreErrorHandler.unwrapAuthException(e)
+            Log.e(
+                DIAG_TAG,
+                "[Stage 7] completeProfile failed at op=${currentOp.value} path=$currentStepPath: class=${e.javaClass.name}, fsCode=${fs?.code?.name}, authCode=${authEx?.errorCode}, msg=${e.message}",
+                e
+            )
             if (fs?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
                 val takenUsername = runCatching {
                     val s = firestore.collection("usernames").document(usernameLower).get(Source.SERVER).await()

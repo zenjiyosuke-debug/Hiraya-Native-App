@@ -1,7 +1,9 @@
 package com.example.core
 
 import android.util.Log
+import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -26,7 +28,9 @@ object FirestoreErrorHandler {
     ): String {
         val currentUser = FirebaseAuth.getInstance().currentUser
         val fsException = unwrapFirestoreException(error)
+        val authException = unwrapAuthException(error)
         val rootError = fsException
+            ?: authException
             ?: generateSequence(error) { it.cause }.firstOrNull { it !is CancellationException }
             ?: error
 
@@ -45,9 +49,14 @@ object FirestoreErrorHandler {
             put("providerInfo", JSONArray(providerInfoList))
         }
 
+        val resolvedCode = fsException?.code?.name
+            ?: authException?.errorCode
+            ?: rootError.javaClass.simpleName
+
         val errorInfoJson = JSONObject().apply {
+            put("exceptionClass", rootError.javaClass.name)
             put("error", rootError.message ?: rootError.toString())
-            put("code", fsException?.code?.name ?: rootError.javaClass.simpleName)
+            put("code", resolvedCode)
             put("operationType", operation.value)
             put("path", path)
             put("authInfo", authInfoJson)
@@ -63,6 +72,12 @@ object FirestoreErrorHandler {
             .firstOrNull()
     }
 
+    fun unwrapAuthException(error: Throwable): FirebaseAuthException? {
+        return generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseAuthException>()
+            .firstOrNull()
+    }
+
     fun shouldRethrowCancellation(error: Throwable): Boolean {
         return error is CancellationException && unwrapFirestoreException(error) == null
     }
@@ -73,13 +88,13 @@ object FirestoreErrorHandler {
         path: String? = null
     ): String {
         val fs = unwrapFirestoreException(error)
+        val location = listOfNotNull(operation?.value, path?.takeIf { it.isNotBlank() })
+            .joinToString(" ")
+            .takeIf { it.isNotBlank() }
+            ?.let { " [$it]" }
+            .orEmpty()
         if (fs != null) {
             val detail = fs.message?.trim().orEmpty()
-            val location = listOfNotNull(operation?.value, path?.takeIf { it.isNotBlank() })
-                .joinToString(" ")
-                .takeIf { it.isNotBlank() }
-                ?.let { " [$it]" }
-                .orEmpty()
             return when (fs.code) {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED ->
                     "Database permission denied$location: ${detail.ifBlank { "check account sign-in or Firestore rules." }}"
@@ -97,7 +112,16 @@ object FirestoreErrorHandler {
                     "Firestore error (${fs.code.name})$location: ${detail.ifBlank { "operation failed" }}"
             }
         }
-        return error.localizedMessage ?: "Registration failed (${error.javaClass.simpleName}). Please try again."
+        val authEx = unwrapAuthException(error)
+        if (authEx != null) {
+            return "Firebase Auth error (${authEx.errorCode})$location: ${authEx.message ?: authEx.localizedMessage ?: "unknown auth failure"}"
+        }
+        val fbEx = generateSequence(error) { it.cause }.filterIsInstance<FirebaseException>().firstOrNull()
+        if (fbEx != null) {
+            return "Firebase error (${fbEx.javaClass.simpleName})$location: ${fbEx.message ?: fbEx.localizedMessage ?: "unknown Firebase failure"}"
+        }
+        val msg = error.message ?: error.localizedMessage ?: error.toString()
+        return "${error.javaClass.simpleName}$location: $msg"
     }
 }
 

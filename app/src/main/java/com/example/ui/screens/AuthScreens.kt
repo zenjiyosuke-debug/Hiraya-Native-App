@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.catalog.HirayaCatalogs
+import com.example.data.repository.AuthRepository
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaLogoWordmark
 import com.example.ui.components.StatusBanner
@@ -90,7 +92,16 @@ fun AuthScreen(
     onAttemptSilentSignIn: () -> Unit
 ) {
     LaunchedEffect(Unit) {
+        Log.i(AuthRepository.DIAG_TAG, "[Stage 8] AuthScreen entered; triggering silent sign-in check")
         onAttemptSilentSignIn()
+    }
+    LaunchedEffect(statusMessage, statusIsError, isSigningIn) {
+        if (!statusMessage.isNullOrBlank()) {
+            Log.i(
+                AuthRepository.DIAG_TAG,
+                "[Stage 8] AuthScreen banner: isError=$statusIsError, isSigningIn=$isSigningIn, message=$statusMessage"
+            )
+        }
     }
 
     Box(
@@ -232,7 +243,10 @@ fun AuthScreen(
                     ) {
 
                         Button(
-                            onClick = onGoogleSignIn,
+                            onClick = {
+                                Log.i(AuthRepository.DIAG_TAG, "[Stage 1] Continue with Google button tapped")
+                                onGoogleSignIn()
+                            },
                             enabled = !isSigningIn,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -325,6 +339,12 @@ fun CompleteProfileScreen(
     ) -> Unit,
     onSignOut: () -> Unit
 ) {
+    LaunchedEffect(firebaseUser.uid) {
+        Log.i(
+            AuthRepository.DIAG_TAG,
+            "[Stage 8] CompleteProfileScreen entered for uid=${firebaseUser.uid}, email=${firebaseUser.email}"
+        )
+    }
     val defaultName = firebaseUser.displayName?.take(40).orEmpty()
     val defaultUser = firebaseUser.email
         ?.substringBefore("@")

@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import android.content.Context
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppContainer
@@ -50,6 +51,7 @@ import com.example.data.model.WalletAccount
 import com.example.data.model.WalletTransaction
 import com.example.data.model.WithdrawalRequest
 import com.example.data.repository.AccountStreamState
+import com.example.data.repository.AuthRepository
 import com.example.data.repository.AuthResult
 import com.example.data.repository.YouTubeSearchResult
 import com.example.service.HirayaFirebaseMessagingService
@@ -66,6 +68,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -139,9 +142,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val accountState: StateFlow<AccountStreamState> = authRepo.observeAuthUser()
         .flatMapLatest { user ->
             if (user == null) {
+                Log.i(AuthRepository.DIAG_TAG, "[Stage 8] observeAuthUser emitted null -> AccountStreamState.Unauthenticated")
                 flowOf(AccountStreamState.Unauthenticated)
             } else {
+                Log.i(AuthRepository.DIAG_TAG, "[Stage 6] observeAuthUser emitted uid=${user.uid} -> starting observeAccount")
                 authRepo.observeAccount(user.uid)
+            }
+        }
+        .onEach { state ->
+            when (state) {
+                AccountStreamState.Loading ->
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Loading")
+                AccountStreamState.Unauthenticated ->
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Unauthenticated (AuthScreen)")
+                is AccountStreamState.NeedsProfile ->
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=${state.firebaseUser.uid})")
+                is AccountStreamState.Ready ->
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Ready(uid=${state.account.uid}, username=${state.account.username})")
+                is AccountStreamState.Error ->
+                    Log.e(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Error(msg=${state.message})")
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AccountStreamState.Loading)
@@ -429,15 +448,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signInWithGoogle(activityContext: Context) {
         viewModelScope.launch {
+            Log.i(AuthRepository.DIAG_TAG, "[Stage 1] MainViewModel.signInWithGoogle invoked (context=${activityContext.javaClass.name})")
             _isSigningIn.value = true
             when (val res = authRepo.signInWithGoogleInteractive(activityContext)) {
                 is AuthResult.Success -> {
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 5] MainViewModel.signInWithGoogle -> Success(uid=${res.user.uid}, email=${res.user.email})")
                     showBanner("Signed in with Google!", isError = false)
                 }
                 is AuthResult.Cancelled -> {
-                    // User dismissed sheet cleanly
+                    val detail = res.reason?.takeIf { it.isNotBlank() } ?: "Dismissed or cancelled by Google Sign-In"
+                    Log.w(AuthRepository.DIAG_TAG, "[Stage 8] MainViewModel.signInWithGoogle -> Cancelled(type=${res.type}, reason=$detail)")
+                    showBanner("Google Sign-In cancelled [${res.type.ifBlank { "CANCELLED" }}]: $detail", isError = true)
                 }
                 is AuthResult.Error -> {
+                    Log.e(AuthRepository.DIAG_TAG, "[Stage 8] MainViewModel.signInWithGoogle -> Error: ${res.message}")
                     showBanner(res.message, isError = true)
                 }
             }
@@ -447,7 +471,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun attemptSilentSignIn(activityContext: Context) {
         viewModelScope.launch {
-            authRepo.attemptSilentGoogleSignIn(activityContext)
+            when (val res = authRepo.attemptSilentGoogleSignIn(activityContext)) {
+                is AuthResult.Success ->
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 5-Silent] MainViewModel.attemptSilentSignIn -> Success(uid=${res.user.uid})")
+                is AuthResult.Error -> {
+                    Log.e(AuthRepository.DIAG_TAG, "[Stage 8-Silent] MainViewModel.attemptSilentSignIn -> Error: ${res.message}")
+                    showBanner(res.message, isError = true)
+                }
+                is AuthResult.Cancelled ->
+                    Log.d(AuthRepository.DIAG_TAG, "[Stage 8-Silent] MainViewModel.attemptSilentSignIn -> Cancelled(type=${res.type}, reason=${res.reason})")
+                null -> Unit
+            }
         }
     }
 
@@ -461,6 +495,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         city: String
     ) {
         viewModelScope.launch {
+            Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile started (username=$username, hasAvatar=${avatarUri != null})")
             _isBusy.value = true
             val avatarDataUrl = if (avatarUri != null) {
                 mediaUploadRepo.uploadImageOrCompressFallback(
@@ -469,9 +504,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     maxWidth = 420,
                     maxHeight = 420,
                     maxDataUrlLength = ImageUtils.MAX_AVATAR_LEN
-                ).getOrElse {
+                ).getOrElse { err ->
+                    Log.e(AuthRepository.DIAG_TAG, "[Stage 7] Avatar upload/compression failed: class=${err.javaClass.name}, msg=${err.message}", err)
                     _isBusy.value = false
-                    showBanner(it.message ?: "Avatar image invalid", isError = true)
+                    showBanner(err.message ?: "Avatar image invalid (${err.javaClass.simpleName})", isError = true)
                     return@launch
                 }
             } else {
@@ -487,10 +523,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 country = country,
                 city = city
             ).onSuccess {
+                Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile succeeded: uid=${it.uid}, username=${it.username}")
                 showBanner("Welcome to HIRAYA, ${it.displayName}!", isError = false)
             }.onFailure { err ->
-                android.util.Log.e("HirayaAuth", "completeProfile failed: ${err.message}", err)
-                showBanner(err.message ?: "Unable to save profile.", isError = true)
+                Log.e(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile failed: class=${err.javaClass.name}, msg=${err.message}", err)
+                showBanner(err.message ?: "Profile creation failed (${err.javaClass.simpleName}).", isError = true)
             }
             _isBusy.value = false
         }
