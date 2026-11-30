@@ -1,0 +1,157 @@
+package com.example.core
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.Build
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
+
+enum class NetworkKind {
+    WIFI,
+    CELLULAR,
+    ETHERNET,
+    OFFLINE
+}
+
+data class NetworkSignalInfo(
+    val kind: NetworkKind = NetworkKind.OFFLINE,
+    val networkLabel: String = "Offline",
+    val bars: Int = 0, // 0..4
+    val statusLabel: String = "Offline",
+    val detailLabel: String = "No active connection"
+)
+
+@Suppress("DEPRECATION")
+fun readNetworkSignalInfo(context: Context): NetworkSignalInfo {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return NetworkSignalInfo()
+    val activeNetwork = cm.activeNetwork ?: return NetworkSignalInfo()
+    val caps = cm.getNetworkCapabilities(activeNetwork) ?: return NetworkSignalInfo()
+
+    val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    if (!hasInternet) return NetworkSignalInfo()
+
+    val kind = when {
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> NetworkKind.WIFI
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> NetworkKind.CELLULAR
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> NetworkKind.ETHERNET
+        else -> NetworkKind.CELLULAR
+    }
+
+    val downKbps = caps.linkDownstreamBandwidthKbps.coerceAtLeast(0)
+    var signalDbm: Int? = null
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val strength = caps.signalStrength
+        if (strength != NetworkCapabilities.SIGNAL_STRENGTH_UNSPECIFIED) {
+            signalDbm = strength
+        }
+    }
+
+    if (kind == NetworkKind.WIFI && signalDbm == null) {
+        signalDbm = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val rssi = wm?.connectionInfo?.rssi ?: -127
+            if (rssi in -120..-1) rssi else null
+        }.getOrNull()
+    }
+
+    val bars = when {
+        kind == NetworkKind.ETHERNET -> 4
+        signalDbm != null && kind == NetworkKind.WIFI -> when {
+            signalDbm >= -55 -> 4
+            signalDbm >= -67 -> 3
+            signalDbm >= -78 -> 2
+            else -> 1
+        }
+        signalDbm != null -> when {
+            signalDbm >= -85 -> 4
+            signalDbm >= -95 -> 3
+            signalDbm >= -105 -> 2
+            else -> 1
+        }
+        downKbps >= 25_000 -> 4
+        downKbps >= 8_000 -> 3
+        downKbps >= 1_500 -> 2
+        downKbps > 0 -> 1
+        else -> 3
+    }
+
+    val networkLabel = when (kind) {
+        NetworkKind.WIFI -> "Wi-Fi"
+        NetworkKind.CELLULAR -> "Mobile Data"
+        NetworkKind.ETHERNET -> "Ethernet"
+        NetworkKind.OFFLINE -> "Offline"
+    }
+
+    val statusLabel = when (bars) {
+        4 -> "Excellent"
+        3 -> "Good"
+        2 -> "Fair"
+        1 -> "Weak"
+        else -> "Offline"
+    }
+
+    val detailParts = buildList {
+        add("$bars/4 bars")
+        if (signalDbm != null) {
+            add("$signalDbm dBm")
+        } else if (downKbps > 0) {
+            val mbps = downKbps / 1000
+            add(if (mbps > 0) "~$mbps Mbps" else "$downKbps Kbps")
+        }
+    }
+
+    return NetworkSignalInfo(
+        kind = kind,
+        networkLabel = networkLabel,
+        bars = bars,
+        statusLabel = statusLabel,
+        detailLabel = detailParts.joinToString(" · ")
+    )
+}
+
+@Composable
+fun rememberNetworkSignalInfo(): NetworkSignalInfo {
+    val context = LocalContext.current
+    var info by remember(context) { mutableStateOf(readNetworkSignalInfo(context)) }
+
+    DisposableEffect(context) {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                info = readNetworkSignalInfo(context)
+            }
+
+            override fun onLost(network: Network) {
+                info = readNetworkSignalInfo(context)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                info = readNetworkSignalInfo(context)
+            }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose {
+            runCatching { cm?.unregisterNetworkCallback(callback) }
+        }
+    }
+
+    LaunchedEffect(context) {
+        while (true) {
+            delay(3000L)
+            info = readNetworkSignalInfo(context)
+        }
+    }
+
+    return info
+}

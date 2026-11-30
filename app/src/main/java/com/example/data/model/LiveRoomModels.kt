@@ -32,6 +32,7 @@ data class LiveRoomSetupConfig(
     val audioLayout: String = "audio_9_standard",
     val micDecorId: String = "plus",
     val voiceWaveId: String = "violet_pulse",
+    val seatJoinMode: String = "open",
     val announcement: String = "",
     val hashtags: List<String> = emptyList(),
     val selectedGame: String = ""
@@ -48,6 +49,7 @@ data class LiveRoomSetupConfig(
         )
         put("micDecorId", micDecorId.takeIf { it in setOf("plus", "sofa", "heart", "crown") } ?: "plus")
         put("voiceWaveId", voiceWaveId.take(40))
+        put("seatJoinMode", if (seatJoinMode == "invitation") "invitation" else "open")
         if (announcement.isNotBlank()) put("announcement", announcement.take(280))
         if (hashtags.isNotEmpty()) put("hashtags", hashtags.take(8).map { it.take(36) })
         if (selectedGame.isNotBlank()) put("selectedGame", selectedGame.take(80))
@@ -101,6 +103,8 @@ data class LiveRoom(
     val updatedAt: Timestamp? = null
 ) {
     val typeEnum: LiveRoomType get() = LiveRoomType.fromString(roomType)
+    val seatJoinMode: String get() = setupConfig?.seatJoinMode ?: "open"
+    val isInvitationMode: Boolean get() = seatJoinMode == "invitation"
 }
 
 @Keep

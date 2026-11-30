@@ -238,6 +238,22 @@ class DiscoveryLiveRepository(
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
     }
 
+    suspend fun updateRoomSeatJoinMode(room: LiveRoom, seatJoinMode: String): Result<Unit> = try {
+        val normalized = if (seatJoinMode == "invitation") "invitation" else "open"
+        val updatedConfig = (room.setupConfig ?: LiveRoomSetupConfig()).copy(seatJoinMode = normalized).toMap()
+        firestore.collection("liveRooms").document(room.id).update(
+            mapOf(
+                "setupConfig" to updatedConfig,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
+    }
+
     fun observeSeats(roomId: String): Flow<List<LiveRoomSeat>> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(emptyList())
@@ -264,8 +280,8 @@ class DiscoveryLiveRepository(
                         isCameraOn = d.getBoolean("isCameraOn") ?: false,
                         isMicOn = d.getBoolean("isMicOn") ?: true,
                         networkStatus = d.getString("networkStatus") ?: "stable",
-                        joinedAt = d.getTimestamp("joinedAt"),
-                        updatedAt = d.getTimestamp("updatedAt")
+                        joinedAt = d.getTimestamp("joinedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                        updatedAt = d.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     )
                 }?.sortedBy { it.seatIndex }.orEmpty()
                 trySend(list)
@@ -545,6 +561,73 @@ class DiscoveryLiveRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId/seatRequests/$uid"), e))
+        }
+    }
+
+    suspend fun approveSeatRequest(
+        room: LiveRoom,
+        request: LiveSeatRequest,
+        seatIndex: Int,
+        withCamera: Boolean
+    ): Result<Unit> {
+        if (request.uid == room.hostUid) {
+            return Result.failure(IllegalArgumentException("Host already holds the main stage."))
+        }
+        return try {
+            val memberDoc = runCatching {
+                firestore.collection("memberDirectory").document(request.uid).get().await()
+            }.getOrNull()
+            val safeUsername = (request.username.ifBlank { memberDoc?.getString("username").orEmpty() }
+                .ifBlank { "guest_${request.uid.take(6)}" })
+                .let { if (it.length < 2) it.padEnd(2, 'x') else it.take(32) }
+            val safeDisplayName = request.displayName
+                .ifBlank { memberDoc?.getString("displayName").orEmpty() }
+                .ifBlank { "Guest" }
+                .take(60)
+            val safeAvatar = request.avatarUrl
+                .ifBlank { memberDoc?.getString("profilePicture").orEmpty() }
+                .take(65536)
+            val safeBigoId = (memberDoc?.getString("bigoId") ?: "").take(64)
+            val safeFamilyRole = (memberDoc?.getString("familyRole") ?: "Member")
+                .let { if (it.length < 2) "Member" else it.take(32) }
+
+            val ts = FieldValue.serverTimestamp()
+            val batch = firestore.batch()
+            val seatRef = firestore.collection("liveRooms").document(room.id)
+                .collection("seats").document(seatIndex.toString())
+            val reqRef = firestore.collection("liveRooms").document(room.id)
+                .collection("seatRequests").document(request.uid)
+
+            batch.set(
+                seatRef,
+                mapOf(
+                    "roomId" to room.id,
+                    "seatIndex" to seatIndex,
+                    "uid" to request.uid,
+                    "username" to safeUsername,
+                    "displayName" to safeDisplayName,
+                    "avatarUrl" to safeAvatar,
+                    "bigoId" to safeBigoId,
+                    "familyRole" to safeFamilyRole,
+                    "isCameraOn" to withCamera,
+                    "isMicOn" to true,
+                    "networkStatus" to "stable",
+                    "joinedAt" to ts,
+                    "updatedAt" to ts
+                )
+            )
+            batch.delete(reqRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(e, OperationType.WRITE, "liveRooms/${room.id}/seats/$seatIndex"),
+                    e
+                )
+            )
         }
     }
 
@@ -835,6 +918,7 @@ class DiscoveryLiveRepository(
                 audioLayout = it["audioLayout"] as? String ?: "audio_9_standard",
                 micDecorId = it["micDecorId"] as? String ?: "plus",
                 voiceWaveId = it["voiceWaveId"] as? String ?: "violet_pulse",
+                seatJoinMode = it["seatJoinMode"] as? String ?: "open",
                 announcement = it["announcement"] as? String ?: "",
                 hashtags = (it["hashtags"] as? List<*>)?.mapNotNull { h -> h as? String }.orEmpty(),
                 selectedGame = it["selectedGame"] as? String ?: ""

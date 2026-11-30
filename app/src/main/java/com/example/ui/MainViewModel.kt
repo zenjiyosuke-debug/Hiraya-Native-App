@@ -819,8 +819,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "live" -> {
                 _activeTab.value = HirayaMainTab.LIVE
                 if (!linkTargetId.isNullOrBlank()) {
-                    enterRoom(linkTargetId)
-                    _pendingRoomNavigationId.value = linkTargetId
+                    if (enterRoom(linkTargetId)) {
+                        _pendingRoomNavigationId.value = linkTargetId
+                    }
                 }
             }
             "feed" -> _activeTab.value = HirayaMainTab.FEED
@@ -845,15 +846,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enterRoom(roomId: String) {
-        val acc = currentAccount.value ?: return
+    fun enterRoom(roomId: String): Boolean {
+        val acc = currentAccount.value ?: return false
+        val activeHostedRoom = liveRooms.value.firstOrNull { it.isActive && it.hostUid == acc.uid }
+            ?: activeRoom.value?.takeIf { it.isActive && it.hostUid == acc.uid }
+        if (activeHostedRoom != null && activeHostedRoom.id != roomId) {
+            showBanner(
+                "You are currently live hosting. End your live stream before joining another live room.",
+                isError = true
+            )
+            return false
+        }
+        val prevRoomId = _activeRoomId.value
         _activeRoomId.value = roomId
         _minimizedRoomId.value = null
         inspectedRoomIdFlow.value = roomId
-        if (isGuestAccount(acc)) return
+        if (isGuestAccount(acc)) return true
         viewModelScope.launch {
+            if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
+                liveRepo.leaveViewer(prevRoomId, acc.uid)
+            }
             liveRepo.joinViewer(roomId, acc)
         }
+        return true
     }
 
     fun minimizeRoom() {
@@ -1089,6 +1104,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun joinSeat(room: LiveRoom, seatIndex: Int, withCamera: Boolean) {
         val acc = currentAccount.value ?: return
+        if (room.isInvitationMode && acc.uid != room.hostUid && acc.uid !in room.adminIds) {
+            requestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
+            return
+        }
         if (isGuestAccount(acc)) {
             if (seatIndex in room.lockedSeats) {
                 showBanner("Seat ${seatIndex + 1} is locked.", isError = true)
@@ -1194,6 +1213,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateRoomSeatJoinMode(room: LiveRoom, seatJoinMode: String) {
+        val normalized = if (seatJoinMode == "invitation") "invitation" else "open"
+        if (isDebugGuestActive) {
+            _guestRooms.update { rooms ->
+                rooms.map { r ->
+                    if (r.id == room.id) {
+                        val nextCfg = (r.setupConfig ?: LiveRoomSetupConfig()).copy(seatJoinMode = normalized)
+                        r.copy(setupConfig = nextCfg)
+                    } else r
+                }
+            }
+            showBanner(
+                if (normalized == "invitation") "Invitation Mode enabled (Host/Admin approval required)."
+                else "Open Mode enabled (Viewers can join open seats directly).",
+                isError = false
+            )
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.updateRoomSeatJoinMode(room, normalized)
+                .onSuccess {
+                    showBanner(
+                        if (normalized == "invitation") "Invitation Mode enabled (Host/Admin approval required)."
+                        else "Open Mode enabled (Viewers can join open seats directly).",
+                        isError = false
+                    )
+                }
+                .onFailure { showBanner(it.message ?: "Unable to change seat join mode.", isError = true) }
+        }
+    }
+
+    fun approveSeatRequest(room: LiveRoom, request: LiveSeatRequest) {
+        val acc = currentAccount.value ?: return
+        if (acc.uid != room.hostUid && acc.uid !in room.adminIds) {
+            showBanner("Only Host or Room Admin can approve seat requests.", isError = true)
+            return
+        }
+        val currentSeats = activeRoomSeats.value
+        val existingGuestSeat = currentSeats.firstOrNull { it.uid == request.uid }
+        val openSeatIdx = existingGuestSeat?.seatIndex ?: (0 until room.maxSeats).firstOrNull { idx ->
+            idx !in room.lockedSeats && currentSeats.none { it.seatIndex == idx }
+        }
+        if (openSeatIdx == null) {
+            showBanner("No unlocked empty seat available.", isError = true)
+            return
+        }
+        val enableCam = request.requestMode == "video" && !room.typeEnum.isVoiceOnly
+        if (isGuestAccount(acc)) {
+            val newSeat = LiveRoomSeat(
+                id = openSeatIdx.toString(),
+                roomId = room.id,
+                seatIndex = openSeatIdx,
+                uid = request.uid,
+                username = request.username.ifBlank { "guest" },
+                displayName = request.displayName.ifBlank { "Guest" },
+                avatarUrl = request.avatarUrl,
+                isCameraOn = enableCam,
+                isMicOn = true,
+                joinedAt = Timestamp.now()
+            )
+            _guestSeatsByRoom.update { map ->
+                val others = map[room.id].orEmpty().filterNot { it.uid == request.uid || it.seatIndex == openSeatIdx }
+                map + (room.id to (others + newSeat).sortedBy { it.seatIndex })
+            }
+            showBanner("Approved ${request.displayName} to Seat ${openSeatIdx + 1}!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.approveSeatRequest(room, request, openSeatIdx, withCamera = enableCam)
+                .onSuccess {
+                    showBanner("Approved ${request.displayName} to Seat ${openSeatIdx + 1}!", isError = false)
+                }
+                .onFailure { showBanner(it.message ?: "Unable to approve seat request.", isError = true) }
+        }
+    }
+
+    fun declineSeatRequest(roomId: String, request: LiveSeatRequest) {
+        if (isDebugGuestActive) {
+            showBanner("Declined ${request.displayName}'s seat request.", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.removeSeatRequest(roomId, request.uid)
+            showBanner("Declined ${request.displayName}'s seat request.", isError = false)
+        }
+    }
+
     fun requestSeat(roomId: String, mode: String) {
         val acc = currentAccount.value ?: return
         if (isGuestAccount(acc)) {
@@ -1202,7 +1308,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             liveRepo.requestSeat(roomId, acc, mode)
-                .onSuccess { showBanner("Seat request sent to host!", isError = false) }
+                .onSuccess { showBanner("Seat request sent! Waiting for Host or Admin approval.", isError = false) }
                 .onFailure { showBanner(it.message ?: "Unable to send seat request.", isError = true) }
         }
     }

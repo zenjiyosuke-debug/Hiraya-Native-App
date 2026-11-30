@@ -70,7 +70,7 @@ import com.example.ui.theme.HirayaVioletBright
 import com.example.ui.theme.JetBrainsMonoFamily
 
 enum class LiveRankTab(val id: String, val label: String) {
-    ROOM("region_room", "Room Rank"),
+    ROOM("region_room", "Region Room Rank"),
     POPULARITY("popularity", "Popularity Rank"),
     RICH("rich", "Rich Rank")
 }
@@ -104,6 +104,8 @@ fun LiveRankingBottomSheet(
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var selectedPeriod by remember { mutableStateOf("daily") }
     var selectedRegion by remember { mutableStateOf("PH") }
+    var hostNavBlockedNote by remember { mutableStateOf<String?>(null) }
+    val isLiveHost = currentRoom.hostUid == account.uid
 
     val memberMap = remember(members) { members.associateBy { it.uid } }
 
@@ -363,8 +365,14 @@ fun LiveRankingBottomSheet(
                                     scoreUnit = scoreUnit,
                                     onClick = {
                                         item?.room?.let { target ->
-                                            onDismiss()
-                                            onNavigateToRoom(target)
+                                            if (isLiveHost && target.id != currentRoom.id) {
+                                                hostNavBlockedNote = "You are currently live. End your stream before visiting another live room."
+                                            } else {
+                                                onDismiss()
+                                                if (target.id != currentRoom.id) {
+                                                    onNavigateToRoom(target)
+                                                }
+                                            }
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
@@ -411,8 +419,14 @@ fun LiveRankingBottomSheet(
                             .fillMaxWidth()
                             .clickable(enabled = row.room != null) {
                                 row.room?.let { target ->
-                                    onDismiss()
-                                    onNavigateToRoom(target)
+                                    if (isLiveHost && target.id != currentRoom.id) {
+                                        hostNavBlockedNote = "You are currently live. End your stream before visiting another live room."
+                                    } else {
+                                        onDismiss()
+                                        if (target.id != currentRoom.id) {
+                                            onNavigateToRoom(target)
+                                        }
+                                    }
                                 }
                             }
                     ) {
@@ -475,6 +489,16 @@ fun LiveRankingBottomSheet(
                         }
                     }
                 }
+            }
+
+            if (!hostNavBlockedNote.isNullOrBlank()) {
+                Text(
+                    text = hostNavBlockedNote.orEmpty(),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = HirayaGold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
 
             HorizontalDivider(color = Color.White.copy(alpha = 0.08f))

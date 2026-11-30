@@ -267,6 +267,7 @@ private fun AuthenticatedAppShell(
     val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
     val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
     val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
+    val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
 
     val pendingRoomNavigationId by viewModel.pendingRoomNavigationId.collectAsStateWithLifecycle()
 
@@ -384,8 +385,9 @@ private fun AuthenticatedAppShell(
                                         onSelectCity = viewModel::selectCity,
                                         onDetectGpsLocation = viewModel::detectCurrentCity,
                                         onEnterRoom = { room ->
-                                            viewModel.enterRoom(room.id)
-                                            navController.navigate(LiveStageRoute(room.id))
+                                            if (viewModel.enterRoom(room.id)) {
+                                                navController.navigate(LiveStageRoute(room.id))
+                                            }
                                         },
                                         onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
                                         onOpenEvents = { navController.navigate(EventsRoute) },
@@ -401,8 +403,9 @@ private fun AuthenticatedAppShell(
                                         PartyRoomsScreen(
                                             liveRooms = liveRooms,
                                             onEnterRoom = { room ->
-                                                viewModel.enterRoom(room.id)
-                                                navController.navigate(LiveStageRoute(room.id))
+                                                if (viewModel.enterRoom(room.id)) {
+                                                    navController.navigate(LiveStageRoute(room.id))
+                                                }
                                             },
                                             onStartPartyRoom = { t ->
                                                 navController.navigate(LiveSetupRoute(t.value))
@@ -473,8 +476,9 @@ private fun AuthenticatedAppShell(
                                             onOpenSettings = { navController.navigate(SettingsRoute) },
                                             onOpenAdmin = { navController.navigate(AdminRoute) },
                                             onEnterRoom = { room ->
-                                                viewModel.enterRoom(room.id)
-                                                navController.navigate(LiveStageRoute(room.id))
+                                                if (viewModel.enterRoom(room.id)) {
+                                                    navController.navigate(LiveStageRoute(room.id))
+                                                }
                                             },
                                             onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
                                             onSignOut = viewModel::signOut
@@ -584,6 +588,9 @@ private fun AuthenticatedAppShell(
                         }
                     }
                 } else {
+                    val isFollowingHost = remember(follows, account.uid, room.hostUid) {
+                        follows.any { it.followerUid == account.uid && it.targetUid == room.hostUid }
+                    }
                     LiveStageScreen(
                         room = room,
                         account = account,
@@ -595,10 +602,13 @@ private fun AuthenticatedAppShell(
                         otherLiveRooms = liveRooms,
                         pkBattles = pkBattles,
                         walletBalance = wallet.diamondBalance,
+                        isFollowingHost = isFollowingHost,
+                        onToggleFollowHost = { viewModel.toggleFollow(room.hostUid) },
                         liveKitStatus = liveKitStatus,
                         liveKitMessage = liveKitMessage,
                         liveKitTracks = liveKitTracks,
                         activeSpeakerUids = activeSpeakerUids,
+                        remoteMutedAudioUids = remoteMutedAudioUids,
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
                         onInitLiveKitRenderer = viewModel.liveKitController::initRenderer,
@@ -636,10 +646,14 @@ private fun AuthenticatedAppShell(
                         giftTransactions = giftTransactions,
                         events = events,
                         onUpdateSeatCount = viewModel::updateRoomSeatCount,
+                        onUpdateSeatJoinMode = viewModel::updateRoomSeatJoinMode,
+                        onApproveSeatRequest = viewModel::approveSeatRequest,
+                        onDeclineSeatRequest = viewModel::declineSeatRequest,
                         onNavigateToRoom = { target ->
-                            viewModel.enterRoom(target.id)
-                            navController.navigate(LiveStageRoute(target.id)) {
-                                popUpTo(LiveStageRoute(room.id)) { inclusive = true }
+                            if (viewModel.enterRoom(target.id)) {
+                                navController.navigate(LiveStageRoute(target.id)) {
+                                    popUpTo(LiveStageRoute(room.id)) { inclusive = true }
+                                }
                             }
                         }
                     )
@@ -720,8 +734,9 @@ private fun AuthenticatedAppShell(
             members = members,
             onDismiss = { showSearch = false },
             onSelectRoom = { room ->
-                viewModel.enterRoom(room.id)
-                navController.navigate(LiveStageRoute(room.id))
+                if (viewModel.enterRoom(room.id)) {
+                    navController.navigate(LiveStageRoute(room.id))
+                }
             },
             onSelectMember = { m -> inspectedMember = m }
         )
@@ -738,8 +753,9 @@ private fun AuthenticatedAppShell(
                     "messages" -> viewModel.handleNotificationIntent("messages", n.linkTargetId)
                     "live" -> {
                         if (n.linkTargetId.isNotBlank()) {
-                            viewModel.enterRoom(n.linkTargetId)
-                            navController.navigate(LiveStageRoute(n.linkTargetId))
+                            if (viewModel.enterRoom(n.linkTargetId)) {
+                                navController.navigate(LiveStageRoute(n.linkTargetId))
+                            }
                         } else {
                             viewModel.selectTab(HirayaMainTab.LIVE)
                         }

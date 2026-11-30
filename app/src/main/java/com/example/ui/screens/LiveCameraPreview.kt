@@ -51,10 +51,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -414,24 +419,121 @@ fun MicWaveAvatarRing(
 }
 
 @Composable
+fun SofaSeatIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeWidth = (w * 0.085f).coerceAtLeast(1.4.dp.toPx())
+
+        // Backrest
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.21f, h * 0.14f),
+            size = Size(w * 0.58f, h * 0.38f),
+            cornerRadius = CornerRadius(w * 0.14f, h * 0.14f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Left armrest
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.09f, h * 0.36f),
+            size = Size(w * 0.15f, h * 0.38f),
+            cornerRadius = CornerRadius(w * 0.08f, h * 0.08f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Right armrest
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.76f, h * 0.36f),
+            size = Size(w * 0.15f, h * 0.38f),
+            cornerRadius = CornerRadius(w * 0.08f, h * 0.08f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Seat cushion
+        drawRoundRect(
+            color = tint.copy(alpha = 0.18f),
+            topLeft = Offset(w * 0.24f, h * 0.49f),
+            size = Size(w * 0.52f, h * 0.25f),
+            cornerRadius = CornerRadius(w * 0.08f, h * 0.08f)
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.24f, h * 0.49f),
+            size = Size(w * 0.52f, h * 0.25f),
+            cornerRadius = CornerRadius(w * 0.08f, h * 0.08f),
+            style = Stroke(width = strokeWidth)
+        )
+
+        // Legs
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.20f, h * 0.74f),
+            end = Offset(w * 0.20f, h * 0.87f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.80f, h * 0.74f),
+            end = Offset(w * 0.80f, h * 0.87f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun BeansMiniIcon(
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        rotate(degrees = -24f, pivot = Offset(w * 0.5f, h * 0.5f)) {
+            drawOval(
+                brush = Brush.linearGradient(
+                    listOf(Color(0xFFFEF08A), Color(0xFFF59E0B), Color(0xFFD97706))
+                ),
+                topLeft = Offset(w * 0.16f, h * 0.08f),
+                size = Size(w * 0.68f, h * 0.84f)
+            )
+            val crease = Path().apply {
+                moveTo(w * 0.48f, h * 0.20f)
+                quadraticTo(w * 0.36f, h * 0.50f, w * 0.52f, h * 0.80f)
+            }
+            drawPath(
+                path = crease,
+                color = Color(0xFF78350F),
+                style = Stroke(width = (w * 0.10f).coerceAtLeast(1.dp.toPx()), cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
 fun MicDecorSlotIcon(
     decorId: String,
     isLocked: Boolean,
     size: Dp = 32.dp
 ) {
-    Surface(
-        color = if (isLocked) Color(0xCC3A0C18) else Color.White.copy(alpha = 0.14f),
-        shape = CircleShape,
-        border = BorderStroke(
-            1.dp,
-            if (isLocked) HirayaRose.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.25f)
-        ),
-        modifier = Modifier.size(size)
+    Box(
+        modifier = Modifier.size(size),
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        if (!isLocked && decorId == "sofa") {
+            SofaSeatIcon(
+                tint = HirayaVioletSoft,
+                modifier = Modifier.size(size * 0.76f)
+            )
+        } else {
             val icon = when {
                 isLocked -> Icons.Rounded.Lock
-                decorId == "sofa" -> Icons.Rounded.Chair
                 decorId == "heart" -> Icons.Rounded.Favorite
                 decorId == "crown" -> Icons.Rounded.WorkspacePremium
                 else -> Icons.Rounded.Add
@@ -440,14 +542,13 @@ fun MicDecorSlotIcon(
                 isLocked -> Color(0xFFFDA4AF)
                 decorId == "heart" -> Color(0xFFF472B6)
                 decorId == "crown" -> HirayaGold
-                decorId == "sofa" -> HirayaVioletSoft
-                else -> Color.White.copy(alpha = 0.9f)
+                else -> Color.White.copy(alpha = 0.92f)
             }
             Icon(
                 imageVector = icon,
                 contentDescription = if (isLocked) "Locked seat" else "Open seat",
                 tint = tint,
-                modifier = Modifier.size(size * 0.52f)
+                modifier = Modifier.size(size * 0.72f)
             )
         }
     }

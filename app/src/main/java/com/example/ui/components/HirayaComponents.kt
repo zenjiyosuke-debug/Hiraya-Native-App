@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -664,10 +665,20 @@ fun GiftPickerSheet(
     walletBalance: Int,
     onDismiss: () -> Unit,
     onSendGift: (VirtualGiftItem, Int) -> Unit,
-    onOpenRecharge: () -> Unit
+    onOpenRecharge: () -> Unit,
+    recipients: List<Pair<String, String>> = emptyList(),
+    initialRecipientUid: String = "",
+    onSelectRecipient: ((String) -> Unit)? = null
 ) {
     var selectedGift by remember { mutableStateOf(HirayaCatalogs.DEFAULT_VIRTUAL_GIFTS.first()) }
     var quantity by remember { mutableIntStateOf(1) }
+    var selectedRecipientUid by remember(initialRecipientUid, recipients) {
+        mutableStateOf(
+            initialRecipientUid.takeIf { uid -> recipients.any { it.first == uid } }
+                ?: recipients.firstOrNull()?.first.orEmpty()
+        )
+    }
+    val activeRecipientName = recipients.firstOrNull { it.first == selectedRecipientUid }?.second ?: recipientName
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -685,10 +696,12 @@ fun GiftPickerSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Send Gift to $recipientName",
-                        style = MaterialTheme.typography.titleMedium
+                        text = "Send Gift to $activeRecipientName",
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Balance: $walletBalance Diamonds",
@@ -703,6 +716,38 @@ fun GiftPickerSheet(
                     modifier = Modifier.testTag("gift_sheet_recharge_button")
                 ) {
                     Text("Recharge", color = HirayaGold)
+                }
+            }
+
+            if (recipients.size > 1) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    items(recipients.size) { idx ->
+                        val (uid, name) = recipients[idx]
+                        val selected = uid == selectedRecipientUid
+                        Surface(
+                            color = if (selected) HirayaViolet else HirayaSurface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, if (selected) HirayaGold else HirayaBorder),
+                            modifier = Modifier.clickable {
+                                selectedRecipientUid = uid
+                                onSelectRecipient?.invoke(uid)
+                            }
+                        ) {
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = if (selected) Color.White else HirayaTextSecondary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
             }
 

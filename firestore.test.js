@@ -481,3 +481,104 @@ test("Authenticated mediaPosts, groupMessages, conversations, and liveRooms matc
     aliceDb.collection("wallets").doc(ALICE_UID).update({ diamondBalance: 99999 })
   );
 });
+
+test("Invitation mode blocks direct guest seat join and allows host or room admin approval", async () => {
+  await seedApprovedUser(ALICE_UID, "alice", "100111222");
+  await seedApprovedUser(BOB_UID, "bob", "100333444");
+
+  const aliceDb = getDb(testEnv.authenticatedContext(ALICE_UID));
+  const bobDb = getDb(testEnv.authenticatedContext(BOB_UID));
+  const aliceTs = serverTimestamp(aliceDb);
+  const bobTs = serverTimestamp(bobDb);
+
+  const roomId = "room_invite_01";
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).set({
+      id: roomId,
+      title: "Invite Multi-Guest",
+      roomType: "multi_guest",
+      hostUid: ALICE_UID,
+      hostName: "Display alice",
+      hostAvatar: "",
+      hostBigoId: "100111222",
+      maxSeats: 5,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Chat",
+      setupConfig: {
+        themeId: "twilight",
+        backgroundId: "theme_twilight",
+        multiGuestLayout: "asymmetric",
+        audioLayout: "audio_9_standard",
+        micDecorId: "plus",
+        voiceWaveId: "violet_pulse",
+        seatJoinMode: "invitation",
+      },
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [],
+      hostNetworkStatus: "stable",
+      createdAt: aliceTs,
+      updatedAt: aliceTs,
+    })
+  );
+
+  // Direct guest seat join fails in invitation mode
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("0").set({
+      roomId,
+      seatIndex: 0,
+      uid: BOB_UID,
+      username: "bob",
+      displayName: "Display bob",
+      avatarUrl: "",
+      bigoId: "100333444",
+      familyRole: "Member",
+      isCameraOn: true,
+      isMicOn: true,
+      networkStatus: "stable",
+      joinedAt: bobTs,
+      updatedAt: bobTs,
+    })
+  );
+
+  // Guest submits seat request
+  await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).collection("seatRequests").doc(BOB_UID).set({
+      uid: BOB_UID,
+      roomId,
+      username: "bob",
+      displayName: "Display bob",
+      avatarUrl: "",
+      requestMode: "video",
+      status: "pending",
+      createdAt: bobTs,
+    })
+  );
+
+  // Host approves request into seat 0 and removes request
+  const approveBatch = aliceDb.batch();
+  approveBatch.set(aliceDb.collection("liveRooms").doc(roomId).collection("seats").doc("0"), {
+    roomId,
+    seatIndex: 0,
+    uid: BOB_UID,
+    username: "bob",
+    displayName: "Display bob",
+    avatarUrl: "",
+    bigoId: "100333444",
+    familyRole: "Member",
+    isCameraOn: true,
+    isMicOn: true,
+    networkStatus: "stable",
+    joinedAt: aliceTs,
+    updatedAt: aliceTs,
+  });
+  approveBatch.delete(aliceDb.collection("liveRooms").doc(roomId).collection("seatRequests").doc(BOB_UID));
+  await assertSucceeds(approveBatch.commit());
+});
+

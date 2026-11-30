@@ -183,6 +183,7 @@ fun LiveSetupStudioScreen(
     var multiGuestLayout by remember { mutableStateOf("asymmetric") }
     var audioLayout by remember { mutableStateOf("audio_9_standard") }
     var accessMode by remember { mutableStateOf("public") }
+    var seatJoinMode by remember { mutableStateOf("open") }
     var category by remember { mutableStateOf("Chat") }
     var themeId by remember { mutableStateOf("twilight") }
     var micDecorId by remember { mutableStateOf("plus") }
@@ -236,6 +237,7 @@ fun LiveSetupStudioScreen(
                 audioLayout = audioLayout,
                 micDecorId = micDecorId,
                 voiceWaveId = voiceWaveId,
+                seatJoinMode = seatJoinMode,
                 announcement = announcement,
                 hashtags = if (selectedType == LiveRoomType.STANDARD_LIVE) selectedHashtags else emptyList(),
                 selectedGame = if (selectedType == LiveRoomType.GAME_LIVE) selectedGame else ""
@@ -1165,6 +1167,23 @@ fun LiveSetupStudioScreen(
                                 }
                             }
                         }
+
+                        Text("Guest Seat Join Mode", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("open" to "Open Mode", "invitation" to "Invitation Mode").forEach { (mode, label) ->
+                                val selected = seatJoinMode == mode
+                                Surface(
+                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                    modifier = Modifier.weight(1f).clickable { seatJoinMode = mode }
+                                ) {
+                                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     StudioToolSheet.THEME -> {
@@ -1462,6 +1481,24 @@ fun LiveSetupStudioScreen(
                                 }
                             }
                         }
+                        if (selectedType == LiveRoomType.MULTI_GUEST || selectedType == LiveRoomType.VOICE) {
+                            Text("Guest Seat Join Mode", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                listOf("open" to "Open Mode", "invitation" to "Invitation Mode").forEach { (mode, label) ->
+                                    val selected = seatJoinMode == mode
+                                    Surface(
+                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                        modifier = Modifier.weight(1f).clickable { seatJoinMode = mode }
+                                    ) {
+                                        Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     StudioToolSheet.EVENTS -> {
@@ -1742,12 +1779,10 @@ private fun SetupHostPreviewTile(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .size(24.dp)
                         .clickable {
                             if (!hasCameraPermission) onRequestCamPerm() else onToggleCam()
                         },
@@ -1757,14 +1792,12 @@ private fun SetupHostPreviewTile(
                         imageVector = if (previewCamOn && hasCameraPermission) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
                         contentDescription = "Toggle cam",
                         tint = if (previewCamOn && hasCameraPermission) Color.White else HirayaRose,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
+                        .size(24.dp)
                         .clickable(onClick = onFlipCam),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1772,7 +1805,7 @@ private fun SetupHostPreviewTile(
                         imageVector = Icons.Rounded.Cameraswitch,
                         contentDescription = "Flip cam",
                         tint = Color.White,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
@@ -1796,20 +1829,12 @@ private fun SetupHostPreviewTile(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            Box(
-                modifier = Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(HirayaLiveCtaCyan),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Mic,
-                    contentDescription = null,
-                    tint = Color(0xFF04131A),
-                    modifier = Modifier.size(10.dp)
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.Mic,
+                contentDescription = null,
+                tint = HirayaLiveCtaCyan,
+                modifier = Modifier.size(12.dp)
+            )
         }
     }
 }

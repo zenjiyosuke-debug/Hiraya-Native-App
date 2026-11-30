@@ -41,6 +41,7 @@ class LiveKitRoomController(
     private var currentRoomId: String? = null
     private var currentHostUid: String? = null
     private var currentLocalUid: String? = null
+    private var currentCanPublish: Boolean = false
 
     private val _status = MutableStateFlow(LiveKitStatus.IDLE)
     val status: StateFlow<LiveKitStatus> = _status.asStateFlow()
@@ -54,6 +55,9 @@ class LiveKitRoomController(
     private val _activeSpeakerUids = MutableStateFlow<Set<String>>(emptySet())
     val activeSpeakerUids: StateFlow<Set<String>> = _activeSpeakerUids.asStateFlow()
 
+    private val _remoteMutedAudioUids = MutableStateFlow<Set<String>>(emptySet())
+    val remoteMutedAudioUids: StateFlow<Set<String>> = _remoteMutedAudioUids.asStateFlow()
+
     suspend fun connectToRoom(
         roomId: String,
         hostUid: String,
@@ -63,7 +67,7 @@ class LiveKitRoomController(
         micEnabled: Boolean
     ) {
         if (roomId.isBlank()) return
-        if (currentRoomId == roomId && _status.value == LiveKitStatus.CONNECTED) {
+        if (currentRoomId == roomId && _status.value == LiveKitStatus.CONNECTED && currentCanPublish == canPublish) {
             syncMediaControls(canPublish, cameraEnabled, micEnabled)
             return
         }
@@ -72,6 +76,7 @@ class LiveKitRoomController(
         currentRoomId = roomId
         currentHostUid = hostUid
         currentLocalUid = localUid
+        currentCanPublish = canPublish
 
         if (!backendBridge.isConfigured) {
             _status.value = LiveKitStatus.FALLBACK_LOCAL
@@ -118,6 +123,8 @@ class LiveKitRoomController(
                     when (event) {
                         is RoomEvent.TrackSubscribed,
                         is RoomEvent.TrackUnsubscribed,
+                        is RoomEvent.TrackPublished,
+                        is RoomEvent.TrackUnpublished,
                         is RoomEvent.ParticipantConnected,
                         is RoomEvent.ParticipantDisconnected,
                         is RoomEvent.TrackMuted,
@@ -205,11 +212,13 @@ class LiveKitRoomController(
         currentRoomId = null
         currentHostUid = null
         currentLocalUid = null
+        currentCanPublish = false
         runCatching { room?.disconnect() }
         runCatching { room?.release() }
         room = null
         _videoTracksByUid.value = emptyMap()
         _activeSpeakerUids.value = emptySet()
+        _remoteMutedAudioUids.value = emptySet()
         _status.value = LiveKitStatus.IDLE
         _statusMessage.value = null
     }
@@ -217,6 +226,7 @@ class LiveKitRoomController(
     private fun refreshVideoTracks() {
         val lkRoom = room ?: return
         val tracks = linkedMapOf<String, VideoTrack>()
+        val mutedAudio = linkedSetOf<String>()
 
         val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
         val localCam = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)?.track as? VideoTrack
@@ -230,7 +240,12 @@ class LiveKitRoomController(
             if (!id.isNullOrBlank() && remoteCam != null) {
                 tracks[id] = remoteCam
             }
+            val audioPub = participant.getTrackPublication(Track.Source.MICROPHONE)
+            if (!id.isNullOrBlank() && audioPub != null && audioPub.muted) {
+                mutedAudio.add(id)
+            }
         }
         _videoTracksByUid.value = tracks
+        _remoteMutedAudioUids.value = mutedAudio
     }
 }
