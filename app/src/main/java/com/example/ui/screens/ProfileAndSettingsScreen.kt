@@ -43,8 +43,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Diversity3
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.LocationOn
@@ -95,8 +96,6 @@ import com.example.data.model.SocialLinks
 import com.example.data.model.UserAccount
 import com.example.data.model.UserWarning
 import com.example.data.model.WalletAccount
-import com.example.ui.components.BeanPill
-import com.example.ui.components.DiamondPill
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
@@ -108,6 +107,7 @@ import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaInnerPanel
+import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
@@ -116,6 +116,8 @@ import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
+import java.text.SimpleDateFormat
+import java.util.Locale
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -129,13 +131,15 @@ fun ProfileScreen(
     myGifts: List<GiftTransaction>,
     onOpenWallet: () -> Unit,
     onOpenEvents: () -> Unit,
-    onOpenFamily: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAdmin: () -> Unit,
-    onEnterRoom: (LiveRoom) -> Unit
+    onEnterRoom: (LiveRoom) -> Unit,
+    onOpenMessages: () -> Unit = {},
+    onSignOut: () -> Unit = {}
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Live, 2=Gifts
     var copiedBigoId by remember { mutableStateOf(false) }
+    var copiedUid by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(copiedBigoId) {
@@ -144,10 +148,20 @@ fun ProfileScreen(
             copiedBigoId = false
         }
     }
+    LaunchedEffect(copiedUid) {
+        if (copiedUid) {
+            delay(1500L)
+            copiedUid = false
+        }
+    }
 
     val followersCount = remember(follows, account.uid) { follows.count { it.targetUid == account.uid } }
     val followingCount = remember(follows, account.uid) { follows.count { it.followerUid == account.uid } }
     val likesCount = remember(myPosts) { myPosts.sumOf { it.reactions.size } }
+    val memberSinceText = remember(account.createdAt) {
+        val dt = account.createdAt?.toDate()
+        if (dt != null) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(dt) else "Member"
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -166,11 +180,11 @@ fun ProfileScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Cover Banner
+                    // Cover Banner with integrated Avatar & Identity matching Website Me Card
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(152.dp)
+                            .height(144.dp)
                             .background(HirayaInnerPanel)
                     ) {
                         if (account.coverPhoto.isNotBlank()) {
@@ -187,33 +201,33 @@ fun ProfileScreen(
                                         Brush.horizontalGradient(
                                             listOf(
                                                 HirayaViolet.copy(alpha = 0.85f),
-                                                Color(0xFFDB2777).copy(alpha = 0.85f),
-                                                HirayaAmber.copy(alpha = 0.85f)
+                                                Color(0xFFDB2777).copy(alpha = 0.82f),
+                                                HirayaAmber.copy(alpha = 0.80f)
                                             )
                                         )
                                     )
                             )
                         }
-                    }
 
-                    // Body overlapping Cover Banner
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Black.copy(0.18f), Color.Black.copy(0.76f))
+                                    )
+                                )
+                        )
+
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Bottom,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Rounded-square gradient-framed avatar matching Web ProfilePages
-                            Box(
-                                modifier = Modifier
-                                    .offset(y = (-34).dp)
-                                    .size(88.dp)
-                            ) {
+                            Box(modifier = Modifier.size(68.dp)) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -223,8 +237,8 @@ fun ProfileScreen(
                                                 listOf(HirayaViolet, HirayaMagenta, HirayaAmber)
                                             )
                                         )
-                                        .padding(2.5.dp)
-                                        .clip(RoundedCornerShape(13.5.dp))
+                                        .padding(2.dp)
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(HirayaVoid),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -237,7 +251,7 @@ fun ProfileScreen(
                                     } else {
                                         Text(
                                             text = account.displayName.trim().take(1).uppercase().ifBlank { "H" },
-                                            style = MaterialTheme.typography.headlineMedium.copy(
+                                            style = MaterialTheme.typography.titleLarge.copy(
                                                 fontFamily = CinzelFamily,
                                                 color = HirayaGold
                                             )
@@ -247,8 +261,7 @@ fun ProfileScreen(
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(2.dp)
-                                        .size(14.dp)
+                                        .size(13.dp)
                                         .clip(CircleShape)
                                         .background(Color(0xFF10B981))
                                         .border(2.dp, HirayaSurface, CircleShape)
@@ -256,10 +269,8 @@ fun ProfileScreen(
                             }
 
                             Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .offset(y = (-8).dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -272,7 +283,7 @@ fun ProfileScreen(
                                                 listOf(Color(0xFFFFF7D6), HirayaGoldLight, HirayaMagenta)
                                             ),
                                             fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 20.sp
+                                            fontSize = 18.sp
                                         ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -283,56 +294,162 @@ fun ProfileScreen(
                                             imageVector = Icons.Rounded.Verified,
                                             contentDescription = "Verified",
                                             tint = HirayaGold,
-                                            modifier = Modifier.size(17.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                     }
                                 }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    RoleBadge(account.familyRole)
+                                    Surface(
+                                        color = Color.Black.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(999.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+                                    ) {
+                                        Text(
+                                            text = "Lv.${account.userLevel}",
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = HirayaVioletSoft,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            )
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "@${account.username}",
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            color = Color.White.copy(alpha = 0.85f),
+                                            fontSize = 11.sp
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val loc = listOf(account.country, account.city)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" | ")
+                                    if (loc.isNotBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LocationOn,
+                                                contentDescription = null,
+                                                tint = HirayaLiveCtaCyan,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = loc,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    color = HirayaTextSecondary,
+                                                    fontSize = 11.sp
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
 
-                                Text(
-                                    text = buildString {
-                                        append("@${account.username}")
-                                        val loc = listOf(account.city, account.country)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(", ")
-                                        if (loc.isNotBlank()) append(" · $loc")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = HirayaTextSecondary,
-                                        fontSize = 11.sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                    // Body Cards
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        // Row 1: Balance Pill | Messages Pill
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = onOpenWallet,
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.4f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Diamond,
+                                        contentDescription = null,
+                                        tint = HirayaLiveCtaCyan,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "${wallet.diamondBalance} Diamonds",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = Color.White,
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onOpenMessages,
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.45f)),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChatBubbleOutline,
+                                        contentDescription = null,
+                                        tint = HirayaVioletSoft,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Messages",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
                             }
                         }
 
-                        // Badges + Wallet + Edit Profile Row
+                        // Row 2: Quick Action Pills (Events, Wallet, Admin, Edit Profile, Sign Out)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.offset(y = (-12).dp)
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            RoleBadge(account.familyRole)
-                            Surface(
-                                color = HirayaInnerPanel,
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
-                            ) {
-                                Text(
-                                    text = "Lv.${account.userLevel} · VIP ${account.vipLevel}",
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaVioletSoft,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                )
+                            ProfileQuickPill("Events", Icons.Rounded.EmojiEvents, HirayaGold, onOpenEvents)
+                            ProfileQuickPill("Wallet", Icons.Rounded.AccountBalanceWallet, HirayaEmerald, onOpenWallet)
+                            if (account.roleEnum.isAdminRole) {
+                                ProfileQuickPill("Admin", Icons.Rounded.AdminPanelSettings, HirayaGold, onOpenAdmin)
                             }
-                            DiamondPill(wallet.diamondBalance, onClick = onOpenWallet)
-                            BeanPill(wallet.earningsDiamonds)
                             Surface(
                                 onClick = onOpenSettings,
                                 color = Color.Transparent,
-                                shape = RoundedCornerShape(999.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.testTag("profile_settings_button")
                             ) {
                                 Row(
@@ -340,7 +457,7 @@ fun ProfileScreen(
                                         .background(
                                             Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
                                         )
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -354,6 +471,33 @@ fun ProfileScreen(
                                         text = "Edit Profile",
                                         style = MaterialTheme.typography.labelSmall.copy(
                                             color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = onSignOut,
+                                color = HirayaCrimson.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("profile_sign_out_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                        contentDescription = "Sign Out",
+                                        tint = Color(0xFFFCA5A5),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Sign Out",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = Color(0xFFFCA5A5),
                                             fontWeight = FontWeight.Bold
                                         )
                                     )
@@ -415,7 +559,7 @@ fun ProfileScreen(
                                         )
                                     )
                                     Text(
-                                        text = account.bigoId,
+                                        text = account.bigoId.ifBlank { "HIRAYA-GUEST" },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontFamily = JetBrainsMonoFamily,
                                             color = HirayaVioletSoft,
@@ -451,6 +595,93 @@ fun ProfileScreen(
                                             )
                                         )
                                     }
+                                }
+                            }
+                        }
+
+                        // Account UID & Member Since Cards
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(account.uid))
+                                    copiedUid = true
+                                },
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                modifier = Modifier.weight(1.25f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "ACCOUNT UID",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = HirayaTextMuted,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 0.7.sp
+                                            )
+                                        )
+                                        Text(
+                                            text = if (copiedUid) "Copied" else "Copy",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = if (copiedUid) HirayaEmerald else HirayaVioletSoft,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
+                                    Text(
+                                        text = account.uid.ifBlank { "guest-preview" },
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                modifier = Modifier.weight(0.95f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "MEMBER SINCE",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaTextMuted,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 0.7.sp
+                                        )
+                                    )
+                                    Text(
+                                        text = memberSinceText,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = HirayaGold,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -523,7 +754,7 @@ fun ProfileScreen(
             }
         }
 
-        // Shortcut Cards Grid (Wallet, Events, Family, Admin/Settings)
+        // Shortcut Cards Grid (Wallet, Events, Messages/Settings, Admin/Settings)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -531,10 +762,11 @@ fun ProfileScreen(
                     ShortcutCard("Events", "Missions & VIP", Icons.Rounded.EmojiEvents, onOpenEvents, Modifier.weight(1f).testTag("profile_events_card"))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ShortcutCard("HIRAYA Family", "Roster · 106+ · Rules", Icons.Rounded.Diversity3, onOpenFamily, Modifier.weight(1f).testTag("profile_family_card"))
                     if (account.roleEnum.isAdminRole) {
+                        ShortcutCard("Settings", "Profile & Privacy", Icons.Rounded.Settings, onOpenSettings, Modifier.weight(1f))
                         ShortcutCard("Admin Console", "Moderation & Roster", Icons.Rounded.AdminPanelSettings, onOpenAdmin, Modifier.weight(1f).testTag("profile_admin_card"))
                     } else {
+                        ShortcutCard("Messages", "Group & Direct Chats", Icons.Rounded.ChatBubbleOutline, onOpenMessages, Modifier.weight(1f))
                         ShortcutCard("Settings", "Profile & Privacy", Icons.Rounded.Settings, onOpenSettings, Modifier.weight(1f))
                     }
                 }
@@ -699,6 +931,36 @@ fun ProfileScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileQuickPill(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        color = HirayaInnerPanel,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+            )
         }
     }
 }

@@ -69,6 +69,7 @@ import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveRoomType
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveRoomYouTubeState
 import com.example.data.model.LiveSeatRequest
@@ -133,6 +134,7 @@ fun LiveStageScreen(
     members: List<MemberDirectoryProfile> = emptyList(),
     giftTransactions: List<GiftTransaction> = emptyList(),
     events: List<HirayaEvent> = HirayaCatalogs.DEFAULT_EVENTS,
+    onUpdateSeatCount: (LiveRoom, Int) -> Unit = { _, _ -> },
     onNavigateToRoom: (LiveRoom) -> Unit = {}
 ) {
     BackHandler(onBack = onMinimize)
@@ -168,6 +170,7 @@ fun LiveStageScreen(
     var showCustomizeSheet by remember { mutableStateOf(false) }
     var activeRankingTab by remember { mutableStateOf<LiveRankTab?>(null) }
     var inspectedEvent by remember { mutableStateOf<HirayaEvent?>(null) }
+    var isFullscreenStage by remember { mutableStateOf(false) }
     var youtubeQuery by remember { mutableStateOf("") }
     var bannerGiftMessage by remember { mutableStateOf<LiveRoomMessage?>(null) }
 
@@ -348,6 +351,8 @@ fun LiveStageScreen(
                 dailyTask = dailyTask,
                 localHeartBonus = localHeartBonus,
                 liveKitStatus = liveKitStatus,
+                isFullscreen = isFullscreenStage,
+                onToggleFullscreen = { isFullscreenStage = !isFullscreenStage },
                 onOpenMenu = { showMenuSheet = true },
                 onOpenRanking = { activeRankingTab = LiveRankTab.ROOM },
                 onOpenRichRank = { activeRankingTab = LiveRankTab.RICH },
@@ -486,11 +491,18 @@ fun LiveStageScreen(
                     liveKitStatus = liveKitStatus,
                     liveKitTracks = liveKitTracks,
                     activeSpeakerUids = activeSpeakerUids,
+                    hostCameraEnabled = cameraEnabled,
+                    hostMicEnabled = micEnabled,
+                    hasCameraPermission = hasCameraPermission,
+                    useFrontCamera = useFrontCamera,
+                    filterId = filterId,
+                    fillLightMode = fillLightMode,
+                    hostLevel = hostMember?.userLevel ?: account.userLevel,
                     onInitLiveKitRenderer = onInitLiveKitRenderer,
                     onToggleSeatLock = onToggleSeatLock,
                     onJoinSeat = onJoinSeat,
                     onLeaveSeat = onLeaveSeat,
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = if (room.typeEnum.isVoiceOnly) Modifier.padding(horizontal = 10.dp) else Modifier
                 )
             } else {
                 Spacer(Modifier.weight(0.55f))
@@ -516,10 +528,12 @@ fun LiveStageScreen(
                 )
 
                 if (!isComposerExpanded) {
+                    val isPartyStage = room.typeEnum == LiveRoomType.MULTI_GUEST || room.typeEnum == LiveRoomType.VOICE
                     LiveRightFloatingRail(
                         isHost = isHost,
                         heartBurstNonce = heartBurstNonce,
                         events = events,
+                        showEventCard = !isPartyStage,
                         onTapHeart = {
                             heartBurstNonce += 1
                             localHeartBonus += 1
@@ -658,6 +672,7 @@ fun LiveStageScreen(
             seats = seats,
             seatRequests = seatRequests,
             onToggleSeatLock = onToggleSeatLock,
+            onUpdateSeatCount = onUpdateSeatCount,
             onDismiss = { showRequestsSheet = false }
         )
     }

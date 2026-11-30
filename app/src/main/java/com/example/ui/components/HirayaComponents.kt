@@ -82,7 +82,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.core.ImageUtils
-import com.example.data.catalog.DefaultFamilyData
+import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.CommunityRole
 import com.example.data.model.MemberDirectoryProfile
@@ -119,7 +119,7 @@ fun HirayaImage(
     fallbackDrawableRes: Int? = null
 ) {
     val context = LocalContext.current
-    val localRes = remember(urlOrKey) { DefaultFamilyData.resolveLocalDrawable(urlOrKey) }
+    val localRes = remember(urlOrKey) { HirayaDrawables.resolveLocalDrawable(urlOrKey) }
     val decodedBytes = remember(urlOrKey) { ImageUtils.decodeDataUrlToBytes(urlOrKey) }
 
     when {
@@ -206,7 +206,7 @@ fun HirayaAvatar(
             contentAlignment = Alignment.Center
         ) {
             val hasMedia = imageUrl.isNotBlank() && (
-                DefaultFamilyData.resolveLocalDrawable(imageUrl) != null ||
+                HirayaDrawables.resolveLocalDrawable(imageUrl) != null ||
                     imageUrl.startsWith("data:image/") ||
                     imageUrl.startsWith("http")
                 )

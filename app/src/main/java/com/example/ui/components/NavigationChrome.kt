@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -29,7 +30,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
@@ -164,36 +165,51 @@ fun HirayaTopBar(
                     DiscoveryTab.entries.forEach { tab ->
                         val active = tab == activeDiscoveryTab
                         val isFeaturedTab = tab == DiscoveryTab.FEATURED
-                        val textColor = when {
-                            active && isFeaturedTab -> Color.White
-                            active -> HirayaGold
-                            else -> Color.White.copy(alpha = 0.72f)
-                        }
-                        Row(
+                        val textColor = if (active) Color.White else Color.White.copy(alpha = 0.68f)
+                        Column(
                             modifier = Modifier
                                 .defaultMinSize(minHeight = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Tab) { onSelectDiscoveryTab(tab) }
-                                .padding(horizontal = 2.dp)
+                                .padding(horizontal = 3.dp)
                                 .testTag("discovery_tab_${tab.name.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
                         ) {
-                            Text(
-                                text = tab.label,
-                                fontSize = if (active) 16.sp else 15.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = textColor,
-                                maxLines = 1
-                            )
-                            if (active && isFeaturedTab) {
-                                Icon(
-                                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                                    contentDescription = null,
-                                    tint = Color.White.copy(alpha = 0.90f),
-                                    modifier = Modifier.size(15.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    fontSize = if (active) 16.sp else 14.5.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = textColor,
+                                    maxLines = 1
                                 )
+                                if (isFeaturedTab) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = textColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
+                            Spacer(Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(if (active) 20.dp else 0.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        if (active) {
+                                            Brush.horizontalGradient(listOf(HirayaCyan, Color.White))
+                                        } else {
+                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                                        }
+                                    )
+                            )
                         }
                     }
                 }
@@ -208,7 +224,7 @@ fun HirayaTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (!isDiscoveryHome || useRail) {
+                if (useRail) {
                     DiamondPill(
                         amount = diamonds,
                         onClick = onOpenWallet,

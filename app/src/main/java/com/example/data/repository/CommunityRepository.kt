@@ -2,14 +2,12 @@ package com.example.data.repository
 
 import com.example.core.FirestoreErrorHandler
 import com.example.core.OperationType
-import com.example.data.catalog.DefaultFamilyData
 import com.example.data.model.Announcement
 import com.example.data.model.Conversation
 import com.example.data.model.ConversationParticipantProfile
 import com.example.data.model.DirectMessage
 import com.example.data.model.FollowRelation
 import com.example.data.model.GroupMessage
-import com.example.data.model.LeadershipRosterEntry
 import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
 import com.example.data.model.MemberDirectoryProfile
@@ -108,36 +106,6 @@ class CommunityRepository(
         } catch (e: Exception) {
             Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.WRITE, "follows/$followId"), e))
         }
-    }
-
-    fun observeLeadershipRoster(): Flow<List<LeadershipRosterEntry>> = callbackFlow {
-        val reg = firestore.collection("leadershipRoster")
-            .orderBy("sortOrder", Query.Direction.ASCENDING)
-            .limit(40)
-            .addSnapshotListener { snap, error ->
-                if (error != null || snap == null || snap.isEmpty) {
-                    trySend(listOf(DefaultFamilyData.OWNER_MEMBER) + DefaultFamilyData.ROLE_HOLDERS)
-                    return@addSnapshotListener
-                }
-                val list = snap.documents.map { d ->
-                    LeadershipRosterEntry(
-                        id = d.getString("id") ?: d.id,
-                        name = d.getString("name") ?: "",
-                        role = d.getString("role") ?: "Bigo Host",
-                        specialty = d.getString("specialty") ?: "",
-                        bio = d.getString("bio") ?: "",
-                        avatarUrl = d.getString("avatarUrl") ?: "",
-                        bigoId = d.getString("bigoId") ?: "",
-                        sortOrder = (d.get("sortOrder") as? Number)?.toInt() ?: 99,
-                        updatedAt = d.getTimestamp("updatedAt")
-                    )
-                }.sortedBy { it.sortOrder }
-                trySend(list)
-            }
-        awaitClose { reg.remove() }
-    }.catch { e ->
-        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
-        emit(listOf(DefaultFamilyData.OWNER_MEMBER) + DefaultFamilyData.ROLE_HOLDERS)
     }
 
     fun observeMediaPosts(): Flow<List<MediaPost>> = callbackFlow {

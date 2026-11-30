@@ -84,7 +84,8 @@ fun LiveStreamCard(
     variant: DiscoveryCardVariant = DiscoveryCardVariant.POPULAR,
     rankNumber: Int? = null,
     hostCity: String = "",
-    hostCountry: String = ""
+    hostCountry: String = "",
+    showEventBadges: Boolean = true
 ) {
     val roomLabel = when (room.typeEnum) {
         LiveRoomType.VOICE -> "Voice Room"
@@ -97,15 +98,17 @@ fun LiveStreamCard(
     val viewerCount = maxOf(1, room.peakViewers)
     val rawCategory = room.category.trim()
     val normCategory = rawCategory.lowercase()
-    val isInPk = room.pkBattleId.isNotBlank() || normCategory == "pk"
-    val isChannel = room.activeEventTitle.isNotBlank() || normCategory == "channel"
-    val showCategoryPill = variant == DiscoveryCardVariant.POPULAR &&
+    val isInPk = showEventBadges && (room.pkBattleId.isNotBlank() || normCategory == "pk")
+    val isChannel = showEventBadges && (room.activeEventTitle.isNotBlank() || normCategory == "channel")
+    val showCategoryPill = showEventBadges &&
+        variant == DiscoveryCardVariant.POPULAR &&
         rawCategory.isNotBlank() &&
         normCategory != "all" &&
         normCategory != "chat" &&
         normCategory != "talk" &&
         !isInPk
-    val showRankBadge = variant == DiscoveryCardVariant.POPULAR &&
+    val showRankBadge = showEventBadges &&
+        variant == DiscoveryCardVariant.POPULAR &&
         (room.diamondScore > 0 || room.heatScore > 0) &&
         rankNumber != null &&
         rankNumber in 1..3
@@ -566,12 +569,14 @@ fun VoiceRoomCard(
                         .size(48.dp)
                         .clip(CircleShape)
                         .border(2.dp, Color(0xFFF59E0B), CircleShape)
-                        .background(HirayaVoid)
+                        .background(HirayaVoid),
+                    contentAlignment = Alignment.Center
                 ) {
-                    HirayaImage(
-                        urlOrKey = room.hostAvatar,
-                        contentDescription = room.hostName,
-                        modifier = Modifier.fillMaxSize()
+                    HirayaAvatar(
+                        imageUrl = room.hostAvatar,
+                        displayName = room.hostName,
+                        size = 44.dp,
+                        showRing = false
                     )
                 }
                 Icon(

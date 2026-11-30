@@ -3,10 +3,12 @@
     <string name="brand_tagline">LIVE · CONNECT · SHINE</string>
     <string name="sign_in_google">Continue with Google</string>
     <string name="complete_profile_title">Welcome to HIRAYA</string>
-    <string name="complete_profile_subtitle">Set up your creator identity to go live, join party rooms, and connect with the family.</string>
+    <string name="complete_profile_subtitle">Set up your creator identity to go live, join party rooms, and connect with the community.</string>
     <string name="nav_live">Live</string>
     <string name="nav_party">Party</string>
     <string name="nav_feed">Feed</string>
     <string name="nav_chats">Chats</string>
     <string name="nav_me">Me</string>
+    <string name="continue_guest_debug">Continue as Guest (Debug)</string>
+    <string name="debug_guest_hint">Debug preview only · Disabled in release builds</string>
 </resources>

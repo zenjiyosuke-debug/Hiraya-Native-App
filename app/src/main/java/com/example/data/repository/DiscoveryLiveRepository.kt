@@ -221,6 +221,23 @@ class DiscoveryLiveRepository(
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
     }
 
+    suspend fun updateRoomSeatCount(room: LiveRoom, guestSeatsCount: Int): Result<Unit> = try {
+        val clamped = guestSeatsCount.coerceIn(3, 11)
+        val trimmedLocked = room.lockedSeats.filter { it < clamped }.sorted()
+        firestore.collection("liveRooms").document(room.id).update(
+            mapOf(
+                "maxSeats" to clamped,
+                "lockedSeats" to trimmedLocked,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
+    }
+
     fun observeSeats(roomId: String): Flow<List<LiveRoomSeat>> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(emptyList())

@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -233,7 +234,7 @@ fun MediaFeedScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${announcements.size} family announcement${if (announcements.size == 1) "" else "s"} · Tap to view",
+                                        text = "${announcements.size} announcement${if (announcements.size == 1) "" else "s"} · Tap to view",
                                         style = MaterialTheme.typography.labelSmall.copy(color = HirayaGold)
                                     )
                                 }
@@ -439,12 +440,12 @@ fun MediaFeedScreen(
                     }
                 }
 
-                // Right Create Post + Circular Button (or Upload Indicator)
+                // Right Create Post + Circular Button (keep Video reel header clean: <- | Post/Video | +)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (announcements.isNotEmpty()) {
+                    if (sectionIndex == 0 && announcements.isNotEmpty()) {
                         IconButton(
                             onClick = { showAnnouncementsSheet = true },
                             modifier = Modifier
@@ -893,13 +894,47 @@ private fun MediaPostCardItem(
                         style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF9F8EC7))
                     )
                 }
-                if (canDelete) {
-                    IconButton(onClick = { onDeletePost(post.id) }) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete post", tint = HirayaCrimson)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = { onReportPost(post) },
+                        color = MediaChipSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
+                    ) {
+                        Box(
+                            modifier = Modifier.size(34.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Flag,
+                                contentDescription = "Report post",
+                                tint = Color(0xFF9F8EC7),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
-                } else {
-                    IconButton(onClick = { onReportPost(post) }) {
-                        Icon(Icons.Rounded.Flag, contentDescription = "Report post", tint = Color(0xFF9F8EC7))
+                    if (canDelete) {
+                        Surface(
+                            onClick = { onDeletePost(post.id) },
+                            color = Color(0xFF34182B),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.28f))
+                        ) {
+                            Box(
+                                modifier = Modifier.size(34.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Delete post",
+                                    tint = HirayaCrimson,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -929,67 +964,107 @@ private fun MediaPostCardItem(
                 )
             }
 
+            val totalLikes = post.reactions.size
+            val isHearted = myReaction == MediaReactionKey.HEART.key
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MediaReactionKey.entries.forEach { reaction ->
-                    val count = post.reactions.values.count { it == reaction.key }
-                    val active = myReaction == reaction.key
-                    Surface(
-                        modifier = Modifier
-                            .clickable { onToggleReaction(post, reaction.key) },
-                        color = if (active) Color(0xFF3E2469) else MediaChipSurface,
-                        shape = RoundedCornerShape(999.dp),
-                        border = if (active) BorderStroke(1.dp, HirayaGold.copy(alpha = 0.7f)) else null
+                Surface(
+                    onClick = { onToggleReaction(post, MediaReactionKey.HEART.key) },
+                    color = if (isHearted) Color(0xFF3E1C47) else MediaChipSurface.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isHearted) HirayaMagenta.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f)
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Text(reaction.emoji, fontSize = 13.sp)
-                            if (count > 0) {
-                                Text(
-                                    text = count.toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextPrimary)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = if (isHearted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Like post",
+                            tint = if (isHearted) HirayaMagenta else Color(0xFFD8CCF4),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (totalLikes > 0) "$totalLikes" else "Like",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = if (isHearted) Color.White else Color(0xFFD8CCF4),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        )
                     }
                 }
 
-                Spacer(Modifier.weight(1f))
-
                 Surface(
                     onClick = { onOpenComments(post.id) },
-                    color = MediaChipSurface,
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.testTag("feed_comments_button_${post.id}")
+                    color = MediaChipSurface.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("feed_comments_button_${post.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Comments", tint = HirayaVioletSoft, modifier = Modifier.size(16.dp))
-                        Text(post.commentCount.toString(), style = MaterialTheme.typography.labelSmall.copy(color = Color.White))
+                        Icon(
+                            Icons.Rounded.ChatBubbleOutline,
+                            contentDescription = "Comments",
+                            tint = Color(0xFFD8CCF4),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (post.commentCount > 0) "${post.commentCount}" else "Comment",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = Color(0xFFD8CCF4),
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp
+                            )
+                        )
                     }
                 }
 
                 if (post.authorUid != account.uid) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.linearGradient(listOf(HirayaViolet, Color(0xFFDB2777), HirayaAmber))
-                            )
-                            .clickable { onGiftAuthor(post.authorUid, post.authorDisplayName) },
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        onClick = { onGiftAuthor(post.authorUid, post.authorDisplayName) },
+                        color = Color(0xFF2D2136),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.35f)),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.CardGiftcard, contentDescription = "Send Gift", tint = Color.White, modifier = Modifier.size(17.dp))
+                        Row(
+                            modifier = Modifier.padding(vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.CardGiftcard,
+                                contentDescription = "Send Gift",
+                                tint = HirayaGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = "Gift",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = HirayaGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            )
+                        }
                     }
                 }
             }
@@ -1019,9 +1094,18 @@ private fun VideoReelPage(
     }
     var userPaused by remember(post.id) { mutableStateOf(false) }
     var showCenterControls by remember(post.id) { mutableStateOf(false) }
+    var positionMs by remember(post.id) { mutableIntStateOf(0) }
+    var durationMs by remember(post.id) { mutableIntStateOf(0) }
 
     LaunchedEffect(isPlayingPage, userPaused) {
         player.playWhenReady = isPlayingPage && !userPaused
+    }
+    LaunchedEffect(player, isPlayingPage) {
+        while (true) {
+            positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
+            durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
+            delay(250L)
+        }
     }
     LaunchedEffect(muted) {
         player.volume = if (muted) 0f else 1f
@@ -1144,7 +1228,7 @@ private fun VideoReelPage(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .navigationBarsPadding()
-                .padding(start = 14.dp, end = 86.dp, bottom = 22.dp),
+                .padding(start = 14.dp, end = 86.dp, bottom = 52.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -1183,7 +1267,7 @@ private fun VideoReelPage(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .navigationBarsPadding()
-                .padding(end = 12.dp, bottom = 22.dp),
+                .padding(end = 12.dp, bottom = 52.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -1282,7 +1366,61 @@ private fun VideoReelPage(
                 }
             }
         }
+
+        // Compact Bottom Video Scrubber Bar (Play/Pause + 0:00 track 0:00) matching website video reel
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            IconButton(
+                onClick = { userPaused = !userPaused },
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = if (userPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (userPaused) "Play video" else "Pause video",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = formatReelSeconds(positionMs / 1000),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.5.sp
+                )
+            )
+            val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            LinearProgressIndicator(
+                progress = { progress },
+                color = Color.White,
+                trackColor = Color.White.copy(alpha = 0.28f),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
+            Text(
+                text = formatReelSeconds(durationMs / 1000),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 10.5.sp
+                )
+            )
+        }
     }
+}
+
+private fun formatReelSeconds(totalSec: Int): String {
+    val safe = totalSec.coerceAtLeast(0)
+    val mins = safe / 60
+    val secs = safe % 60
+    return String.format("%d:%02d", mins, secs)
 }
 
 @Composable

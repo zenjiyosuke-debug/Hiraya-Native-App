@@ -41,11 +41,13 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -71,6 +73,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +81,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.repository.AuthRepository
 import com.example.ui.components.NeonCorners
@@ -100,7 +104,9 @@ fun AuthScreen(
     statusIsError: Boolean,
     onDismissBanner: () -> Unit,
     onGoogleSignIn: () -> Unit,
-    onAttemptSilentSignIn: () -> Unit
+    onAttemptSilentSignIn: () -> Unit,
+    showDebugGuestButton: Boolean = BuildConfig.DEBUG,
+    onDebugGuestSignIn: () -> Unit = {}
 ) {
     LaunchedEffect(Unit) {
         Log.i(AuthRepository.DIAG_TAG, "[Stage 8] AuthScreen entered; triggering silent sign-in check")
@@ -369,6 +375,52 @@ fun AuthScreen(
                                     }
                                 }
                             }
+                        }
+
+                        if (showDebugGuestButton && BuildConfig.DEBUG) {
+                            OutlinedButton(
+                                onClick = {
+                                    Log.i(AuthRepository.DIAG_TAG, "[DebugGuest] Continue as Guest (Debug) tapped")
+                                    onDebugGuestSignIn()
+                                },
+                                enabled = !isSigningIn,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("debug_guest_sign_in_button"),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = HirayaChampagneGold.copy(alpha = 0.55f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = HirayaVoid.copy(alpha = 0.55f),
+                                    contentColor = HirayaChampagneGold
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = HirayaChampagneGold
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.continue_guest_debug),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = HirayaChampagneGold,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.debug_guest_hint),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = HirayaTextSecondary.copy(alpha = 0.78f),
+                                    fontSize = 10.sp
+                                ),
+                                textAlign = TextAlign.Center
+                            )
                         }
                     }
                 }

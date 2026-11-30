@@ -6,13 +6,17 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.core.AppContainer
 import com.example.core.ImageUtils
 import com.example.core.LiveKitRoomController
 import com.example.core.LocationHelper
+import com.example.core.TimeUtils
+import com.example.data.catalog.DebugGuestPreviewData
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.Announcement
 import com.example.data.model.Conversation
+import com.example.data.model.ConversationParticipantProfile
 import com.example.data.model.DiamondPackage
 import com.example.data.model.DirectMessage
 import com.example.data.model.DiscoveryCategory
@@ -21,7 +25,6 @@ import com.example.data.model.FollowRelation
 import com.example.data.model.GiftTransaction
 import com.example.data.model.GroupMessage
 import com.example.data.model.HirayaEvent
-import com.example.data.model.LeadershipRosterEntry
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -37,8 +40,10 @@ import com.example.data.model.MissionItem
 import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
 import com.example.data.model.NotificationItem
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.PkBattle
 import com.example.data.model.PlatformSettings
+import com.example.data.model.PrivacyPrefs
 import com.example.data.model.RechargeOrder
 import com.example.data.model.ReportAppeal
 import com.example.data.model.RoomDailyTaskDoc
@@ -56,6 +61,7 @@ import com.example.data.repository.AuthResult
 import com.example.data.repository.YouTubeSearchResult
 import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.components.HirayaMainTab
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +76,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -141,14 +148,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSearchingYoutube = MutableStateFlow(false)
     val isSearchingYoutube: StateFlow<Boolean> = _isSearchingYoutube.asStateFlow()
 
-    val accountState: StateFlow<AccountStreamState> = authRepo.observeAuthUser()
-        .flatMapLatest { user ->
-            if (user == null) {
-                Log.i(AuthRepository.DIAG_TAG, "[Stage 8] observeAuthUser emitted null -> AccountStreamState.Unauthenticated")
-                flowOf(AccountStreamState.Unauthenticated)
-            } else {
-                Log.i(AuthRepository.DIAG_TAG, "[Stage 6] observeAuthUser emitted uid=${user.uid} -> starting observeAccount")
-                authRepo.observeAccount(user.uid)
+    // Strictly DEBUG-only in-memory Guest Access session state (never active in release builds)
+    private val _debugGuestAccount = MutableStateFlow<UserAccount?>(null)
+    private val _guestRooms = MutableStateFlow<List<LiveRoom>>(emptyList())
+    private val _guestSeatsByRoom = MutableStateFlow<Map<String, List<LiveRoomSeat>>>(emptyMap())
+    private val _guestRoomMessagesByRoom = MutableStateFlow<Map<String, List<LiveRoomMessage>>>(emptyMap())
+    private val _guestMembers = MutableStateFlow<List<MemberDirectoryProfile>>(emptyList())
+    private val _guestFollows = MutableStateFlow<List<FollowRelation>>(emptyList())
+    private val _guestMediaPosts = MutableStateFlow<List<MediaPost>>(emptyList())
+    private val _guestPostComments = MutableStateFlow<Map<String, List<MediaComment>>>(emptyMap())
+    private val _guestGroupMessages = MutableStateFlow<List<GroupMessage>>(emptyList())
+    private val _guestConversations = MutableStateFlow<List<Conversation>>(emptyList())
+    private val _guestDirectMessages = MutableStateFlow<Map<String, List<DirectMessage>>>(emptyMap())
+    private val _guestAnnouncements = MutableStateFlow<List<Announcement>>(emptyList())
+    private val _guestNotifications = MutableStateFlow<List<NotificationItem>>(emptyList())
+    private val _guestWallet = MutableStateFlow(WalletAccount())
+    private val _guestWalletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
+    private val _guestGiftTransactions = MutableStateFlow<List<GiftTransaction>>(emptyList())
+    private val _guestUserMissions = MutableStateFlow<List<UserMissionProgress>>(emptyList())
+    private val _guestPkBattles = MutableStateFlow<List<PkBattle>>(emptyList())
+
+    private val isDebugGuestActive: Boolean
+        get() = BuildConfig.DEBUG && _debugGuestAccount.value != null
+
+    private fun isGuestAccount(acc: UserAccount?): Boolean =
+        BuildConfig.DEBUG && acc?.uid == DebugGuestPreviewData.GUEST_UID
+
+    val accountState: StateFlow<AccountStreamState> = combine(
+        authRepo.observeAuthUser(),
+        _debugGuestAccount
+    ) { user, debugGuest -> user to debugGuest }
+        .flatMapLatest { (user, debugGuest) ->
+            when {
+                user != null -> {
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 6] observeAuthUser emitted uid=${user.uid} -> starting observeAccount")
+                    authRepo.observeAccount(user.uid)
+                }
+                BuildConfig.DEBUG && debugGuest != null -> {
+                    Log.i(AuthRepository.DIAG_TAG, "[DebugGuest] Active in-memory Debug Guest session (uid=${debugGuest.uid})")
+                    flowOf(AccountStreamState.Ready(debugGuest))
+                }
+                else -> {
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] observeAuthUser emitted null -> AccountStreamState.Unauthenticated")
+                    flowOf(AccountStreamState.Unauthenticated)
+                }
             }
         }
         .onEach { state ->
@@ -181,7 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             readyAccountFlow
                 .distinctUntilChangedBy { it?.uid }
                 .collectLatest { acc ->
-                    if (acc == null) return@collectLatest
+                    if (acc == null || isGuestAccount(acc)) return@collectLatest
                     val alertedRoomIds = mutableSetOf<String>()
                     coroutineScope {
                         launch {
@@ -268,155 +311,299 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val liveRooms: StateFlow<List<LiveRoom>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else liveRepo.observeActiveLiveRooms() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRooms
+                else -> liveRepo.observeActiveLiveRooms()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val members: StateFlow<List<MemberDirectoryProfile>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeApprovedMembers() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestMembers
+                else -> communityRepo.observeApprovedMembers()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val follows: StateFlow<List<FollowRelation>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeFollows() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestFollows
+                else -> communityRepo.observeFollows()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val events: StateFlow<List<HirayaEvent>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else economyRepo.observeEvents() }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val leadershipRoster: StateFlow<List<LeadershipRosterEntry>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeLeadershipRoster() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> flowOf(HirayaCatalogs.DEFAULT_EVENTS)
+                else -> economyRepo.observeEvents()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val mediaPosts: StateFlow<List<MediaPost>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeMediaPosts() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestMediaPosts
+                else -> communityRepo.observeMediaPosts()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val postComments: StateFlow<List<MediaComment>> = _selectedPostForComments
-        .flatMapLatest { postId ->
-            if (postId.isNullOrBlank()) flowOf(emptyList())
-            else communityRepo.observeMediaComments(postId)
+    val postComments: StateFlow<List<MediaComment>> = combine(
+        readyAccountFlow,
+        _selectedPostForComments
+    ) { acc, postId -> acc to postId }
+        .flatMapLatest { (acc, postId) ->
+            when {
+                postId.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestPostComments.map { it[postId].orEmpty() }
+                else -> communityRepo.observeMediaComments(postId)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val groupMessages: StateFlow<List<GroupMessage>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeGroupMessages() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestGroupMessages
+                else -> communityRepo.observeGroupMessages()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val conversations: StateFlow<List<Conversation>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeConversations(acc.uid) }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestConversations
+                else -> communityRepo.observeConversations(acc.uid)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val directMessages: StateFlow<List<DirectMessage>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else _selectedConversationId.flatMapLatest { convId ->
-                if (convId.isNullOrBlank()) flowOf(emptyList())
-                else communityRepo.observeDirectMessages(convId, acc.uid)
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _selectedConversationId.flatMapLatest { convId ->
+                    if (convId.isNullOrBlank()) flowOf(emptyList())
+                    else _guestDirectMessages.map { it[convId].orEmpty() }
+                }
+                else -> _selectedConversationId.flatMapLatest { convId ->
+                    if (convId.isNullOrBlank()) flowOf(emptyList())
+                    else communityRepo.observeDirectMessages(convId, acc.uid)
+                }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val announcements: StateFlow<List<Announcement>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeAnnouncements() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestAnnouncements
+                else -> communityRepo.observeAnnouncements()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val notifications: StateFlow<List<NotificationItem>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else communityRepo.observeNotifications(acc.uid) }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestNotifications
+                else -> communityRepo.observeNotifications(acc.uid)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val wallet: StateFlow<WalletAccount> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(WalletAccount()) else economyRepo.observeMyWallet(acc.uid)
+            when {
+                acc == null -> flowOf(WalletAccount())
+                isGuestAccount(acc) -> _guestWallet
+                else -> economyRepo.observeMyWallet(acc.uid)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), WalletAccount())
 
     val walletTransactions: StateFlow<List<WalletTransaction>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else economyRepo.observeWalletTransactions(acc.uid) }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestWalletTransactions
+                else -> economyRepo.observeWalletTransactions(acc.uid)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val rechargeOrders: StateFlow<List<RechargeOrder>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else economyRepo.observeRechargeOrders(acc.uid, acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> economyRepo.observeRechargeOrders(acc.uid, acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val withdrawalRequests: StateFlow<List<WithdrawalRequest>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else economyRepo.observeWithdrawalRequests(acc.uid, acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> economyRepo.observeWithdrawalRequests(acc.uid, acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val giftTransactions: StateFlow<List<GiftTransaction>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else economyRepo.observeGiftTransactions() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestGiftTransactions
+                else -> economyRepo.observeGiftTransactions()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val userMissions: StateFlow<List<UserMissionProgress>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else economyRepo.observeUserMissions(acc.uid) }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestUserMissions
+                else -> economyRepo.observeUserMissions(acc.uid)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val pkBattles: StateFlow<List<PkBattle>> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(emptyList()) else liveRepo.observePkBattles() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestPkBattles
+                else -> liveRepo.observePkBattles()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reports: StateFlow<List<ModerationReport>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else adminRepo.observeReports(acc.uid, acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> adminRepo.observeReports(acc.uid, acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val moderationQueue: StateFlow<List<ModerationQueueItem>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else adminRepo.observeModerationQueue(acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> adminRepo.observeModerationQueue(acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val userWarnings: StateFlow<List<UserWarning>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else adminRepo.observeUserWarnings(acc.uid, acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> adminRepo.observeUserWarnings(acc.uid, acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val reportAppeals: StateFlow<List<ReportAppeal>> = readyAccountFlow
         .flatMapLatest { acc ->
-            if (acc == null) flowOf(emptyList())
-            else adminRepo.observeReportAppeals(acc.uid, acc.roleEnum.isAdminRole)
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> adminRepo.observeReportAppeals(acc.uid, acc.roleEnum.isAdminRole)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val platformSettings: StateFlow<PlatformSettings> = readyAccountFlow
-        .flatMapLatest { acc -> if (acc == null) flowOf(PlatformSettings()) else adminRepo.observePlatformSettings() }
+        .flatMapLatest { acc ->
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(PlatformSettings())
+                else -> adminRepo.observePlatformSettings()
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PlatformSettings())
 
     // Active / Minimized Live Room streams
     private val inspectedRoomIdFlow = MutableStateFlow<String?>(null)
 
-    val activeRoom: StateFlow<LiveRoom?> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(null) else liveRepo.observeRoom(id) }
+    val activeRoom: StateFlow<LiveRoom?> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(null)
+                isGuestAccount(acc) -> _guestRooms.map { rooms -> rooms.firstOrNull { it.id == id } }
+                else -> liveRepo.observeRoom(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(emptyList()) else liveRepo.observeSeats(id) }
+    val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestSeatsByRoom.map { it[id].orEmpty() }
+                else -> liveRepo.observeSeats(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomViewers: StateFlow<List<LiveRoomViewer>> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(emptyList()) else liveRepo.observeViewers(id) }
+    val activeRoomViewers: StateFlow<List<LiveRoomViewer>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> flowOf(DebugGuestPreviewData.sampleViewersFor(id))
+                else -> liveRepo.observeViewers(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomMessages: StateFlow<List<LiveRoomMessage>> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(emptyList()) else liveRepo.observeRoomMessages(id) }
+    val activeRoomMessages: StateFlow<List<LiveRoomMessage>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRoomMessagesByRoom.map { it[id].orEmpty() }
+                else -> liveRepo.observeRoomMessages(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomSeatRequests: StateFlow<List<LiveSeatRequest>> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(emptyList()) else liveRepo.observeSeatRequests(id) }
+    val activeRoomSeatRequests: StateFlow<List<LiveSeatRequest>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> liveRepo.observeSeatRequests(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomDailyTask: StateFlow<RoomDailyTaskDoc?> = _activeRoomId
-        .flatMapLatest { id -> if (id.isNullOrBlank()) flowOf(null) else liveRepo.observeRoomDailyTask(id) }
+    val activeRoomDailyTask: StateFlow<RoomDailyTaskDoc?> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(null)
+                isGuestAccount(acc) -> _guestRooms.map { rooms ->
+                    DebugGuestPreviewData.sampleDailyTaskFor(rooms.firstOrNull { it.id == id })
+                }
+                else -> liveRepo.observeRoomDailyTask(id)
+            }
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun selectTab(tab: HirayaMainTab) {
@@ -542,27 +729,74 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun enterDebugGuestMode() {
+        if (!BuildConfig.DEBUG) return
+        silentSignInJob?.cancel()
+        silentSignInJob = null
+        _guestMembers.value = DebugGuestPreviewData.sampleMembers()
+        _guestRooms.value = DebugGuestPreviewData.sampleLiveRooms()
+        _guestSeatsByRoom.value = DebugGuestPreviewData.sampleSeatsByRoom()
+        _guestRoomMessagesByRoom.value = DebugGuestPreviewData.sampleRoomMessagesByRoom()
+        _guestFollows.value = DebugGuestPreviewData.sampleFollows()
+        _guestMediaPosts.value = DebugGuestPreviewData.sampleMediaPosts()
+        _guestPostComments.value = DebugGuestPreviewData.samplePostComments()
+        _guestGroupMessages.value = DebugGuestPreviewData.sampleGroupMessages()
+        val (convs, dmMap) = DebugGuestPreviewData.sampleConversations()
+        _guestConversations.value = convs
+        _guestDirectMessages.value = dmMap
+        _guestAnnouncements.value = DebugGuestPreviewData.sampleAnnouncements()
+        _guestNotifications.value = DebugGuestPreviewData.sampleNotifications()
+        _guestWallet.value = DebugGuestPreviewData.sampleWallet()
+        _guestWalletTransactions.value = DebugGuestPreviewData.sampleWalletTransactions()
+        _guestGiftTransactions.value = DebugGuestPreviewData.sampleGiftTransactions()
+        _guestUserMissions.value = DebugGuestPreviewData.sampleUserMissions()
+        _guestPkBattles.value = DebugGuestPreviewData.samplePkBattles()
+        _activeTab.value = HirayaMainTab.LIVE
+        _debugGuestAccount.value = DebugGuestPreviewData.createGuestAccount()
+        showBanner("Debug Guest session active. Previewing internal screens.", isError = false)
+    }
+
     fun signOut() {
         viewModelScope.launch {
             liveKitController.disconnect()
             _activeRoomId.value = null
             _minimizedRoomId.value = null
             _selectedConversationId.value = null
+            _debugGuestAccount.value = null
+            _guestRooms.value = emptyList()
+            _guestSeatsByRoom.value = emptyMap()
+            _guestRoomMessagesByRoom.value = emptyMap()
+            _guestMediaPosts.value = emptyList()
+            _guestPostComments.value = emptyMap()
+            _guestGroupMessages.value = emptyList()
+            _guestConversations.value = emptyList()
+            _guestDirectMessages.value = emptyMap()
             authRepo.signOut()
         }
     }
 
     fun syncFcmTokenOnLaunch(pushEnabled: Boolean? = null) {
-        val uid = currentAccount.value?.uid ?: return
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) return
         viewModelScope.launch {
-            authRepo.syncFcmToken(uid, pushEnabled)
+            authRepo.syncFcmToken(acc.uid, pushEnabled)
         }
     }
 
     fun setPushNotificationsEnabled(enabled: Boolean) {
-        val uid = currentAccount.value?.uid ?: return
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            _debugGuestAccount.update { current ->
+                current?.copy(notificationPrefs = current.notificationPrefs.copy(pushEnabled = enabled))
+            }
+            showBanner(
+                if (enabled) "Push notifications enabled (Debug Guest)." else "Push notifications paused (Debug Guest).",
+                isError = false
+            )
+            return
+        }
         viewModelScope.launch {
-            authRepo.syncFcmToken(uid, pushEnabled = enabled)
+            authRepo.syncFcmToken(acc.uid, pushEnabled = enabled)
                 .onSuccess {
                     showBanner(
                         if (enabled) "Push notifications enabled." else "Push notifications paused.",
@@ -616,6 +850,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeRoomId.value = roomId
         _minimizedRoomId.value = null
         inspectedRoomIdFlow.value = roomId
+        if (isGuestAccount(acc)) return
         viewModelScope.launch {
             liveRepo.joinViewer(roomId, acc)
         }
@@ -639,10 +874,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun leaveActiveOrMinimizedRoom() {
         val roomId = _activeRoomId.value ?: _minimizedRoomId.value
-        val uid = currentAccount.value?.uid
+        val acc = currentAccount.value
+        val uid = acc?.uid
         liveKitController.disconnect()
         _activeRoomId.value = null
         _minimizedRoomId.value = null
+        if (isGuestAccount(acc)) {
+            if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
+                _guestSeatsByRoom.update { map ->
+                    val current = map[roomId].orEmpty().filterNot { it.uid == uid }
+                    map + (roomId to current)
+                }
+            }
+            return
+        }
         if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
             viewModelScope.launch {
                 val seat = activeRoomSeats.value.firstOrNull { it.uid == uid }
@@ -712,6 +957,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ""
             }
 
+            if (isGuestAccount(acc)) {
+                val roomId = "debug_guest_room_${System.currentTimeMillis()}"
+                val now = Timestamp.now()
+                val newRoom = LiveRoom(
+                    id = roomId,
+                    title = title.ifBlank { "${acc.displayName}'s Room" },
+                    roomType = roomType.value,
+                    hostUid = acc.uid,
+                    hostName = acc.displayName,
+                    hostAvatar = acc.profilePicture,
+                    hostBigoId = acc.bigoId,
+                    maxSeats = maxSeats,
+                    accessMode = accessMode,
+                    isActive = true,
+                    coverUrl = coverDataUrl.ifBlank { "drawable://${setupConfig.backgroundId}" },
+                    category = category,
+                    setupConfig = setupConfig,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                _guestRooms.update { listOf(newRoom) + it }
+                _guestRoomMessagesByRoom.update { map ->
+                    map + (roomId to listOf(
+                        LiveRoomMessage(
+                            id = "${roomId}_welcome",
+                            roomId = roomId,
+                            senderUid = acc.uid,
+                            senderName = acc.displayName,
+                            senderAvatar = acc.profilePicture,
+                            senderRole = acc.familyRole,
+                            text = "Debug Guest Live Stage started!",
+                            type = "system",
+                            createdAt = now
+                        )
+                    ))
+                }
+                _isBusy.value = false
+                enterRoom(roomId)
+                onRoomCreated(roomId)
+                return@launch
+            }
+
             liveRepo.createLiveRoom(
                 account = acc,
                 title = title,
@@ -734,6 +1021,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun endLiveRoom(roomId: String) {
         viewModelScope.launch {
             liveKitController.disconnect()
+            if (isDebugGuestActive) {
+                _guestRooms.update { list -> list.filterNot { it.id == roomId } }
+                _guestSeatsByRoom.update { it - roomId }
+                if (_activeRoomId.value == roomId) _activeRoomId.value = null
+                if (_minimizedRoomId.value == roomId) _minimizedRoomId.value = null
+                showBanner("Debug Guest room ended.", isError = false)
+                return@launch
+            }
             liveRepo.endLiveRoom(roomId)
                 .onSuccess {
                     if (_activeRoomId.value == roomId) _activeRoomId.value = null
@@ -766,6 +1061,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isPlaying = true,
                 startedAtMs = System.currentTimeMillis()
             )
+            if (isGuestAccount(acc)) {
+                _guestRooms.update { rooms ->
+                    rooms.map { if (it.id == roomId) it.copy(youtubeVideo = state) else it }
+                }
+                showBanner("Watch Together: ${video.title}", isError = false)
+                return@launch
+            }
             liveRepo.updateRoomYouTubeVideo(roomId, state)
                 .onSuccess { showBanner("Watch Together: ${video.title}", isError = false) }
                 .onFailure { showBanner(it.message ?: "Unable to start YouTube playback.", isError = true) }
@@ -774,6 +1076,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun stopRoomYouTubeVideo(roomId: String) {
         viewModelScope.launch {
+            if (isDebugGuestActive) {
+                _guestRooms.update { rooms ->
+                    rooms.map { if (it.id == roomId) it.copy(youtubeVideo = null) else it }
+                }
+                return@launch
+            }
             liveRepo.updateRoomYouTubeVideo(roomId, null)
                 .onFailure { showBanner(it.message ?: "Unable to stop YouTube playback.", isError = true) }
         }
@@ -781,6 +1089,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun joinSeat(room: LiveRoom, seatIndex: Int, withCamera: Boolean) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            if (seatIndex in room.lockedSeats) {
+                showBanner("Seat ${seatIndex + 1} is locked.", isError = true)
+                return
+            }
+            val newSeat = LiveRoomSeat(
+                id = seatIndex.toString(),
+                roomId = room.id,
+                seatIndex = seatIndex,
+                uid = acc.uid,
+                username = acc.username,
+                displayName = acc.displayName,
+                avatarUrl = acc.profilePicture,
+                bigoId = acc.bigoId,
+                familyRole = acc.familyRole,
+                isCameraOn = withCamera,
+                isMicOn = true,
+                joinedAt = Timestamp.now()
+            )
+            _guestSeatsByRoom.update { map ->
+                val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid || it.seatIndex == seatIndex }
+                map + (room.id to (others + newSeat).sortedBy { it.seatIndex })
+            }
+            return
+        }
         viewModelScope.launch {
             liveRepo.joinSeat(room, seatIndex, acc, isCameraOn = withCamera, isMicOn = true)
                 .onSuccess { liveRepo.removeSeatRequest(room.id, acc.uid) }
@@ -789,6 +1122,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun leaveSeat(roomId: String, seatIndex: Int) {
+        if (isDebugGuestActive) {
+            _guestSeatsByRoom.update { map ->
+                val remaining = map[roomId].orEmpty().filterNot { it.seatIndex == seatIndex }
+                map + (roomId to remaining)
+            }
+            return
+        }
         viewModelScope.launch {
             liveRepo.leaveSeat(roomId, seatIndex)
                 .onFailure { showBanner(it.message ?: "Unable to leave seat.", isError = true) }
@@ -796,6 +1136,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSeatMedia(roomId: String, seat: LiveRoomSeat, cameraOn: Boolean, micOn: Boolean) {
+        if (isDebugGuestActive) {
+            _guestSeatsByRoom.update { map ->
+                val updated = map[roomId].orEmpty().map {
+                    if (it.seatIndex == seat.seatIndex) it.copy(isCameraOn = cameraOn, isMicOn = micOn) else it
+                }
+                map + (roomId to updated)
+            }
+            return
+        }
         viewModelScope.launch {
             liveRepo.toggleSeatMedia(roomId, seat.seatIndex, cameraOn, micOn)
                 .onFailure { showBanner(it.message ?: "Unable to update media.", isError = true) }
@@ -803,14 +1152,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSeatLock(room: LiveRoom, seatIndex: Int) {
+        if (isDebugGuestActive) {
+            _guestRooms.update { rooms ->
+                rooms.map { r ->
+                    if (r.id == room.id) {
+                        val nextLocked = if (seatIndex in r.lockedSeats) r.lockedSeats - seatIndex else r.lockedSeats + seatIndex
+                        r.copy(lockedSeats = nextLocked)
+                    } else r
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             liveRepo.toggleSeatLock(room, seatIndex)
                 .onFailure { showBanner(it.message ?: "Unable to lock/unlock seat.", isError = true) }
         }
     }
 
+    fun updateRoomSeatCount(room: LiveRoom, totalBoxes: Int) {
+        val guestSeats = (totalBoxes - 1).coerceIn(3, 11)
+        if (isDebugGuestActive) {
+            _guestRooms.update { rooms ->
+                rooms.map { r ->
+                    if (r.id == room.id) {
+                        r.copy(
+                            maxSeats = guestSeats,
+                            lockedSeats = r.lockedSeats.filter { it < guestSeats }
+                        )
+                    } else r
+                }
+            }
+            _guestSeatsByRoom.update { map ->
+                val current = map[room.id].orEmpty().filter { it.seatIndex < guestSeats }
+                map + (room.id to current)
+            }
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.updateRoomSeatCount(room, guestSeats)
+                .onFailure { showBanner(it.message ?: "Unable to update seat grid.", isError = true) }
+        }
+    }
+
     fun requestSeat(roomId: String, mode: String) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            showBanner("Seat request sent (Debug Guest preview)!", isError = false)
+            return
+        }
         viewModelScope.launch {
             liveRepo.requestSeat(roomId, acc, mode)
                 .onSuccess { showBanner("Seat request sent to host!", isError = false) }
@@ -820,8 +1209,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendRoomChat(roomId: String, text: String) {
         val acc = currentAccount.value ?: return
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        if (isGuestAccount(acc)) {
+            val msg = LiveRoomMessage(
+                id = "guest_rm_${System.currentTimeMillis()}",
+                roomId = roomId,
+                senderUid = acc.uid,
+                senderName = acc.displayName,
+                senderAvatar = acc.profilePicture,
+                senderRole = acc.familyRole,
+                text = trimmed,
+                type = "chat",
+                createdAt = Timestamp.now()
+            )
+            _guestRoomMessagesByRoom.update { map ->
+                map + (roomId to (map[roomId].orEmpty() + msg))
+            }
+            return
+        }
         viewModelScope.launch {
-            liveRepo.sendRoomMessage(roomId, acc, text)
+            liveRepo.sendRoomMessage(roomId, acc, trimmed)
                 .onFailure { showBanner(it.message ?: "Could not send message.", isError = true) }
         }
     }
@@ -873,6 +1281,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            if (isGuestAccount(acc)) {
+                val dataUrl = if (imageUri != null) {
+                    ImageUtils.compressUriToDataUrl(
+                        context = getApplication(),
+                        uri = imageUri,
+                        maxWidth = 840,
+                        maxHeight = 840,
+                        maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
+                    ).getOrElse { "" }
+                } else ""
+                val post = MediaPost(
+                    id = "debug_post_${System.currentTimeMillis()}",
+                    authorUid = acc.uid,
+                    authorUsername = acc.username,
+                    authorDisplayName = acc.displayName,
+                    authorAvatar = acc.profilePicture,
+                    authorRole = acc.familyRole,
+                    caption = caption.trim(),
+                    imageUrl = dataUrl,
+                    createdAt = Timestamp.now()
+                )
+                _guestMediaPosts.update { listOf(post) + it }
+                _isBusy.value = false
+                showBanner("Post added to Debug Guest feed preview!", isError = false)
+                onSuccess()
+                return@launch
+            }
             val bitmap = if (imageUri != null) {
                 ImageUtils.decodeBitmapForAi(getApplication(), imageUri)
             } else {
@@ -944,6 +1379,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleMediaReaction(post: MediaPost, key: String) {
+        val acc = currentAccount.value
+        if (isGuestAccount(acc) && acc != null) {
+            _guestMediaPosts.update { posts ->
+                posts.map { item ->
+                    if (item.id == post.id) {
+                        val nextReactions = item.reactions.toMutableMap()
+                        if (nextReactions[acc.uid] == key) nextReactions.remove(acc.uid)
+                        else nextReactions[acc.uid] = key
+                        item.copy(reactions = nextReactions)
+                    } else item
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             communityRepo.toggleMediaReaction(post, key)
                 .onFailure { showBanner(it.message ?: "Failed to react.", isError = true) }
@@ -956,6 +1405,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addMediaComment(postId: String, text: String) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            val trimmed = text.trim()
+            if (trimmed.isBlank()) return
+            val comment = MediaComment(
+                id = "debug_c_${System.currentTimeMillis()}",
+                postId = postId,
+                authorUid = acc.uid,
+                authorUsername = acc.username,
+                authorDisplayName = acc.displayName,
+                authorAvatar = acc.profilePicture,
+                authorRole = acc.familyRole,
+                text = trimmed,
+                createdAt = Timestamp.now()
+            )
+            _guestPostComments.update { map ->
+                map + (postId to (map[postId].orEmpty() + comment))
+            }
+            _guestMediaPosts.update { posts ->
+                posts.map { if (it.id == postId) it.copy(commentCount = it.commentCount + 1) else it }
+            }
+            return
+        }
         viewModelScope.launch {
             communityRepo.addMediaComment(postId, acc, text)
                 .onFailure { showBanner(it.message ?: "Could not post comment.", isError = true) }
@@ -963,6 +1434,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteMediaPost(postId: String) {
+        if (isDebugGuestActive) {
+            _guestMediaPosts.update { list -> list.filterNot { it.id == postId } }
+            showBanner("Post deleted.", isError = false)
+            return
+        }
         viewModelScope.launch {
             communityRepo.deleteMediaPost(postId)
                 .onSuccess { showBanner("Post deleted.", isError = false) }
@@ -974,6 +1450,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            if (isGuestAccount(acc)) {
+                val msg = GroupMessage(
+                    id = "debug_gm_${System.currentTimeMillis()}",
+                    senderUid = acc.uid,
+                    senderUsername = acc.username,
+                    senderDisplayName = acc.displayName,
+                    senderAvatar = acc.profilePicture,
+                    senderRole = acc.familyRole,
+                    text = text.trim(),
+                    replyToId = replyTo?.id.orEmpty(),
+                    replyToSender = replyTo?.senderDisplayName.orEmpty(),
+                    replyToText = replyTo?.text.orEmpty(),
+                    createdAt = Timestamp.now()
+                )
+                _guestGroupMessages.update { it + msg }
+                _isBusy.value = false
+                onSent()
+                return@launch
+            }
             val dataUrl = if (imageUri != null) {
                 mediaUploadRepo.uploadImageOrCompressFallback(
                     uri = imageUri,
@@ -997,6 +1492,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun softDeleteGroupMessage(messageId: String) {
+        if (isDebugGuestActive) {
+            _guestGroupMessages.update { list ->
+                list.map { if (it.id == messageId) it.copy(isDeleted = true, text = "Message deleted") else it }
+            }
+            return
+        }
         viewModelScope.launch {
             communityRepo.softDeleteGroupMessage(messageId)
                 .onFailure { showBanner(it.message ?: "Delete failed.", isError = true) }
@@ -1006,6 +1507,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectConversation(conversation: Conversation?) {
         _selectedConversationId.value = conversation?.id
         if (conversation != null) {
+            val acc = currentAccount.value
+            if (isGuestAccount(acc) && acc != null) {
+                _guestConversations.update { list ->
+                    list.map { c ->
+                        if (c.id == conversation.id) {
+                            c.copy(unreadCounts = c.unreadCounts + (acc.uid to 0))
+                        } else c
+                    }
+                }
+                return
+            }
             viewModelScope.launch {
                 communityRepo.markConversationRead(conversation)
             }
@@ -1015,6 +1527,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openConversationWithMember(peer: MemberDirectoryProfile) {
         val uid = currentAccount.value?.uid ?: return
         val convId = communityRepo.deterministicConversationId(uid, peer.uid)
+        if (isDebugGuestActive && _guestConversations.value.none { it.id == convId }) {
+            val acc = currentAccount.value ?: return
+            val conv = Conversation(
+                id = convId,
+                participantUids = listOf(acc.uid, peer.uid),
+                participantProfiles = mapOf(
+                    acc.uid to ConversationParticipantProfile(acc.uid, acc.username, acc.displayName, acc.profilePicture, acc.familyRole),
+                    peer.uid to ConversationParticipantProfile(peer.uid, peer.username, peer.displayName, peer.profilePicture, peer.familyRole)
+                ),
+                createdAt = Timestamp.now(),
+                updatedAt = Timestamp.now()
+            )
+            _guestConversations.update { listOf(conv) + it }
+        }
         _selectedConversationId.value = convId
         _activeTab.value = HirayaMainTab.CHATS
     }
@@ -1028,6 +1554,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            if (isGuestAccount(acc)) {
+                val convId = communityRepo.deterministicConversationId(acc.uid, peer.uid)
+                val now = Timestamp.now()
+                val dm = DirectMessage(
+                    id = "debug_dm_${System.currentTimeMillis()}",
+                    participantUids = listOf(acc.uid, peer.uid),
+                    senderUid = acc.uid,
+                    text = text.trim(),
+                    createdAt = now
+                )
+                _guestDirectMessages.update { map ->
+                    map + (convId to (map[convId].orEmpty() + dm))
+                }
+                _guestConversations.update { list ->
+                    val existing = list.firstOrNull { it.id == convId }
+                    val updated = (existing ?: Conversation(
+                        id = convId,
+                        participantUids = listOf(acc.uid, peer.uid),
+                        participantProfiles = mapOf(
+                            acc.uid to ConversationParticipantProfile(acc.uid, acc.username, acc.displayName, acc.profilePicture, acc.familyRole),
+                            peer.uid to ConversationParticipantProfile(peer.uid, peer.username, peer.displayName, peer.profilePicture, peer.familyRole)
+                        ),
+                        createdAt = now
+                    )).copy(lastMessage = text.trim(), lastSenderUid = acc.uid, updatedAt = now)
+                    listOf(updated) + list.filterNot { it.id == convId }
+                }
+                _selectedConversationId.value = convId
+                _isBusy.value = false
+                onSent()
+                return@launch
+            }
             val dataUrl = if (imageUri != null) {
                 mediaUploadRepo.uploadImageOrCompressFallback(
                     uri = imageUri,
@@ -1055,6 +1612,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleFollow(targetUid: String) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            val already = _guestFollows.value.any { it.followerUid == acc.uid && it.targetUid == targetUid }
+            _guestFollows.update { list ->
+                if (already) list.filterNot { it.followerUid == acc.uid && it.targetUid == targetUid }
+                else list + FollowRelation("debug_f_${System.currentTimeMillis()}", acc.uid, targetUid)
+            }
+            showBanner(if (!already) "Following creator!" else "Unfollowed.", isError = false)
+            return
+        }
         viewModelScope.launch {
             communityRepo.toggleFollow(targetUid, acc)
                 .onSuccess { followed ->
@@ -1065,6 +1631,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun markNotificationRead(id: String) {
+        if (isDebugGuestActive) {
+            _guestNotifications.update { list -> list.map { if (it.id == id) it.copy(read = true) else it } }
+            return
+        }
         viewModelScope.launch {
             communityRepo.markNotificationRead(id)
         }
@@ -1078,6 +1648,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reason: String
     ) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            showBanner("Report previewed (Debug Guest mode).", isError = false)
+            return
+        }
         viewModelScope.launch {
             communityRepo.submitReport(acc, targetUid, targetLabel, targetType, targetId, reason)
                 .onSuccess { showBanner("Report submitted to HIRAYA admins.", isError = false) }
@@ -1104,6 +1678,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
             _isBusy.value = true
+            if (isGuestAccount(acc)) {
+                _debugGuestAccount.update { current ->
+                    current?.copy(
+                        displayName = displayName.ifBlank { current.displayName },
+                        bio = bio,
+                        country = country,
+                        city = city,
+                        socialLinks = socialLinks,
+                        privacyPrefs = PrivacyPrefs(showOnlineStatus, allowDmsFromEveryone, showGiftsReceived),
+                        notificationPrefs = NotificationPrefs(notifGroupChat, notifDms, notifAnnouncements, notifPushEnabled)
+                    )
+                }
+                _isBusy.value = false
+                showBanner("Profile & settings saved (Debug Guest)!", isError = false)
+                return@launch
+            }
             val avatarUrl = if (avatarUri != null) {
                 mediaUploadRepo.uploadImageOrCompressFallback(
                     uri = avatarUri,
@@ -1161,6 +1751,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshDiamondPackages() {
+        if (isDebugGuestActive) return
         viewModelScope.launch {
             economyRepo.fetchDiamondPackages()
                 .onSuccess { _diamondPackages.value = it }
@@ -1168,6 +1759,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startPaymongoCheckout(packageId: String, onCheckoutUrl: (String) -> Unit) {
+        if (isDebugGuestActive) {
+            showBanner("PayMongo checkout requires Google Sign-In.", isError = true)
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             economyRepo.startPaymongoCheckout(packageId)
@@ -1178,6 +1773,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyPaymongoOrder(order: RechargeOrder) {
+        if (isDebugGuestActive) return
         viewModelScope.launch {
             _isBusy.value = true
             economyRepo.verifyPaymongoSession(order.paymongoSessionId, order.id)
@@ -1199,6 +1795,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         roomId: String = "",
         pkBattleId: String = ""
     ) {
+        val acc = currentAccount.value
+        if (isGuestAccount(acc) && acc != null) {
+            val totalCost = gift.diamonds * quantity.coerceAtLeast(1)
+            val currentWallet = _guestWallet.value
+            if (currentWallet.diamondBalance < totalCost) {
+                showBanner("Insufficient preview diamonds.", isError = true)
+                return
+            }
+            _guestWallet.value = currentWallet.copy(
+                diamondBalance = currentWallet.diamondBalance - totalCost,
+                totalSpent = currentWallet.totalSpent + totalCost
+            )
+            val receiverName = _guestMembers.value.firstOrNull { it.uid == receiverUid }?.displayName ?: "Host"
+            val tx = GiftTransaction(
+                id = "debug_gift_${System.currentTimeMillis()}",
+                senderUid = acc.uid,
+                senderName = acc.displayName,
+                receiverUid = receiverUid,
+                receiverName = receiverName,
+                roomId = roomId,
+                giftId = gift.id,
+                giftName = gift.name,
+                giftIcon = gift.icon,
+                diamondCost = totalCost,
+                creatorShare = gift.creatorShare * quantity.coerceAtLeast(1),
+                status = "completed",
+                txType = "gift",
+                createdAtIso = TimeUtils.nowIso()
+            )
+            _guestGiftTransactions.update { listOf(tx) + it }
+            if (roomId.isNotBlank()) {
+                _guestRooms.update { rooms ->
+                    rooms.map { if (it.id == roomId) it.copy(diamondScore = it.diamondScore + totalCost) else it }
+                }
+                val giftMsg = LiveRoomMessage(
+                    id = "debug_rm_gift_${System.currentTimeMillis()}",
+                    roomId = roomId,
+                    senderUid = acc.uid,
+                    senderName = acc.displayName,
+                    senderAvatar = acc.profilePicture,
+                    senderRole = acc.familyRole,
+                    text = "sent ${quantity}x ${gift.name}!",
+                    type = "gift",
+                    giftId = gift.id,
+                    giftIcon = gift.icon,
+                    createdAt = Timestamp.now()
+                )
+                _guestRoomMessagesByRoom.update { map ->
+                    map + (roomId to (map[roomId].orEmpty() + giftMsg))
+                }
+            }
+            showBanner("Sent ${quantity}x ${gift.name} (Debug preview)!", isError = false)
+            return
+        }
         viewModelScope.launch {
             economyRepo.sendVirtualGift(receiverUid, gift, quantity, roomId, pkBattleId)
                 .onSuccess { showBanner(it, isError = false) }
@@ -1207,6 +1857,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun claimMissionReward(mission: MissionItem) {
+        if (isDebugGuestActive) {
+            val existing = _guestUserMissions.value.firstOrNull { it.missionId == mission.id }
+            if (existing?.claimed == true) {
+                showBanner("Mission already claimed.", isError = true)
+                return
+            }
+            _guestUserMissions.update { list ->
+                val updated = list.filterNot { it.missionId == mission.id } + UserMissionProgress(
+                    id = "${DebugGuestPreviewData.GUEST_UID}_${mission.id}",
+                    uid = DebugGuestPreviewData.GUEST_UID,
+                    missionId = mission.id,
+                    progress = mission.targetCount,
+                    claimed = true,
+                    rewardXp = mission.rewardXp,
+                    claimedAtIso = TimeUtils.nowIso()
+                )
+                updated
+            }
+            _guestWallet.update { it.copy(diamondBalance = it.diamondBalance + mission.rewardDiamonds) }
+            showBanner("Claimed +${mission.rewardDiamonds} diamonds (Debug preview)!", isError = false)
+            return
+        }
         viewModelScope.launch {
             economyRepo.claimMissionReward(mission)
                 .onSuccess { showBanner(it, isError = false) }
@@ -1216,6 +1888,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestWithdrawal(diamonds: Int, gcashNumber: String, accountName: String) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            showBanner("Creator withdrawals require Google Sign-In.", isError = true)
+            return
+        }
         val available = wallet.value.earningsDiamonds
         viewModelScope.launch {
             _isBusy.value = true
@@ -1228,6 +1904,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun submitAppeal(subject: String, message: String) {
         val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            showBanner("Appeals require Google Sign-In.", isError = true)
+            return
+        }
         viewModelScope.launch {
             adminRepo.submitAppeal(acc, subject, message)
                 .onSuccess { showBanner("Appeal submitted!", isError = false) }

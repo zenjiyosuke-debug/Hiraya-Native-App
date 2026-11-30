@@ -50,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -136,7 +138,7 @@ internal fun ThreeLineMenuBottomSheet(
     onMinimize: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val tools = buildList {
+    val roomTools = buildList {
         if (isHost || isSeatedGuest) {
             add(
                 MenuToolItem(
@@ -180,6 +182,16 @@ internal fun ThreeLineMenuBottomSheet(
                 )
             )
         }
+        if (isHost) {
+            add(
+                MenuToolItem(
+                    id = "pk",
+                    label = "PK Battle",
+                    icon = Icons.Rounded.EmojiEvents,
+                    onClick = { onDismiss(); onOpenPk() }
+                )
+            )
+        }
         if (!room.typeEnum.isVoiceOnly) {
             add(
                 MenuToolItem(
@@ -209,16 +221,9 @@ internal fun ThreeLineMenuBottomSheet(
                 onClick = { onDismiss(); onOpenStickers() }
             )
         )
-        if (isHost) {
-            add(
-                MenuToolItem(
-                    id = "pk",
-                    label = "PK Battle",
-                    icon = Icons.Rounded.EmojiEvents,
-                    onClick = { onDismiss(); onOpenPk() }
-                )
-            )
-        }
+    }
+
+    val otherTools = buildList {
         if (canManageYouTube) {
             add(
                 MenuToolItem(
@@ -301,17 +306,35 @@ internal fun ThreeLineMenuBottomSheet(
                 }
             }
 
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(230.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+            MenuToolSection("Room Tools", roomTools)
+            MenuToolSection("Other & Stage Tools", otherTools)
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}
+
+@Composable
+private fun MenuToolSection(
+    title: String,
+    itemsList: List<MenuToolItem>
+) {
+    if (itemsList.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = HirayaTextSecondary
+        )
+        itemsList.chunked(5).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                items(tools, key = { it.id }) { tool ->
+                rowItems.forEach { tool ->
                     Column(
                         modifier = Modifier
+                            .weight(1f)
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(onClick = tool.onClick)
                             .then(
@@ -329,14 +352,14 @@ internal fun ThreeLineMenuBottomSheet(
                                     1.dp,
                                     if (tool.active) HirayaVioletBright else Color.White.copy(alpha = 0.12f)
                                 ),
-                                modifier = Modifier.size(48.dp)
+                                modifier = Modifier.size(46.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = tool.icon,
                                         contentDescription = tool.label,
                                         tint = if (tool.active) HirayaVioletSoft else Color.White.copy(alpha = 0.92f),
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
@@ -361,7 +384,7 @@ internal fun ThreeLineMenuBottomSheet(
                         }
                         Text(
                             text = tool.label,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = HirayaTextSecondary,
                             maxLines = 1,
@@ -369,6 +392,9 @@ internal fun ThreeLineMenuBottomSheet(
                             textAlign = TextAlign.Center
                         )
                     }
+                }
+                repeat(5 - rowItems.size) {
+                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -639,8 +665,15 @@ internal fun LiveSeatRequestsSheet(
     seats: List<LiveRoomSeat>,
     seatRequests: List<LiveSeatRequest>,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
+    onUpdateSeatCount: (LiveRoom, Int) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
+    val activeBoxPreset = when {
+        room.maxSeats <= 3 -> 4
+        room.maxSeats <= 5 -> 6
+        room.maxSeats <= 8 -> 9
+        else -> 12
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
         Column(
             modifier = Modifier
@@ -649,6 +682,42 @@ internal fun LiveSeatRequestsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Seats & Guest Requests (${seatRequests.size})", style = MaterialTheme.typography.titleLarge)
+
+            if (isHost && !room.typeEnum.isVoiceOnly) {
+                Text("Seat Box Grid Slots", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(4, 6, 9, 12).forEach { totalBoxes ->
+                        val selected = activeBoxPreset == totalBoxes
+                        Surface(
+                            color = if (selected) HirayaViolet else HirayaSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) HirayaLiveCtaCyan else HirayaBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { onUpdateSeatCount(room, totalBoxes) }
+                                .testTag("live_seat_count_$totalBoxes")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$totalBoxes Slots",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
 
             if (isHost && room.maxSeats > 0) {
                 Text("Seat Locks (Tap to toggle)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
@@ -716,19 +785,175 @@ internal fun LiveDailyTasksSheet(
     dailyTask: RoomDailyTaskDoc?,
     onDismiss: () -> Unit
 ) {
+    var selectedTab by remember { mutableIntStateOf(1) } // Default to Daily Task (`01:45–01:54`)
+    val task = dailyTask ?: RoomDailyTaskDoc(roomId = room.id)
+    val beanTarget = 50
+    val beanProgress = (task.beansReceived.toFloat() / beanTarget.toFloat()).coerceIn(0f, 1f)
+
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
-        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Daily Room Tasks", style = MaterialTheme.typography.titleLarge)
-            val task = dailyTask ?: RoomDailyTaskDoc(roomId = room.id)
-            NeonBorderCard {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Beans Received Today: ${task.beansReceived}", style = MaterialTheme.typography.titleSmall.copy(color = HirayaGold))
-                    Text("Unique Givers: ${task.uniqueGiversCount}", style = MaterialTheme.typography.bodySmall)
-                    Text("Unique Guests: ${task.uniqueGuestsCount}", style = MaterialTheme.typography.bodySmall)
-                    Text("Hearts Sent: ${task.heartCount}", style = MaterialTheme.typography.bodySmall)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Top Tabs matching Web `01:45–01:54`: Showdown | Daily Task | Real-time Heat List
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Showdown", "Daily Task", "Real-time Heat").forEachIndexed { idx, label ->
+                    val active = selectedTab == idx
+                    Surface(
+                        color = if (active) HirayaViolet else HirayaSurface,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else HirayaBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { selectedTab = idx }
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else HirayaTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
+
+            when (selectedTab) {
+                0 -> {
+                    NeonBorderCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Hourly Showdown", style = MaterialTheme.typography.titleSmall.copy(color = HirayaGold, fontWeight = FontWeight.Bold))
+                            Text(
+                                text = "Current Room Score: ${room.diamondScore} Diamonds · ${room.heatScore} Heat",
+                                style = MaterialTheme.typography.bodySmall.copy(color = Color.White)
+                            )
+                            Text(
+                                text = "Climb the live stage leaderboard by receiving gifts and active hearts.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
+                            )
+                        }
+                    }
+                }
+                1 -> {
+                    NeonBorderCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Daily Milestone",
+                                    style = MaterialTheme.typography.titleSmall.copy(color = Color.White, fontWeight = FontWeight.Bold)
+                                )
+                                Text(
+                                    text = "${task.beansReceived} / $beanTarget Beans",
+                                    style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold, fontWeight = FontWeight.Bold)
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { beanProgress },
+                                color = HirayaLiveCtaCyan,
+                                trackColor = Color.White.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TaskMetricMini("Givers", task.uniqueGiversCount.toString(), Modifier.weight(1f))
+                                TaskMetricMini("Guests", task.uniqueGuestsCount.toString(), Modifier.weight(1f))
+                                TaskMetricMini("Hearts", task.heartCount.toString(), Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    Text("Weekly Streak (Mon – Sun)", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                        days.forEachIndexed { idx, day ->
+                            val unlocked = idx == 0 && task.beansReceived > 0
+                            Surface(
+                                color = if (unlocked) HirayaViolet.copy(alpha = 0.35f) else HirayaSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (unlocked) HirayaGold else HirayaBorder),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(day, fontSize = 9.5.sp, color = HirayaTextSecondary, fontWeight = FontWeight.Bold)
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = null,
+                                        tint = if (unlocked) HirayaGold else HirayaTextMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    NeonBorderCard {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = Color(0xFFF59E0B), modifier = Modifier.size(18.dp))
+                                Text("Real-time Heat", style = MaterialTheme.typography.titleSmall.copy(color = Color.White, fontWeight = FontWeight.Bold))
+                            }
+                            Text("Room Heat: ${room.heatScore}", style = MaterialTheme.typography.titleMedium.copy(color = HirayaGold, fontWeight = FontWeight.ExtraBold))
+                            Text("Category: ${room.category.ifBlank { "Live Room" }}", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun TaskMetricMini(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = HirayaSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(value, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text(label, fontSize = 10.sp, color = HirayaTextMuted)
         }
     }
 }

@@ -46,7 +46,7 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
                         "HIRAYA Alerts & Messages",
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
-                        description = "Live stage invites, direct messages, gifts, and family announcements."
+                        description = "Live stage invites, direct messages, gifts, and community announcements."
                     }
                     manager.createNotificationChannel(channel)
                 }

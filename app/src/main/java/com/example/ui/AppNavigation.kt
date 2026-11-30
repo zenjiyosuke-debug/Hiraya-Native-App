@@ -68,7 +68,6 @@ import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
 import com.example.ui.screens.EventsMissionsScreen
-import com.example.ui.screens.FamilyGovernanceScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
@@ -97,9 +96,6 @@ object WalletRoute
 
 @Serializable
 object EventsRoute
-
-@Serializable
-object FamilyRoute
 
 @Serializable
 object SettingsRoute
@@ -154,7 +150,8 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
                 statusIsError = statusIsError,
                 onDismissBanner = viewModel::clearBanner,
                 onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) }
+                onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
+                onDebugGuestSignIn = viewModel::enterDebugGuestMode
             )
         }
 
@@ -225,7 +222,6 @@ private fun AuthenticatedAppShell(
     val follows by viewModel.follows.collectAsStateWithLifecycle()
     val events by viewModel.events.collectAsStateWithLifecycle()
     val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
-    val leadershipRoster by viewModel.leadershipRoster.collectAsStateWithLifecycle()
 
     val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
     val postComments by viewModel.postComments.collectAsStateWithLifecycle()
@@ -333,7 +329,12 @@ private fun AuthenticatedAppShell(
                     val isFeedFullscreen = activeTab == HirayaMainTab.FEED
                     val isFeaturedDiscoveryMode = isDiscoveryHome && discoveryTab == DiscoveryTab.FEATURED
                     val hasActivePartyRoom = remember(liveRooms) {
-                        liveRooms.any { it.typeEnum.isParty || it.maxSeats > 0 }
+                        liveRooms.any {
+                            it.isActive && (
+                                it.typeEnum == LiveRoomType.MULTI_GUEST ||
+                                    it.typeEnum == LiveRoomType.VOICE
+                                )
+                        }
                     }
                     val density = LocalDensity.current
                     var topChromeHeightPx by remember { mutableIntStateOf(0) }
@@ -377,8 +378,6 @@ private fun AuthenticatedAppShell(
                                         liveRooms = liveRooms,
                                         members = members,
                                         follows = follows,
-                                        events = events,
-                                        pkBattles = pkBattles,
                                         onSelectTab = viewModel::selectDiscoveryTab,
                                         onSelectCategory = viewModel::selectDiscoveryCategory,
                                         onSelectCountry = viewModel::selectCountry,
@@ -389,9 +388,7 @@ private fun AuthenticatedAppShell(
                                             navController.navigate(LiveStageRoute(room.id))
                                         },
                                         onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
-                                        onOpenMemberProfile = { inspectedMember = it },
                                         onOpenEvents = { navController.navigate(EventsRoute) },
-                                        onOpenFamilyDirectory = { navController.navigate(FamilyRoute) },
                                         showInlineTabs = useRail,
                                         nonFeaturedTopPadding = topChromeHeightDp
                                     )
@@ -473,13 +470,14 @@ private fun AuthenticatedAppShell(
                                             },
                                             onOpenWallet = { navController.navigate(WalletRoute) },
                                             onOpenEvents = { navController.navigate(EventsRoute) },
-                                            onOpenFamily = { navController.navigate(FamilyRoute) },
                                             onOpenSettings = { navController.navigate(SettingsRoute) },
                                             onOpenAdmin = { navController.navigate(AdminRoute) },
                                             onEnterRoom = { room ->
                                                 viewModel.enterRoom(room.id)
                                                 navController.navigate(LiveStageRoute(room.id))
-                                            }
+                                            },
+                                            onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
+                                            onSignOut = viewModel::signOut
                                         )
                                     }
                                 }
@@ -637,6 +635,7 @@ private fun AuthenticatedAppShell(
                         members = members,
                         giftTransactions = giftTransactions,
                         events = events,
+                        onUpdateSeatCount = viewModel::updateRoomSeatCount,
                         onNavigateToRoom = { target ->
                             viewModel.enterRoom(target.id)
                             navController.navigate(LiveStageRoute(target.id)) {
@@ -679,13 +678,6 @@ private fun AuthenticatedAppShell(
                     watchMinutesToday = watchMinutesToday,
                     onBack = { navController.popBackStack() },
                     onClaimMission = viewModel::claimMissionReward
-                )
-            }
-
-            composable<FamilyRoute> {
-                FamilyGovernanceScreen(
-                    leadershipRoster = leadershipRoster,
-                    onBack = { navController.popBackStack() }
                 )
             }
 

@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,10 +23,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -35,7 +38,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Reply
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +63,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
@@ -75,11 +82,11 @@ import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.theme.HirayaAmber
-import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaInnerPanel
+import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
 import com.example.ui.theme.HirayaSurface
@@ -106,12 +113,13 @@ fun ChatsScreen(
     onOpenConversationWithMember: (MemberDirectoryProfile) -> Unit,
     onSendDirectMessage: (peer: MemberDirectoryProfile, text: String, imageUri: Uri?, onSent: () -> Unit) -> Unit
 ) {
-    var mode by remember { mutableIntStateOf(if (selectedConversationId != null) 1 else 0) }
+    // Default to unified CHATS / Direct Messages hub (mode = 1) matching web walkthrough
+    var mode by remember { mutableIntStateOf(1) }
     LaunchedEffect(selectedConversationId) {
         if (!selectedConversationId.isNullOrBlank()) mode = 1
     }
 
-    val onlineCount = remember(members) { members.count { it.isOnline } }
+    val onlineCount = remember(members) { members.count { it.isOnline }.coerceAtLeast(1) }
     val unreadDmCount = remember(conversations, account.uid) {
         conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
     }
@@ -227,7 +235,10 @@ fun ChatsScreen(
                                             Modifier
                                         }
                                     )
-                                    .clickable { mode = idx }
+                                    .clickable {
+                                        if (idx == 1) onSelectConversation(null)
+                                        mode = idx
+                                    }
                                     .padding(vertical = 8.dp, horizontal = 10.dp)
                                     .testTag("chats_tab_$idx"),
                                 contentAlignment = Alignment.Center
@@ -282,7 +293,9 @@ fun ChatsScreen(
             GroupChatPanel(
                 account = account,
                 messages = groupMessages,
+                onlineCount = onlineCount,
                 isBusy = isBusy,
+                onBackToHub = { mode = 1 },
                 onSend = onSendGroupMessage,
                 onDelete = onDeleteGroupMessage,
                 modifier = Modifier.weight(1f)
@@ -294,7 +307,9 @@ fun ChatsScreen(
                 selectedConversationId = selectedConversationId,
                 directMessages = directMessages,
                 members = members,
+                onlineCount = onlineCount,
                 isBusy = isBusy,
+                onOpenGroupChat = { mode = 0 },
                 onSelectConversation = onSelectConversation,
                 onOpenConversationWithMember = onOpenConversationWithMember,
                 onSendDirectMessage = onSendDirectMessage,
@@ -308,11 +323,14 @@ fun ChatsScreen(
 private fun GroupChatPanel(
     account: UserAccount,
     messages: List<GroupMessage>,
+    onlineCount: Int,
     isBusy: Boolean,
+    onBackToHub: () -> Unit,
     onSend: (String, Uri?, GroupMessage?, () -> Unit) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onBackToHub)
     var input by remember { mutableStateOf("") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
     var replyTo by remember { mutableStateOf<GroupMessage?>(null) }
@@ -327,12 +345,71 @@ private fun GroupChatPanel(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
+        // Sub-header with Back to Chats Hub
+        Surface(
+            color = HirayaSurface,
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(onClick = onBackToHub, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back to Chats",
+                        tint = Color.White
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = null,
+                    tint = HirayaGold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "HIRAYA Community Chat",
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$onlineCount members active now",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = HirayaEmerald,
+                            fontSize = 10.sp
+                        )
+                    )
+                }
+                Surface(
+                    color = HirayaViolet.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.5f))
+                ) {
+                    Text(
+                        text = "GROUP",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = HirayaVioletSoft
+                    )
+                }
+            }
+        }
+
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(12.dp, 6.dp, 12.dp, 12.dp),
+            contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
@@ -478,7 +555,7 @@ private fun GroupChatPanel(
                     onValueChange = { input = it },
                     placeholder = {
                         Text(
-                            if (account.isMuted) "You are muted" else "Message HIRAYA family...",
+                            if (account.isMuted) "You are muted" else "Message HIRAYA community...",
                             color = HirayaTextMuted
                         )
                     },
@@ -528,13 +605,16 @@ private fun DirectMessagesPanel(
     selectedConversationId: String?,
     directMessages: List<DirectMessage>,
     members: List<MemberDirectoryProfile>,
+    onlineCount: Int,
     isBusy: Boolean,
+    onOpenGroupChat: () -> Unit,
     onSelectConversation: (Conversation?) -> Unit,
     onOpenConversationWithMember: (MemberDirectoryProfile) -> Unit,
     onSendDirectMessage: (MemberDirectoryProfile, String, Uri?, () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showNewDmDialog by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val activeConv = conversations.firstOrNull { it.id == selectedConversationId }
     val peerProfile = remember(selectedConversationId, activeConv, members) {
@@ -693,41 +773,294 @@ private fun DirectMessagesPanel(
             }
         }
     } else {
-        Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Conversations", style = MaterialTheme.typography.titleMedium.copy(color = Color.White))
-                TextButton(onClick = { showNewDmDialog = true }, modifier = Modifier.testTag("new_dm_button")) {
-                    Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp), tint = HirayaGold)
-                    Spacer(Modifier.width(4.dp))
-                    Text("New Message", color = HirayaGold)
-                }
+        // Unified CHATS Hub matching Web screenshot (`00:32–00:34`)
+        val filteredMembers = remember(members, searchQuery, account.uid) {
+            val others = members.filter { it.uid != account.uid }
+            val q = searchQuery.trim()
+            if (q.isBlank()) others
+            else others.filter {
+                it.displayName.contains(q, ignoreCase = true) ||
+                    it.username.contains(q, ignoreCase = true) ||
+                    it.familyRole.contains(q, ignoreCase = true)
             }
+        }
+        val filteredConversations = remember(conversations, searchQuery, account.uid) {
+            val q = searchQuery.trim()
+            if (q.isBlank()) conversations
+            else conversations.filter { conv ->
+                val peerUid = conv.participantUids.firstOrNull { it != account.uid }.orEmpty()
+                val profile = conv.participantProfiles[peerUid]
+                (profile?.displayName?.contains(q, ignoreCase = true) == true) ||
+                    (profile?.username?.contains(q, ignoreCase = true) == true) ||
+                    conv.lastMessage.contains(q, ignoreCase = true)
+            }
+        }
 
+        Surface(
+            color = HirayaSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 84.dp)
+        ) {
             LazyColumn(
-                contentPadding = PaddingValues(bottom = 86.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (conversations.isEmpty()) {
-                    item {
-                        Surface(
-                            color = HirayaSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                "No direct messages yet. Tap New Message to chat with any HIRAYA member.",
-                                style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
-                                modifier = Modifier.padding(18.dp)
+                // Header: CHATS + Private lock badge + New button
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "CHATS",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
                             )
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = HirayaLiveCtaCyan,
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = "Private",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaTextSecondary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
+                            Surface(
+                                onClick = { showNewDmDialog = true },
+                                color = HirayaViolet.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.45f)),
+                                modifier = Modifier.testTag("new_dm_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AddComment,
+                                        contentDescription = "New Message",
+                                        tint = HirayaGold,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "New",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaGold,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
-                } else {
-                    items(conversations, key = { it.id }) { conv ->
+                }
+
+                // Search HIRAYA members bar
+                item {
+                    Surface(
+                        color = HirayaInnerPanel,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = HirayaTextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                cursorBrush = SolidColor(HirayaLiveCtaCyan),
+                                textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Search HIRAYA members...",
+                                                color = HirayaTextMuted,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (searchQuery.isNotBlank()) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear search",
+                                    tint = HirayaTextSecondary,
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clickable { searchQuery = "" }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Horizontal Quick Online Avatar Strip
+                if (filteredMembers.isNotEmpty()) {
+                    item {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(filteredMembers.sortedByDescending { it.isOnline }.take(15), key = { "strip_${it.uid}" }) { member ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(56.dp)
+                                        .clickable { onOpenConversationWithMember(member) },
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    HirayaAvatar(
+                                        imageUrl = member.profilePicture,
+                                        displayName = member.displayName,
+                                        size = 48.dp,
+                                        role = member.familyRole,
+                                        isOnline = member.isOnline
+                                    )
+                                    Text(
+                                        text = member.displayName.substringBefore(" "),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaTextSecondary,
+                                            fontSize = 10.sp
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Pinned HIRAYA Community Chat Card
+                item {
+                    Surface(
+                        onClick = onOpenGroupChat,
+                        color = Color(0xFF281948),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta, HirayaGold))
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WorkspacePremium,
+                                    contentDescription = "HIRAYA Community Chat",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "HIRAYA Community Chat",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$onlineCount members active now · Tap to open",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = HirayaTextSecondary,
+                                        fontSize = 11.sp
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = HirayaViolet.copy(alpha = 0.28f),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, HirayaVioletSoft.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "GROUP",
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = HirayaVioletSoft
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Recent Conversations (if any)
+                if (filteredConversations.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "RECENT CONVERSATIONS",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HirayaTextMuted,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp,
+                                fontSize = 10.sp
+                            )
+                        )
+                    }
+                    items(filteredConversations, key = { "conv_${it.id}" }) { conv ->
                         val peerUid = conv.participantUids.firstOrNull { it != account.uid }.orEmpty()
                         val profile = conv.participantProfiles[peerUid]
                         val unread = conv.unreadCounts[account.uid] ?: 0
@@ -735,7 +1068,7 @@ private fun DirectMessagesPanel(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onSelectConversation(conv) },
-                            color = HirayaSurface,
+                            color = HirayaInnerPanel,
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
                                 1.dp,
@@ -743,15 +1076,25 @@ private fun DirectMessagesPanel(
                             )
                         ) {
                             Row(
-                                modifier = Modifier.padding(12.dp),
+                                modifier = Modifier.padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                HirayaAvatar(profile?.avatar.orEmpty(), profile?.displayName ?: "Member", size = 46.dp, role = profile?.role ?: "Member")
+                                HirayaAvatar(
+                                    imageUrl = profile?.avatar.orEmpty(),
+                                    displayName = profile?.displayName ?: "Member",
+                                    size = 42.dp,
+                                    role = profile?.role ?: "Member"
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(profile?.displayName ?: "HIRAYA Member", style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
                                     Text(
-                                        conv.lastMessage,
+                                        text = profile?.displayName ?: "HIRAYA Member",
+                                        style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = conv.lastMessage.ifBlank { "Tap to view messages" },
                                         style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -766,7 +1109,7 @@ private fun DirectMessagesPanel(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            unread.toString(),
+                                            text = unread.toString(),
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold
@@ -775,6 +1118,76 @@ private fun DirectMessagesPanel(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+
+                // All HIRAYA Members Section
+                item {
+                    Text(
+                        text = "ALL HIRAYA MEMBERS",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = HirayaTextMuted,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 10.sp
+                        )
+                    )
+                }
+
+                items(filteredMembers, key = { "member_${it.uid}" }) { member ->
+                    Surface(
+                        onClick = { onOpenConversationWithMember(member) },
+                        color = HirayaInnerPanel,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = member.profilePicture,
+                                displayName = member.displayName,
+                                size = 42.dp,
+                                role = member.familyRole,
+                                isOnline = member.isOnline
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = member.displayName,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    RoleBadge(member.familyRole)
+                                }
+                                Text(
+                                    text = "@${member.username} · ${if (member.isOnline) "Active now" else "Offline"}",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = if (member.isOnline) HirayaEmerald else HirayaTextSecondary,
+                                        fontSize = 11.sp
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = "Message ${member.displayName}",
+                                tint = HirayaVioletSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }

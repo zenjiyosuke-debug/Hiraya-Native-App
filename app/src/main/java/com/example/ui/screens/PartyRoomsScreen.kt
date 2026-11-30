@@ -61,12 +61,7 @@ fun PartyRoomsScreen(
 
     val multiGuestRooms = remember(liveRooms) {
         liveRooms
-            .filter {
-                it.isActive && (
-                    it.typeEnum == LiveRoomType.MULTI_GUEST ||
-                        it.typeEnum == LiveRoomType.VIDEO
-                    )
-            }
+            .filter { it.isActive && it.typeEnum == LiveRoomType.MULTI_GUEST }
             .sortedByDescending { it.heatScore }
     }
     val voiceRooms = remember(liveRooms) {
@@ -98,10 +93,11 @@ fun PartyRoomsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Hiraya Party",
+                        text = "HIRAYA PARTY",
                         style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
                             brush = Brush.horizontalGradient(
                                 listOf(Color(0xFFFFF7D6), Color(0xFFFDE047), HirayaMagenta)
                             )
@@ -164,6 +160,7 @@ fun PartyRoomsScreen(
                                 LiveStreamCard(
                                     room = room,
                                     variant = DiscoveryCardVariant.POPULAR,
+                                    showEventBadges = false,
                                     onClick = { onEnterRoom(room) },
                                     modifier = Modifier.weight(1f)
                                 )

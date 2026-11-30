@@ -7,7 +7,7 @@ import com.google.firebase.firestore.PropertyName
 
 enum class LiveRoomType(val value: String, val label: String, val defaultMaxSeats: Int) {
     STANDARD_LIVE("standard_live", "Live", 0),
-    MULTI_GUEST("multi_guest", "Multi-guest", 6),
+    MULTI_GUEST("multi_guest", "Multi-guest", 5),
     VOICE("voice", "Voice Room", 9),
     VIDEO("video", "Video Room", 4),
     GAME_LIVE("game_live", "Game Live", 0),

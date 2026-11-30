@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,12 +45,16 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.outlined.CardGiftcard
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SentimentSatisfied
+import androidx.compose.material.icons.outlined.Weekend
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.CloseFullscreen
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Home
@@ -58,13 +64,17 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Minimize
+import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -77,6 +87,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -88,9 +99,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.LiveKitStatus
@@ -199,6 +212,8 @@ internal fun CompactLiveHostHeader(
     dailyTask: RoomDailyTaskDoc?,
     localHeartBonus: Int,
     liveKitStatus: LiveKitStatus,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: () -> Unit = {},
     onOpenMenu: () -> Unit,
     onOpenRanking: () -> Unit,
     onOpenRichRank: () -> Unit,
@@ -220,6 +235,7 @@ internal fun CompactLiveHostHeader(
     val elapsedLabel = remember(nowMs, startMs) {
         formatElapsedDuration((nowMs - startMs) / 1000L)
     }
+    var showSignalPopover by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -230,43 +246,43 @@ internal fun CompactLiveHostHeader(
                 )
             )
             .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        // Row 1: Host Capsule (Left) + Signal / Minimize / Close (Right)
+        // Row 1: Host Capsule with Yellow Bolt (Left) + WiFi / Expand / Minimize / Close (Right)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Surface(
-                color = Color(0xA612052E),
+                color = Color.Black.copy(alpha = 0.42f),
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .widthIn(max = 248.dp)
+                    .widthIn(max = 216.dp)
                     .clickable(onClick = onOpenMenu)
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 4.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Box {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(11.dp))
+                                .size(32.dp)
+                                .clip(CircleShape)
                                 .border(
                                     width = if (isHostSpeaking) 1.5.dp else 1.dp,
                                     color = if (isHostSpeaking) HirayaEmerald else Color.White.copy(alpha = 0.28f),
-                                    shape = RoundedCornerShape(11.dp)
+                                    shape = CircleShape
                                 )
                         ) {
                             HirayaAvatar(
                                 imageUrl = room.hostAvatar,
                                 displayName = room.hostName,
-                                size = 34.dp,
+                                size = 32.dp,
                                 showRing = false
                             )
                         }
@@ -276,7 +292,7 @@ internal fun CompactLiveHostHeader(
                                 contentDescription = "Verified Host",
                                 tint = HirayaEmerald,
                                 modifier = Modifier
-                                    .size(12.dp)
+                                    .size(11.dp)
                                     .align(Alignment.BottomEnd)
                             )
                         }
@@ -293,61 +309,57 @@ internal fun CompactLiveHostHeader(
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(10.dp)
+                            )
                             Text(
-                                text = "\uD83D\uDC8E ${formatCompactLiveCount(room.diamondScore)}",
-                                fontSize = 9.5.sp,
-                                color = HirayaGoldLight,
+                                text = formatCompactLiveCount(room.heartCount + localHeartBonus),
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.9f),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1
                             )
                             Text(
-                                text = "· \uD83D\uDD25 ${formatCompactLiveCount(room.heatScore)}",
-                                fontSize = 9.5.sp,
-                                color = Color.White.copy(alpha = 0.8f),
-                                maxLines = 1
+                                text = "·",
+                                fontSize = 10.sp,
+                                color = Color.White.copy(alpha = 0.55f)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(HirayaEmerald)
                             )
                             Text(
-                                text = "· ❤️ ${formatCompactLiveCount(room.heartCount + localHeartBonus)}",
-                                fontSize = 9.5.sp,
-                                color = Color(0xFFFDA4AF),
+                                text = elapsedLabel,
+                                fontSize = 10.sp,
+                                fontFamily = JetBrainsMonoFamily,
+                                color = Color.White.copy(alpha = 0.85f),
                                 maxLines = 1
                             )
                         }
                     }
 
+                    // Yellow Bolt Signal Circle inside capsule
                     Surface(
-                        color = Color.Black.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f))
+                        color = Color(0xFFFACC15),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clickable { showSignalPopover = !showSignalPopover }
                     ) {
-                        Text(
-                            text = elapsedLabel,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            fontSize = 9.sp,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Bold,
-                            color = HirayaChampagneGold
-                        )
-                    }
-
-                    if (isHost) {
-                        Surface(
-                            color = HirayaGold,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clickable(onClick = onOpenMenu)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Tune,
-                                    contentDescription = "Host Studio Tools",
-                                    tint = Color(0xFF1A0836),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = "Network Signal",
+                                tint = Color(0xFF1A0836),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -355,69 +367,68 @@ internal fun CompactLiveHostHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    color = when (liveKitStatus) {
-                        LiveKitStatus.CONNECTED -> HirayaEmerald.copy(alpha = 0.22f)
-                        LiveKitStatus.CONNECTING -> HirayaGold.copy(alpha = 0.22f)
-                        LiveKitStatus.ERROR -> HirayaCrimson.copy(alpha = 0.24f)
-                        else -> Color.Black.copy(alpha = 0.4f)
-                    },
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(
-                        0.75.dp,
-                        when (liveKitStatus) {
-                            LiveKitStatus.CONNECTED -> HirayaEmerald
+                IconButton(
+                    onClick = { showSignalPopover = !showSignalPopover },
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Wifi,
+                        contentDescription = "Signal Quality",
+                        tint = when (liveKitStatus) {
                             LiveKitStatus.CONNECTING -> HirayaGold
                             LiveKitStatus.ERROR -> HirayaCrimson
-                            else -> Color.White.copy(alpha = 0.18f)
-                        }
-                    )
-                ) {
-                    Text(
-                        text = when (liveKitStatus) {
-                            LiveKitStatus.CONNECTED -> "HD"
-                            LiveKitStatus.CONNECTING -> "Sync"
-                            LiveKitStatus.FALLBACK_LOCAL -> "Local"
-                            LiveKitStatus.ERROR -> "Retry"
-                            LiveKitStatus.IDLE -> "Live"
+                            else -> HirayaEmerald
                         },
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = when (liveKitStatus) {
-                            LiveKitStatus.CONNECTED -> HirayaEmerald
-                            LiveKitStatus.CONNECTING -> HirayaGold
-                            else -> Color.White
-                        }
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Rounded.CloseFullscreen else Icons.Rounded.OpenInFull,
+                        contentDescription = "Toggle Stage View",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
                     )
                 }
 
                 IconButton(
                     onClick = onMinimize,
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                         .testTag("live_minimize_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.Minimize,
+                        imageVector = Icons.Rounded.Remove,
                         contentDescription = "Minimize Room",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
 
                 IconButton(
                     onClick = onCloseOrExit,
                     modifier = Modifier
-                        .size(30.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
-                        .background(if (isHost) HirayaCrimson.copy(alpha = 0.72f) else Color.Black.copy(alpha = 0.38f))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .background(Color.Black.copy(alpha = 0.38f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
                         .testTag("live_exit_button")
                 ) {
                     Icon(
@@ -430,7 +441,7 @@ internal fun CompactLiveHostHeader(
             }
         }
 
-        // Row 2: Live Rank + Tasks + Category (Left) & Top Supporters + Viewer Count (Right)
+        // Row 2: Top Rank + 0/50 Stars (Left) & Viewer Avatar + Count Badge (Right)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -444,9 +455,9 @@ internal fun CompactLiveHostHeader(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.36f),
+                    color = Color.Black.copy(alpha = 0.42f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier.clickable(onClick = onOpenRanking)
                 ) {
                     Row(
@@ -457,28 +468,29 @@ internal fun CompactLiveHostHeader(
                         Icon(
                             imageVector = Icons.Rounded.LocalFireDepartment,
                             contentDescription = null,
-                            tint = Color(0xFFF59E0B),
+                            tint = Color(0xFFF97316),
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
-                            text = "Live Rank",
+                            text = "Top 1 · Rank 1 Champion",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1
                         )
                         Icon(
                             imageVector = Icons.Rounded.ChevronRight,
                             contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.65f),
-                            modifier = Modifier.size(11.dp)
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
 
                 Surface(
-                    color = Color.Black.copy(alpha = 0.36f),
+                    color = Color.Black.copy(alpha = 0.42f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier.clickable(onClick = onOpenTasks)
                 ) {
                     Row(
@@ -489,41 +501,15 @@ internal fun CompactLiveHostHeader(
                         Icon(
                             imageVector = Icons.Rounded.Star,
                             contentDescription = null,
-                            tint = HirayaGold,
-                            modifier = Modifier.size(11.dp)
+                            tint = Color(0xFFFACC15),
+                            modifier = Modifier.size(12.dp)
                         )
                         val beans = dailyTask?.beansReceived ?: 0
                         Text(
-                            text = "Tasks · $beans",
+                            text = "$beans/50",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFEF3C7)
-                        )
-                    }
-                }
-
-                Surface(
-                    color = Color.Black.copy(alpha = 0.28f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
-                    modifier = Modifier.clickable(onClick = onOpenMenu)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Home,
-                            contentDescription = null,
-                            tint = HirayaGold,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = room.category.ifBlank { "Live Room" },
-                            fontSize = 10.sp,
-                            color = Color.White.copy(alpha = 0.88f),
-                            maxLines = 1
+                            color = Color.White
                         )
                     }
                 }
@@ -533,86 +519,32 @@ internal fun CompactLiveHostHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (topSupporters.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.clickable(onClick = onOpenRichRank),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        topSupporters.forEach { sup ->
-                            val ringColor = when (sup.rank) {
-                                1 -> Color(0xFFFACC15)
-                                2 -> Color(0xFF93C5FD)
-                                else -> Color(0xFFFDBA74)
-                            }
-                            Box(modifier = Modifier.size(25.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .clip(CircleShape)
-                                        .border(1.5.dp, ringColor, CircleShape)
-                                ) {
-                                    HirayaAvatar(
-                                        imageUrl = sup.avatarUrl,
-                                        displayName = sup.displayName,
-                                        size = 24.dp,
-                                        showRing = false
-                                    )
-                                }
-                                Surface(
-                                    color = ringColor,
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .size(12.dp)
-                                        .align(Alignment.BottomCenter)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = "${sup.rank}",
-                                            fontSize = 7.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = Color(0xFF1A0836)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else if (viewers.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.clickable(onClick = onOpenViewers),
-                        horizontalArrangement = Arrangement.spacedBy((-6).dp)
-                    ) {
-                        viewers.take(3).forEach { v ->
-                            Box(
-                                modifier = Modifier
-                                    .size(23.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
-                            ) {
-                                HirayaAvatar(v.avatarUrl, v.displayName, size = 23.dp, showRing = false)
-                            }
-                        }
-                    }
+                val leadSupporter = topSupporters.firstOrNull()
+                val leadViewer = viewers.firstOrNull()
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                        .clickable(onClick = onOpenRichRank)
+                ) {
+                    HirayaAvatar(
+                        imageUrl = leadSupporter?.avatarUrl ?: leadViewer?.avatarUrl ?: room.hostAvatar,
+                        displayName = leadSupporter?.displayName ?: leadViewer?.displayName ?: room.hostName,
+                        size = 26.dp,
+                        showRing = false
+                    )
                 }
 
                 Surface(
                     color = Color.Black.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.clickable(onClick = onOpenViewers)
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clickable(onClick = onOpenViewers)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.People,
-                            contentDescription = "Viewers",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
+                    Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = formatCompactLiveCount(viewers.size.coerceAtLeast(1)),
                             fontSize = 10.5.sp,
@@ -620,6 +552,44 @@ internal fun CompactLiveHostHeader(
                             color = Color.White
                         )
                     }
+                }
+            }
+        }
+
+        if (showSignalPopover) {
+            Surface(
+                color = Color(0xEB150B2E),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Color(0xFFFACC15).copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showSignalPopover = false }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = Color(0xFFFACC15), modifier = Modifier.size(16.dp))
+                        Column {
+                            Text(
+                                text = "Network Signal: ${if (liveKitStatus == LiveKitStatus.CONNECTED) "Good (HD)" else liveKitStatus.name}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Latency: ${if (liveKitStatus == LiveKitStatus.CONNECTED) "38 ms" else "Local"} · Video: 30 FPS",
+                                fontSize = 10.sp,
+                                color = HirayaTextSecondary
+                            )
+                        }
+                    }
+                    Text("Close", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = HirayaGoldLight)
                 }
             }
         }
@@ -635,6 +605,13 @@ internal fun StageMultiGuestGrid(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    hostCameraEnabled: Boolean = true,
+    hostMicEnabled: Boolean = true,
+    hasCameraPermission: Boolean = false,
+    useFrontCamera: Boolean = true,
+    filterId: String = "none",
+    fillLightMode: String = "off",
+    hostLevel: Int = 1,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
@@ -784,137 +761,519 @@ internal fun StageMultiGuestGrid(
             }
         }
     } else {
-        val cols = if (room.maxSeats >= 8) 4 else 3
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(cols),
-            modifier = modifier
-                .fillMaxWidth()
-                .heightIn(max = if (room.maxSeats >= 8) 232.dp else 176.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            items((0 until room.maxSeats).toList()) { seatIdx ->
-                val occupant = seats.firstOrNull { it.seatIndex == seatIdx }
-                val isLocked = seatIdx in room.lockedSeats
-                val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
-                val guestTrack = occupant?.uid?.let { liveKitTracks[it] }
+        // Fixed-size full-width Multi-Guest Stage Grid supporting 4, 6, 9, and 12 total boxes
+        val totalBoxes = when {
+            room.maxSeats <= 3 -> 4
+            room.maxSeats <= 5 -> 6
+            room.maxSeats <= 8 -> 9
+            else -> 12
+        }
+        val sofaIconSize = when (totalBoxes) {
+            4 -> 28.dp
+            6 -> 24.dp
+            9 -> 22.dp
+            else -> 18.dp
+        }
+        val compactHostTile = totalBoxes >= 9
 
-                Surface(
-                    modifier = Modifier
-                        .aspectRatio(0.96f)
-                        .clickable {
-                            when {
-                                isHost -> onToggleSeatLock(room, seatIdx)
-                                occupant?.uid == account.uid -> onLeaveSeat(room.id, seatIdx)
-                                occupant == null && !isLocked -> onJoinSeat(room, seatIdx, true)
-                            }
-                        },
-                    color = Color.Black.copy(alpha = 0.46f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(
-                        width = if (isSpeaking) 2.dp else 1.dp,
-                        color = when {
-                            isSpeaking -> HirayaEmerald
-                            occupant != null -> HirayaVioletSoft
-                            isLocked -> HirayaCrimson.copy(alpha = 0.55f)
-                            else -> Color.White.copy(alpha = 0.16f)
+        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+            val gridHeight = (maxWidth * 0.94f).coerceAtMost(368.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(gridHeight)
+                    .background(Color.Black.copy(alpha = 0.16f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f))
+            ) {
+                when (totalBoxes) {
+                    4 -> {
+                        // 2x2 grid: Host + 3 guest slots
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            StageHostVideoTile(
+                                room = room,
+                                isHost = isHost,
+                                isHostSpeaking = room.hostUid in activeSpeakerUids,
+                                hostTrack = liveKitTracks[room.hostUid],
+                                liveKitStatus = liveKitStatus,
+                                hostCameraEnabled = hostCameraEnabled,
+                                hostMicEnabled = hostMicEnabled,
+                                hasCameraPermission = hasCameraPermission,
+                                useFrontCamera = useFrontCamera,
+                                filterId = filterId,
+                                fillLightMode = fillLightMode,
+                                hostLevel = hostLevel,
+                                voiceWaveId = voiceWaveId,
+                                compact = false,
+                                onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
+                            StageMultiGuestSeatCard(
+                                room = room,
+                                seatIdx = 0,
+                                account = account,
+                                isHost = isHost,
+                                occupant = seats.firstOrNull { it.seatIndex == 0 },
+                                isLocked = 0 in room.lockedSeats,
+                                liveKitStatus = liveKitStatus,
+                                liveKitTracks = liveKitTracks,
+                                activeSpeakerUids = activeSpeakerUids,
+                                voiceWaveId = voiceWaveId,
+                                sofaIconSize = sofaIconSize,
+                                onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                onToggleSeatLock = onToggleSeatLock,
+                                onJoinSeat = onJoinSeat,
+                                onLeaveSeat = onLeaveSeat,
+                                modifier = Modifier.weight(1f).fillMaxHeight()
+                            )
                         }
-                    )
-                ) {
-                    if (occupant != null && occupant.isCameraOn && guestTrack != null && liveKitStatus == LiveKitStatus.CONNECTED) {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            LiveKitVideoRendererView(
-                                track = guestTrack,
-                                onInitRenderer = onInitLiveKitRenderer,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Text(
-                                text = "${seatIdx + 1}",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(4.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = occupant.displayName,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = if (occupant.isMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
-                                    contentDescription = null,
-                                    tint = if (occupant.isMicOn) HirayaEmerald else HirayaCrimson,
-                                    modifier = Modifier.size(11.dp)
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            (1..2).forEach { seatIdx ->
+                                StageMultiGuestSeatCard(
+                                    room = room,
+                                    seatIdx = seatIdx,
+                                    account = account,
+                                    isHost = isHost,
+                                    occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    isLocked = seatIdx in room.lockedSeats,
+                                    liveKitStatus = liveKitStatus,
+                                    liveKitTracks = liveKitTracks,
+                                    activeSpeakerUids = activeSpeakerUids,
+                                    voiceWaveId = voiceWaveId,
+                                    sofaIconSize = sofaIconSize,
+                                    onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                    onToggleSeatLock = onToggleSeatLock,
+                                    onJoinSeat = onJoinSeat,
+                                    onLeaveSeat = onLeaveSeat,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
                             }
                         }
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize().padding(5.dp)) {
-                            Text(
-                                text = "${seatIdx + 1}",
-                                fontSize = 9.sp,
-                                color = Color.White.copy(alpha = 0.6f),
-                                modifier = Modifier.align(Alignment.TopStart)
+                    }
+
+                    6 -> {
+                        // Exact 6-box layout from screenshot: 2x2 Hero Host + Slots 1,2 right + Slots 3,4,5 bottom
+                        Row(modifier = Modifier.weight(2f).fillMaxWidth()) {
+                            StageHostVideoTile(
+                                room = room,
+                                isHost = isHost,
+                                isHostSpeaking = room.hostUid in activeSpeakerUids,
+                                hostTrack = liveKitTracks[room.hostUid],
+                                liveKitStatus = liveKitStatus,
+                                hostCameraEnabled = hostCameraEnabled,
+                                hostMicEnabled = hostMicEnabled,
+                                hasCameraPermission = hasCameraPermission,
+                                useFrontCamera = useFrontCamera,
+                                filterId = filterId,
+                                fillLightMode = fillLightMode,
+                                hostLevel = hostLevel,
+                                voiceWaveId = voiceWaveId,
+                                compact = false,
+                                onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                modifier = Modifier.weight(2f).fillMaxHeight()
                             )
-                            Column(
-                                modifier = Modifier.align(Alignment.Center),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                if (occupant != null) {
-                                    MicWaveAvatarRing(
+                            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                (0..1).forEach { seatIdx ->
+                                    StageMultiGuestSeatCard(
+                                        room = room,
+                                        seatIdx = seatIdx,
+                                        account = account,
+                                        isHost = isHost,
+                                        occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                        isLocked = seatIdx in room.lockedSeats,
+                                        liveKitStatus = liveKitStatus,
+                                        liveKitTracks = liveKitTracks,
+                                        activeSpeakerUids = activeSpeakerUids,
                                         voiceWaveId = voiceWaveId,
-                                        isSpeaking = isSpeaking,
-                                        size = 42.dp
-                                    ) {
-                                        HirayaAvatar(
-                                            imageUrl = occupant.avatarUrl,
-                                            displayName = occupant.displayName,
-                                            size = 38.dp,
-                                            showRing = false
-                                        )
-                                    }
-                                    Text(
-                                        text = occupant.displayName.substringBefore(" "),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                } else {
-                                    MicDecorSlotIcon(
-                                        decorId = micDecorId,
-                                        isLocked = isLocked,
-                                        size = 32.dp
-                                    )
-                                    Text(
-                                        text = if (isLocked) "Locked" else "Seat ${seatIdx + 1}",
-                                        fontSize = 9.5.sp,
-                                        color = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.7f)
+                                        sofaIconSize = sofaIconSize,
+                                        onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                        onToggleSeatLock = onToggleSeatLock,
+                                        onJoinSeat = onJoinSeat,
+                                        onLeaveSeat = onLeaveSeat,
+                                        modifier = Modifier.weight(1f).fillMaxWidth()
                                     )
                                 }
                             }
                         }
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            (2..4).forEach { seatIdx ->
+                                StageMultiGuestSeatCard(
+                                    room = room,
+                                    seatIdx = seatIdx,
+                                    account = account,
+                                    isHost = isHost,
+                                    occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    isLocked = seatIdx in room.lockedSeats,
+                                    liveKitStatus = liveKitStatus,
+                                    liveKitTracks = liveKitTracks,
+                                    activeSpeakerUids = activeSpeakerUids,
+                                    voiceWaveId = voiceWaveId,
+                                    sofaIconSize = sofaIconSize,
+                                    onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                    onToggleSeatLock = onToggleSeatLock,
+                                    onJoinSeat = onJoinSeat,
+                                    onLeaveSeat = onLeaveSeat,
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
+                                )
+                            }
+                        }
                     }
+
+                    else -> {
+                        // 9 boxes (3x3) or 12 boxes (4x3), fitting identically inside the fixed stage grid
+                        val cols = if (totalBoxes == 9) 3 else 4
+                        val rows = 3
+                        for (r in 0 until rows) {
+                            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                for (c in 0 until cols) {
+                                    val tileIdx = r * cols + c
+                                    if (tileIdx == 0) {
+                                        StageHostVideoTile(
+                                            room = room,
+                                            isHost = isHost,
+                                            isHostSpeaking = room.hostUid in activeSpeakerUids,
+                                            hostTrack = liveKitTracks[room.hostUid],
+                                            liveKitStatus = liveKitStatus,
+                                            hostCameraEnabled = hostCameraEnabled,
+                                            hostMicEnabled = hostMicEnabled,
+                                            hasCameraPermission = hasCameraPermission,
+                                            useFrontCamera = useFrontCamera,
+                                            filterId = filterId,
+                                            fillLightMode = fillLightMode,
+                                            hostLevel = hostLevel,
+                                            voiceWaveId = voiceWaveId,
+                                            compact = compactHostTile,
+                                            onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    } else {
+                                        val seatIdx = tileIdx - 1
+                                        StageMultiGuestSeatCard(
+                                            room = room,
+                                            seatIdx = seatIdx,
+                                            account = account,
+                                            isHost = isHost,
+                                            occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                            isLocked = seatIdx in room.lockedSeats,
+                                            liveKitStatus = liveKitStatus,
+                                            liveKitTracks = liveKitTracks,
+                                            activeSpeakerUids = activeSpeakerUids,
+                                            voiceWaveId = voiceWaveId,
+                                            sofaIconSize = sofaIconSize,
+                                            onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                            onToggleSeatLock = onToggleSeatLock,
+                                            onJoinSeat = onJoinSeat,
+                                            onLeaveSeat = onLeaveSeat,
+                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StageHostVideoTile(
+    room: LiveRoom,
+    isHost: Boolean,
+    isHostSpeaking: Boolean,
+    hostTrack: VideoTrack?,
+    liveKitStatus: LiveKitStatus,
+    hostCameraEnabled: Boolean,
+    hostMicEnabled: Boolean,
+    hasCameraPermission: Boolean,
+    useFrontCamera: Boolean,
+    filterId: String,
+    fillLightMode: String,
+    hostLevel: Int,
+    voiceWaveId: String,
+    compact: Boolean,
+    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color.Black.copy(alpha = 0.42f),
+        border = BorderStroke(
+            width = if (isHostSpeaking) 1.5.dp else 0.5.dp,
+            color = if (isHostSpeaking) HirayaEmerald else Color.White.copy(alpha = 0.16f)
+        ),
+        modifier = modifier
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (hostTrack != null && liveKitStatus == LiveKitStatus.CONNECTED) {
+                LiveKitVideoRendererView(
+                    track = hostTrack,
+                    onInitRenderer = onInitLiveKitRenderer,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (isHost && hostCameraEnabled && hasCameraPermission) {
+                LiveCameraPreviewSurface(
+                    useFrontCamera = useFrontCamera,
+                    cameraEnabled = true,
+                    hasCameraPermission = true,
+                    filterId = filterId,
+                    fillLightMode = fillLightMode,
+                    effectId = "none",
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MicWaveAvatarRing(
+                        voiceWaveId = voiceWaveId,
+                        isSpeaking = isHostSpeaking,
+                        size = if (compact) 46.dp else 64.dp
+                    ) {
+                        HirayaAvatar(
+                            imageUrl = room.hostAvatar,
+                            displayName = room.hostName,
+                            size = if (compact) 42.dp else 58.dp,
+                            showRing = false
+                        )
+                    }
+                }
+            }
+
+            // Top-left Coin/Diamonds pill & Top-right Lv. badge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compact) 4.dp else 7.dp, vertical = if (compact) 4.dp else 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.54f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MonetizationOn,
+                            contentDescription = null,
+                            tint = Color(0xFFFACC15),
+                            modifier = Modifier.size(if (compact) 10.dp else 12.dp)
+                        )
+                        Text(
+                            text = formatCompactLiveCount(room.diamondScore),
+                            fontSize = if (compact) 8.5.sp else 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Surface(
+                    color = Color.Black.copy(alpha = 0.54f),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Lv.$hostLevel",
+                        fontSize = if (compact) 8.5.sp else 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            // Bottom Host pill + display name + mic indicator
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f)))
+                    )
+                    .padding(horizontal = if (compact) 4.dp else 7.dp, vertical = if (compact) 4.dp else 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Surface(
+                        color = Color(0xFF14B8A6),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = "Host",
+                            fontSize = if (compact) 8.sp else 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = if (compact) 5.dp else 7.dp, vertical = 1.5.dp)
+                        )
+                    }
+                    Text(
+                        text = room.hostName,
+                        fontSize = if (compact) 9.5.sp else 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (hostMicEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                    contentDescription = null,
+                    tint = if (hostMicEnabled) HirayaEmerald else HirayaCrimson,
+                    modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StageMultiGuestSeatCard(
+    room: LiveRoom,
+    seatIdx: Int,
+    account: UserAccount,
+    isHost: Boolean,
+    occupant: LiveRoomSeat?,
+    isLocked: Boolean,
+    liveKitStatus: LiveKitStatus,
+    liveKitTracks: Map<String, VideoTrack>,
+    activeSpeakerUids: Set<String>,
+    voiceWaveId: String,
+    sofaIconSize: Dp,
+    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
+    onToggleSeatLock: (LiveRoom, Int) -> Unit,
+    onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
+    onLeaveSeat: (String, Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
+    val guestTrack = occupant?.uid?.let { liveKitTracks[it] }
+    Surface(
+        modifier = modifier.clickable {
+            when {
+                isHost -> onToggleSeatLock(room, seatIdx)
+                occupant?.uid == account.uid -> onLeaveSeat(room.id, seatIdx)
+                occupant == null && !isLocked -> onJoinSeat(room, seatIdx, true)
+            }
+        },
+        color = Color.Black.copy(alpha = 0.20f),
+        shape = RoundedCornerShape(0.dp),
+        border = BorderStroke(
+            width = if (isSpeaking) 1.5.dp else 0.5.dp,
+            color = when {
+                isSpeaking -> HirayaEmerald
+                occupant != null -> HirayaVioletSoft.copy(alpha = 0.65f)
+                isLocked -> HirayaCrimson.copy(alpha = 0.55f)
+                else -> Color.White.copy(alpha = 0.16f)
+            }
+        )
+    ) {
+        if (occupant != null && occupant.isCameraOn && guestTrack != null && liveKitStatus == LiveKitStatus.CONNECTED) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                LiveKitVideoRendererView(
+                    track = guestTrack,
+                    onInitRenderer = onInitLiveKitRenderer,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Text(
+                    text = "${seatIdx + 1}",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(5.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color.Black.copy(alpha = 0.6f))
+                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = occupant.displayName,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Icon(
+                        imageVector = if (occupant.isMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        contentDescription = null,
+                        tint = if (occupant.isMicOn) HirayaEmerald else HirayaCrimson,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                Text(
+                    text = "${seatIdx + 1}",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.65f),
+                    modifier = Modifier.align(Alignment.TopStart)
+                )
+                if (occupant == null) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.Lock,
+                        contentDescription = if (isLocked) "Locked seat" else "Toggle seat lock",
+                        tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.42f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(12.dp)
+                    )
+                }
+                if (occupant != null) {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        MicWaveAvatarRing(
+                            voiceWaveId = voiceWaveId,
+                            isSpeaking = isSpeaking,
+                            size = 38.dp
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = occupant.avatarUrl,
+                                displayName = occupant.displayName,
+                                size = 34.dp,
+                                showRing = false
+                            )
+                        }
+                        Text(
+                            text = occupant.displayName.substringBefore(" "),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Outlined.Weekend,
+                        contentDescription = if (isLocked) "Seat Locked" else "Open Seat ${seatIdx + 1}",
+                        tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(sofaIconSize)
+                    )
                 }
             }
         }
@@ -1008,20 +1367,19 @@ internal fun LiveChatMessageList(
 
                 Surface(
                     color = when (msg.type) {
-                        "gift" -> Color(0xCF471A49)
-                        "system" -> Color(0x991C0B36)
-                        else -> Color(0x880B041B)
+                        "gift" -> Color(0x88471A49)
+                        else -> Color.Black.copy(alpha = 0.22f)
                     },
-                    shape = RoundedCornerShape(13.dp),
+                    shape = RoundedCornerShape(10.dp),
                     border = if (msg.type == "gift") BorderStroke(0.75.dp, HirayaGold.copy(alpha = 0.45f)) else null
                 ) {
                     FlowRow(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (isMsgHost) {
-                            ChatInlineBadge("Host", Color(0xFFF59E0B), Color(0xFF1A0836))
+                            ChatInlineBadge("\uD83D\uDC51 Host", Color(0xFF14B8A6), Color.White)
                         } else if (isMsgAdmin) {
                             ChatInlineBadge("Admin", HirayaViolet, Color.White)
                         }
@@ -1031,25 +1389,25 @@ internal fun LiveChatMessageList(
                                 2 -> Color(0xFF93C5FD)
                                 else -> Color(0xFFFDBA74)
                             }
-                            ChatInlineBadge("#$rank", rankBg, Color(0xFF1A0836))
+                            ChatInlineBadge("\uD83C\uDFC6 #${rank} Wk", rankBg, Color(0xFF1A0836))
                         }
-                        ChatInlineBadge("💎 $level", HirayaViolet.copy(alpha = 0.72f), Color.White)
+                        ChatInlineBadge("\uD83D\uDC8E $level", Color(0xFF3B82F6).copy(alpha = 0.78f), Color.White)
                         if (vip > 0) {
                             ChatInlineBadge("VIP $vip", HirayaGold, Color(0xFF1A0836))
                         }
                         if (!familyTag.isNullOrBlank()) {
-                            ChatInlineBadge(familyTag.take(10), Color(0xFF471530), Color(0xFFFFB4D2))
+                            ChatInlineBadge(familyTag.take(10), Color(0xFF7C3AED), Color.White)
                         }
                         Text(
-                            text = "${msg.senderName}:",
+                            text = "${msg.senderName} :",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (msg.type == "gift") HirayaGoldLight else HirayaVioletSoft
+                            color = if (msg.type == "gift") HirayaGoldLight else Color.White.copy(alpha = 0.94f)
                         )
                         Text(
                             text = "${msg.giftIcon} ${msg.text}".trim(),
                             fontSize = 11.5.sp,
-                            fontWeight = if (msg.type == "gift") FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (msg.type == "gift") FontWeight.SemiBold else FontWeight.Medium,
                             color = if (msg.type == "gift") Color(0xFFFEF08A) else Color.White
                         )
                     }
@@ -1087,10 +1445,12 @@ internal fun LiveRightFloatingRail(
     events: List<HirayaEvent>,
     onTapHeart: () -> Unit,
     onTapEvent: (HirayaEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showEventCard: Boolean = true
 ) {
-    val activeEvents = remember(events) {
-        events.filter { it.active }.ifEmpty { events }
+    val activeEvents = remember(events, showEventCard) {
+        if (!showEventCard) emptyList()
+        else events.filter { it.active }.ifEmpty { events }
     }
     var slideIndex by remember(activeEvents.size) { mutableIntStateOf(0) }
     LaunchedEffect(activeEvents.size) {
@@ -1101,7 +1461,7 @@ internal fun LiveRightFloatingRail(
             }
         }
     }
-    val currentEvent = activeEvents.getOrNull(slideIndex)
+    val currentEvent = if (showEventCard) activeEvents.getOrNull(slideIndex) else null
 
     Column(
         modifier = modifier.width(74.dp),
@@ -1154,9 +1514,8 @@ internal fun LiveRightFloatingRail(
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-
         if (currentEvent != null) {
+            Spacer(Modifier.height(6.dp))
             Surface(
                 color = Color(0xD91A0D35),
                 shape = RoundedCornerShape(10.dp),
@@ -1325,230 +1684,153 @@ internal fun LiveBottomInputToolbar(
             }
         }
     } else {
-        // Original collapsed Say Hi... toolbar
+        // Collapsed Say Hi... + Smiley + Menu + Sofa + PK + Gift matching Livestreamer POV
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Surface(
+                color = Color.Black.copy(alpha = 0.42f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clickable { onExpandComposer(true) }
+                    .testTag("live_chat_input")
             ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.36f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                Box(
                     modifier = Modifier
-                        .weight(1f, fill = false)
-                        .widthIn(min = 84.dp, max = 132.dp)
-                        .height(38.dp)
-                        .clickable { onExpandComposer(true) }
-                        .testTag("live_chat_input")
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Text(
-                            text = "Say Hi...",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.8f),
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onOpenStickers,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.SentimentSatisfiedAlt,
-                        contentDescription = "Open Stickers",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenMenu,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.36f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open live menu",
-                        tint = Color.White.copy(alpha = 0.92f),
-                        modifier = Modifier.size(19.dp)
+                    Text(
+                        text = "Say Hi...",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1
                     )
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            IconButton(
+                onClick = onOpenStickers,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
             ) {
-                if (isHost || isSeatedGuest) {
+                Icon(
+                    imageVector = Icons.Outlined.SentimentSatisfied,
+                    contentDescription = "Open Stickers",
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.42f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Menu,
+                    contentDescription = "Open live menu",
+                    tint = Color.White.copy(alpha = 0.92f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            if (room.maxSeats > 0) {
+                Box {
                     IconButton(
-                        onClick = onToggleMic,
+                        onClick = {
+                            if (isHost) onOpenSeatsOrRequests()
+                            else if (!isSeatedGuest) onJoinSeatRequest()
+                            else onOpenSeatsOrRequests()
+                        },
                         modifier = Modifier
-                            .size(38.dp)
+                            .size(40.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.44f))
-                            .border(
-                                1.dp,
-                                if (micEnabled) HirayaEmerald.copy(alpha = 0.5f) else HirayaCrimson.copy(alpha = 0.6f),
-                                CircleShape
-                            )
+                            .background(Color.Black.copy(alpha = 0.42f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                            .testTag("live_seats_sofa_button")
                     ) {
                         Icon(
-                            imageVector = if (micEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
-                            contentDescription = "Toggle Mic",
-                            tint = if (micEnabled) HirayaEmerald else HirayaCrimson,
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Outlined.Weekend,
+                            contentDescription = "Seat Boxes & Requests",
+                            tint = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
-                    if (!room.typeEnum.isVoiceOnly) {
-                        IconButton(
-                            onClick = onToggleCamera,
+                    if (isHost && pendingRequestsCount > 0) {
+                        Surface(
+                            color = HirayaCrimson,
+                            shape = CircleShape,
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.44f))
-                                .border(
-                                    1.dp,
-                                    if (cameraEnabled && hasCameraPermission) Color.White.copy(alpha = 0.2f) else HirayaCrimson.copy(alpha = 0.6f),
-                                    CircleShape
-                                )
+                                .size(16.dp)
+                                .align(Alignment.TopEnd)
                         ) {
-                            Icon(
-                                imageVector = if (cameraEnabled) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                                contentDescription = "Toggle Camera",
-                                tint = if (cameraEnabled) Color.White else HirayaCrimson,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (cameraEnabled && hasCameraPermission) {
-                            IconButton(
-                                onClick = onFlipCamera,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.44f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Cameraswitch,
-                                    contentDescription = "Flip Camera",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "$pendingRequestsCount",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
                                 )
                             }
                         }
                     }
                 }
+            }
 
-                if (isHost && room.maxSeats > 0) {
-                    Box {
-                        IconButton(
-                            onClick = onOpenSeatsOrRequests,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.44f))
-                                .border(1.dp, HirayaGold.copy(alpha = 0.45f), CircleShape)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.People,
-                                contentDescription = "Seats & Requests",
-                                tint = HirayaGold,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (pendingRequestsCount > 0) {
-                            Surface(
-                                color = HirayaCrimson,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .align(Alignment.TopEnd)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "$pendingRequestsCount",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (isHost) {
-                    Surface(
-                        color = Color(0xCC42152E),
-                        shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, HirayaMagenta.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .height(38.dp)
-                            .clickable(onClick = onOpenPk)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.EmojiEvents,
-                                contentDescription = "PK Battle",
-                                tint = HirayaGoldLight,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text("PK", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                        }
-                    }
-                } else if (!isSeatedGuest && room.maxSeats > 0) {
-                    Button(
-                        onClick = onJoinSeatRequest,
-                        shape = RoundedCornerShape(999.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xCC221E32)),
-                        border = BorderStroke(1.dp, HirayaVioletSoft.copy(alpha = 0.45f)),
-                        modifier = Modifier.height(38.dp)
-                    ) {
-                        Text("Join", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    }
-                }
-
-                IconButton(
-                    onClick = onOpenGift,
+            if (isHost) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.42f),
+                    shape = CircleShape,
+                    border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(HirayaGold, HirayaMagenta)))
-                        .testTag("live_gift_button")
+                        .clickable(onClick = onOpenPk)
+                        .testTag("live_pk_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CardGiftcard,
-                        contentDescription = "Send Gift",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "PK",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontStyle = FontStyle.Italic,
+                            color = Color.White
+                        )
+                    }
                 }
+            }
+
+            IconButton(
+                onClick = onOpenGift,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFFC084FC), Color(0xFF9333EA), HirayaMagenta)
+                        )
+                    )
+                    .testTag("live_gift_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.CardGiftcard,
+                    contentDescription = "Send Gift",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
             }
         }
     }

@@ -4,7 +4,6 @@ import com.example.core.FirestoreErrorHandler
 import com.example.core.OperationType
 import com.example.core.TimeUtils
 import com.example.data.model.HirayaEvent
-import com.example.data.model.LeadershipRosterEntry
 import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
 import com.example.data.model.PlatformSettings
@@ -335,30 +334,6 @@ class AdminRepository(
         throw e
     } catch (e: Exception) {
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "moderationQueue/$itemId"), e))
-    }
-
-    suspend fun adminSaveLeadershipMember(entry: LeadershipRosterEntry): Result<Unit> {
-        val id = entry.id.ifBlank { "roster_${System.currentTimeMillis()}" }
-        return try {
-            firestore.collection("leadershipRoster").document(id).set(
-                mapOf(
-                    "id" to id,
-                    "name" to entry.name.trim().take(80),
-                    "role" to entry.role,
-                    "specialty" to entry.specialty.trim().take(120),
-                    "bio" to entry.bio.trim().take(600),
-                    "avatarUrl" to entry.avatarUrl.take(131072),
-                    "bigoId" to entry.bigoId.trim().take(64),
-                    "sortOrder" to entry.sortOrder.coerceIn(0, 999),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.WRITE, "leadershipRoster/$id"), e))
-        }
     }
 
     suspend fun adminSaveEvent(event: HirayaEvent): Result<Unit> {

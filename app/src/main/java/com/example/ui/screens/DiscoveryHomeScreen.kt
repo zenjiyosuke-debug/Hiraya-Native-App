@@ -71,29 +71,21 @@ import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiscoveryCategory
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.FollowRelation
-import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
+import com.example.data.model.LiveRoomType
 import com.example.data.model.MemberDirectoryProfile
-import com.example.data.model.PkBattle
 import com.example.data.model.UserAccount
 import com.example.ui.components.CountryFlagBadge
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.ExploreCountryOption
-import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaExploreCountries
-import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
-import com.example.ui.components.LiveBadge
 import com.example.ui.components.LiveStreamCard
-import com.example.ui.components.NeonBorderCard
 import com.example.ui.components.formatCompactCount
-import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCyan
-import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaSurface
-import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
@@ -112,8 +104,6 @@ fun DiscoveryHomeScreen(
     liveRooms: List<LiveRoom>,
     members: List<MemberDirectoryProfile>,
     follows: List<FollowRelation>,
-    events: List<HirayaEvent>,
-    pkBattles: List<PkBattle>,
     onSelectTab: (DiscoveryTab) -> Unit,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onSelectCountry: (String) -> Unit,
@@ -121,9 +111,7 @@ fun DiscoveryHomeScreen(
     onDetectGpsLocation: () -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit,
-    onOpenMemberProfile: (MemberDirectoryProfile) -> Unit,
     onOpenEvents: () -> Unit,
-    onOpenFamilyDirectory: () -> Unit,
     showInlineTabs: Boolean = false,
     nonFeaturedTopPadding: Dp = 0.dp
 ) {
@@ -146,6 +134,22 @@ fun DiscoveryHomeScreen(
 
     val followingIds = remember(follows, account.uid) {
         follows.filter { it.followerUid == account.uid }.map { it.targetUid }.toSet()
+    }
+    val friendIds = remember(follows, account.uid, followingIds) {
+        follows.filter { it.targetUid == account.uid && it.followerUid in followingIds }
+            .map { it.followerUid }
+            .toSet()
+    }
+    val followAndFriendIds = remember(followingIds, friendIds) {
+        followingIds + friendIds
+    }
+    val followRoomTypes = remember {
+        setOf(
+            LiveRoomType.STANDARD_LIVE,
+            LiveRoomType.MULTI_GUEST,
+            LiveRoomType.VOICE,
+            LiveRoomType.GAME_LIVE
+        )
     }
     val memberByUid = remember(members) { members.associateBy { it.uid } }
 
@@ -217,28 +221,21 @@ fun DiscoveryHomeScreen(
                 Box(modifier = Modifier.fillMaxSize().then(pageTopModifier)) {
                     when (tabForPage) {
                         DiscoveryTab.FOLLOW -> FollowDiscoveryPage(
-                            followingRooms = sortedRooms.filter { it.hostUid in followingIds },
+                            followingRooms = sortedRooms.filter {
+                                it.hostUid in followAndFriendIds && it.typeEnum in followRoomTypes
+                            },
                             memberByUid = memberByUid,
-                            suggestedCreators = members.filter { it.uid != account.uid }.take(14),
                             onEnterRoom = onEnterRoom,
-                            onOpenMember = onOpenMemberProfile,
-                            onGoPopular = {
-                                scope.launch { pagerState.animateScrollToPage(DiscoveryTab.POPULAR.ordinal) }
-                            }
+                            onOpenLiveSetup = onOpenLiveSetup
                         )
 
                         DiscoveryTab.POPULAR -> PopularDiscoveryPage(
                             liveRooms = filteredRooms,
                             memberByUid = memberByUid,
-                            members = members,
-                            events = events,
-                            pkBattles = pkBattles,
                             activeCategory = activeCategory,
                             onSelectCategory = onSelectCategory,
                             onEnterRoom = onEnterRoom,
-                            onOpenMember = onOpenMemberProfile,
                             onOpenEvents = onOpenEvents,
-                            onOpenFamilyDirectory = onOpenFamilyDirectory,
                             onOpenLiveSetup = onOpenLiveSetup
                         )
 
@@ -253,23 +250,22 @@ fun DiscoveryHomeScreen(
 
                         DiscoveryTab.EXPLORE -> ExploreDiscoveryPage(
                             selectedCountry = selectedCountry,
+                            selectedCity = selectedCity,
                             liveRooms = sortedRooms,
                             memberByUid = memberByUid,
-                            members = members,
                             onSelectCountry = onSelectCountry,
                             onEnterRoom = onEnterRoom,
-                            onOpenMember = onOpenMemberProfile
+                            onOpenLiveSetup = onOpenLiveSetup
                         )
 
                         DiscoveryTab.NEARBY -> NearbyDiscoveryPage(
                             selectedCity = selectedCity,
                             liveRooms = sortedRooms,
                             memberByUid = memberByUid,
-                            members = members,
                             onSelectCity = onSelectCity,
                             onDetectGps = onDetectGpsLocation,
                             onEnterRoom = onEnterRoom,
-                            onOpenMember = onOpenMemberProfile
+                            onOpenLiveSetup = onOpenLiveSetup
                         )
                     }
                 }
@@ -333,15 +329,10 @@ fun DiscoveryHomeScreen(
 private fun PopularDiscoveryPage(
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
-    members: List<MemberDirectoryProfile>,
-    events: List<HirayaEvent>,
-    pkBattles: List<PkBattle>,
     activeCategory: DiscoveryCategory,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
-    onOpenMember: (MemberDirectoryProfile) -> Unit,
     onOpenEvents: () -> Unit,
-    onOpenFamilyDirectory: () -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
     val bannerKeys = remember {
@@ -368,7 +359,7 @@ private fun PopularDiscoveryPage(
             contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Slim Auto-Sliding Hero Banner Ribbon matching Web DiscoverHeroBanner.tsx
+            // Clean Auto-Sliding Hero Banner Ribbon (no overlay text)
             item {
                 Box(
                     modifier = Modifier
@@ -383,43 +374,6 @@ private fun PopularDiscoveryPage(
                             urlOrKey = bannerKeys[idx],
                             contentDescription = "HIRAYA Spotlight Banner ${idx + 1}",
                             modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color(0xFF161423).copy(alpha = 0.72f),
-                                        Color.Transparent,
-                                        Color(0xFF161423).copy(alpha = 0.45f)
-                                    )
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(horizontal = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = events.firstOrNull()?.title?.uppercase() ?: "AGENCY EVENTS",
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                color = HirayaGold,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.6.sp
-                            )
-                        )
-                        Text(
-                            text = events.firstOrNull()?.subtitle ?: "Join Now & Win Big · Daily Missions",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.90f),
-                                fontSize = 11.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     // Tiny Center Bottom Slide Indicator Dots
@@ -451,15 +405,12 @@ private fun PopularDiscoveryPage(
                         val selected = cat == activeCategory
                         Surface(
                             modifier = Modifier
-                                .height(34.dp)
+                                .height(32.dp)
                                 .clickable { onSelectCategory(cat) }
                                 .testTag("category_chip_${cat.name.lowercase()}"),
-                            color = if (selected) HirayaViolet else HirayaSurface,
+                            color = if (selected) Color.White else HirayaSurface,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) HirayaGold.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.10f)
-                            )
+                            border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 14.dp),
@@ -468,7 +419,7 @@ private fun PopularDiscoveryPage(
                                 Text(
                                     text = if (cat == DiscoveryCategory.PK) "\u2694 PK" else cat.label,
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        color = if (selected) Color.White else HirayaTextSecondary,
+                                        color = if (selected) HirayaVoid else HirayaTextSecondary,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                         fontSize = 12.sp
                                     )
@@ -479,108 +430,14 @@ private fun PopularDiscoveryPage(
                 }
             }
 
-            // Quick Creator Strip
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "HIRAYA Stars",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable(onClick = onOpenFamilyDirectory)
-                        ) {
-                            Text(
-                                text = "Family 106+",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = HirayaGold,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = HirayaGold,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(members.take(15), key = { it.uid }) { m ->
-                            Column(
-                                modifier = Modifier
-                                    .width(62.dp)
-                                    .clickable { onOpenMember(m) },
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                HirayaAvatar(
-                                    imageUrl = m.profilePicture,
-                                    displayName = m.displayName,
-                                    size = 52.dp,
-                                    role = m.familyRole,
-                                    isOnline = m.isOnline
-                                )
-                                Text(
-                                    text = m.displayName,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaTextPrimary,
-                                        fontSize = 10.5.sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Active PK Highlight Bar
-            val activePk = pkBattles.firstOrNull { it.status == "active" }
-            if (activePk != null) {
-                item {
-                    NeonBorderCard(
-                        onClick = {
-                            liveRooms.firstOrNull { it.id == activePk.challengerRoomId }?.let(onEnterRoom)
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = HirayaGold)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "LIVE PK BATTLE",
-                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaMagenta)
-                                )
-                                Text(
-                                    "${activePk.challengerName} (${activePk.challengerScore}) vs ${activePk.opponentName} (${activePk.opponentScore})",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            }
-                            LiveBadge("PK")
-                        }
-                    }
-                }
-            }
-
             // Trending Live Streams Grid
             if (liveRooms.isEmpty()) {
                 item {
-                    EmptyLiveRoomsCard(onOpenLiveSetup = onOpenLiveSetup)
+                    EmptyLiveRoomsCard(
+                        message = "No live streams available right now.",
+                        ctaLabel = "Go Live Now",
+                        onOpenLiveSetup = onOpenLiveSetup
+                    )
                 }
             } else {
                 val rankedIds = liveRooms.take(3).mapIndexed { i, r -> r.id to (i + 1) }.toMap()
@@ -616,107 +473,46 @@ private fun PopularDiscoveryPage(
 private fun FollowDiscoveryPage(
     followingRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
-    suggestedCreators: List<MemberDirectoryProfile>,
     onEnterRoom: (LiveRoom) -> Unit,
-    onOpenMember: (MemberDirectoryProfile) -> Unit,
-    onGoPopular: () -> Unit
+    onOpenLiveSetup: () -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 92.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text(
-                text = "Following Live Now",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            )
-        }
-        if (followingRooms.isEmpty()) {
-            item {
-                Surface(
-                    color = HirayaSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+
+        LazyColumn(
+            contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 92.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (followingRooms.isEmpty()) {
+                item {
+                    EmptyLiveRoomsCard(
+                        message = "None of your followed hosts or friends are live right now.",
+                        ctaLabel = "Start Solo LIVE",
+                        onOpenLiveSetup = onOpenLiveSetup
+                    )
+                }
+            } else {
+                val rows = followingRooms.chunked(gridCols)
+                items(rows) { rowRooms ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "None of your followed hosts are live right now.",
-                            style = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFFE2DFF0))
-                        )
-                        Button(
-                            onClick = onGoPopular,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = HirayaViolet)
-                        ) {
-                            Text("Explore Popular Streams", fontWeight = FontWeight.Bold)
+                        rowRooms.forEach { room ->
+                            val hostProfile = memberByUid[room.hostUid]
+                            LiveStreamCard(
+                                room = room,
+                                variant = DiscoveryCardVariant.POPULAR,
+                                hostCity = hostProfile?.city.orEmpty(),
+                                hostCountry = hostProfile?.country.orEmpty(),
+                                onClick = { onEnterRoom(room) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(gridCols - rowRooms.size) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
-                }
-            }
-        } else {
-            val rows = followingRooms.chunked(2)
-            items(rows) { pair ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    pair.forEach { room ->
-                        val hostProfile = memberByUid[room.hostUid]
-                        LiveStreamCard(
-                            room = room,
-                            variant = DiscoveryCardVariant.POPULAR,
-                            hostCity = hostProfile?.city.orEmpty(),
-                            hostCountry = hostProfile?.country.orEmpty(),
-                            onClick = { onEnterRoom(room) },
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-
-        item {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Recommended HIRAYA Creators",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-            )
-        }
-        items(suggestedCreators, key = { it.uid }) { m ->
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenMember(m) },
-                color = HirayaSurface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HirayaAvatar(
-                        m.profilePicture,
-                        m.displayName,
-                        size = 44.dp,
-                        role = m.familyRole,
-                        isOnline = m.isOnline
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(m.displayName, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "@${m.username} · ${m.familyRole}",
-                            style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
-                        )
-                    }
-                    Text("View", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
                 }
             }
         }
@@ -741,10 +537,14 @@ private fun FeaturedSwipePage(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(20.dp),
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center
             ) {
-                EmptyLiveRoomsCard(onOpenLiveSetup = onOpenLiveSetup)
+                EmptyLiveRoomsCard(
+                    message = "No featured live streams active right now.",
+                    ctaLabel = "Start Solo LIVE",
+                    onOpenLiveSetup = onOpenLiveSetup
+                )
             }
         } else {
             val pager = rememberPagerState(pageCount = { rooms.size.coerceAtMost(20) })
@@ -947,12 +747,12 @@ private fun FeaturedSwipePage(
 @Composable
 private fun ExploreDiscoveryPage(
     selectedCountry: String,
+    selectedCity: String,
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
-    members: List<MemberDirectoryProfile>,
     onSelectCountry: (String) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
-    onOpenMember: (MemberDirectoryProfile) -> Unit
+    onOpenLiveSetup: () -> Unit
 ) {
     var showAllCountries by remember { mutableStateOf(false) }
     val countryPager = rememberPagerState(pageCount = { 2 })
@@ -965,17 +765,6 @@ private fun ExploreDiscoveryPage(
             liveRooms.filter { room ->
                 val host = memberByUid[room.hostUid]
                 val hay = "${host?.country.orEmpty()} ${host?.city.orEmpty()} ${room.category} ${room.title}".lowercase()
-                kws.any { hay.contains(it) }
-            }
-        }
-    }
-    val filteredMembers = remember(selectedCountry, members) {
-        if (selectedCountry == "ALL") members
-        else {
-            val countryOpt = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }
-            val kws = countryOpt?.keywords ?: listOf(selectedCountry.lowercase())
-            members.filter { m ->
-                val hay = "${m.country} ${m.city}".lowercase()
                 kws.any { hay.contains(it) }
             }
         }
@@ -996,10 +785,12 @@ private fun ExploreDiscoveryPage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Countries & regions",
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
+                        text = "COUNTRIES & REGIONS",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = HirayaTextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            fontSize = 11.5.sp
                         )
                     )
                     Row(
@@ -1010,7 +801,8 @@ private fun ExploreDiscoveryPage(
                             text = if (showAllCountries) "LESS" else "MORE",
                             style = MaterialTheme.typography.labelMedium.copy(
                                 color = Color.White.copy(alpha = 0.78f),
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp
                             )
                         )
                         Icon(
@@ -1076,7 +868,7 @@ private fun ExploreDiscoveryPage(
             }
         }
 
-        // Trending Header + active filter pill
+        // Trending Header + active location pill
         item {
             Row(
                 modifier = Modifier
@@ -1086,10 +878,12 @@ private fun ExploreDiscoveryPage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Trending",
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
+                    text = "TRENDING",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        color = HirayaTextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        fontSize = 11.5.sp
                     )
                 )
                 if (selectedCountry != "ALL") {
@@ -1119,13 +913,48 @@ private fun ExploreDiscoveryPage(
                             )
                         }
                     }
+                } else {
+                    Surface(
+                        color = Color(0xFF142136),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = null,
+                                tint = HirayaCyan,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = selectedCity.ifBlank { "Philippines" },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = HirayaCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 10.5.sp
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 3-Column Trending Rooms Grid
-        if (filteredRooms.isNotEmpty()) {
-            val roomRows = filteredRooms.take(12).chunked(3)
+        // 3-Column Trending Rooms Grid (Live streams only)
+        if (filteredRooms.isEmpty()) {
+            item {
+                EmptyLiveRoomsCard(
+                    message = "No live streams in this region right now.",
+                    ctaLabel = "Go Live Now",
+                    onOpenLiveSetup = onOpenLiveSetup
+                )
+            }
+        } else {
+            val roomRows = filteredRooms.take(24).chunked(3)
             items(roomRows) { rowRooms ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1145,71 +974,6 @@ private fun ExploreDiscoveryPage(
                     repeat(3 - rowRooms.size) {
                         Spacer(Modifier.weight(1f))
                     }
-                }
-            }
-        }
-
-        // 3-Column Creators Grid matching Explore density
-        val memberRows = filteredMembers.take(24).chunked(3)
-        items(memberRows) { rowMembers ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                rowMembers.forEach { m ->
-                    val (flagCode, countryName) = HirayaExploreCountries.inferCountryCode("${m.country} ${m.city}")
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onOpenMember(m) },
-                        color = HirayaSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            HirayaAvatar(
-                                m.profilePicture,
-                                m.displayName,
-                                size = 48.dp,
-                                role = m.familyRole,
-                                isOnline = m.isOnline
-                            )
-                            Text(
-                                text = m.displayName,
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CountryFlagBadge(
-                                    code = flagCode,
-                                    modifier = Modifier.size(width = 14.dp, height = 10.dp)
-                                )
-                                Text(
-                                    text = m.city.ifBlank { countryName },
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaTextMuted,
-                                        fontSize = 10.sp
-                                    ),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-                repeat(3 - rowMembers.size) {
-                    Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -1275,11 +1039,10 @@ private fun NearbyDiscoveryPage(
     selectedCity: String,
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
-    members: List<MemberDirectoryProfile>,
     onSelectCity: (String) -> Unit,
     onDetectGps: () -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
-    onOpenMember: (MemberDirectoryProfile) -> Unit
+    onOpenLiveSetup: () -> Unit
 ) {
     var cityPickerOpen by remember { mutableStateOf(false) }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1333,8 +1096,9 @@ private fun NearbyDiscoveryPage(
                     }
 
                     Surface(
-                        color = HirayaViolet,
+                        color = Color(0xFF101F33),
                         shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.48f)),
                         modifier = Modifier
                             .clickable {
                                 locationPermissionLauncher.launch(
@@ -1354,13 +1118,13 @@ private fun NearbyDiscoveryPage(
                             Icon(
                                 imageVector = Icons.Rounded.MyLocation,
                                 contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                tint = HirayaCyan,
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "Use My Location",
+                                text = "GPS: $selectedCity",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color.White,
+                                    color = HirayaCyan,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 )
@@ -1402,7 +1166,15 @@ private fun NearbyDiscoveryPage(
             }
         }
 
-        if (liveRooms.isNotEmpty()) {
+        if (liveRooms.isEmpty()) {
+            item {
+                EmptyLiveRoomsCard(
+                    message = "No live streams in $selectedCity right now.",
+                    ctaLabel = "Start Solo LIVE",
+                    onOpenLiveSetup = onOpenLiveSetup
+                )
+            }
+        } else {
             val rows = liveRooms.chunked(2)
             items(rows) { pair ->
                 Row(
@@ -1424,79 +1196,55 @@ private fun NearbyDiscoveryPage(
                 }
             }
         }
-
-        val nearbyMembers = members.filter {
-            it.city.contains(selectedCity.substringBefore(" "), ignoreCase = true) || it.city.isBlank()
-        }
-        items(nearbyMembers.take(20), key = { it.uid }) { m ->
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenMember(m) },
-                color = HirayaSurface,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    HirayaAvatar(
-                        m.profilePicture,
-                        m.displayName,
-                        size = 46.dp,
-                        role = m.familyRole,
-                        isOnline = m.isOnline
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(m.displayName, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            m.city.ifBlank { m.country },
-                            style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
-                        )
-                    }
-                    Text(
-                        text = if (m.isOnline) "Online" else "Nearby",
-                        style = MaterialTheme.typography.labelSmall.copy(color = HirayaEmerald)
-                    )
-                }
-            }
-        }
     }
 }
 
 @Composable
-fun EmptyLiveRoomsCard(onOpenLiveSetup: () -> Unit) {
+fun EmptyLiveRoomsCard(
+    onOpenLiveSetup: () -> Unit,
+    message: String = "No live streams available right now.",
+    ctaLabel: String = "Go Live Now"
+) {
     Surface(
-        color = HirayaSurface,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        color = Color(0xFF1C182B),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
+                .padding(horizontal = 18.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayCircleFilled,
-                contentDescription = null,
-                tint = HirayaGold,
-                modifier = Modifier.size(44.dp)
-            )
-            Text("No active live rooms yet", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "Be the first to go live on HIRAYA — launch a Solo Live, Voice Party, or Multi-Guest stage.",
-                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
+                text = message,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    color = HirayaTextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp
+                )
             )
-            HirayaGradientButton(
-                text = "Start a Live Room",
-                onClick = onOpenLiveSetup,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta)))
+                    .clickable(onClick = onOpenLiveSetup)
+                    .heightIn(min = 40.dp)
+                    .padding(horizontal = 20.dp, vertical = 9.dp)
+                    .testTag("empty_go_live_cta"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = ctaLabel,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.5.sp
+                    )
+                )
+            }
         }
     }
 }
