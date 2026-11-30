@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -85,6 +86,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val mediaUploadRepo = container.mediaUploadRepository
     val liveKitController: LiveKitRoomController = container.liveKitController
 
+    private var silentSignInJob: Job? = null
     private val _isSigningIn = MutableStateFlow(false)
     val isSigningIn: StateFlow<Boolean> = _isSigningIn.asStateFlow()
 
@@ -447,6 +449,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signInWithGoogle(activityContext: Context) {
+        silentSignInJob?.cancel()
+        silentSignInJob = null
         viewModelScope.launch {
             Log.i(AuthRepository.DIAG_TAG, "[Stage 1] MainViewModel.signInWithGoogle invoked (context=${activityContext.javaClass.name})")
             _isSigningIn.value = true
@@ -456,9 +460,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showBanner("Signed in with Google!", isError = false)
                 }
                 is AuthResult.Cancelled -> {
-                    val detail = res.reason?.takeIf { it.isNotBlank() } ?: "Dismissed or cancelled by Google Sign-In"
+                    val detail = res.reason?.takeIf { it.isNotBlank() } ?: "activity is cancelled by the user."
                     Log.w(AuthRepository.DIAG_TAG, "[Stage 8] MainViewModel.signInWithGoogle -> Cancelled(type=${res.type}, reason=$detail)")
-                    showBanner("Google Sign-In cancelled [${res.type.ifBlank { "CANCELLED" }}]: $detail", isError = true)
+                    showBanner(
+                        "Google Sign-In did not complete [${res.type.ifBlank { "TYPE_USER_CANCELED" }}]: $detail " +
+                            "If this happened right after selecting your account, verify the APK's SHA-1 matches Firebase Console.",
+                        isError = true
+                    )
                 }
                 is AuthResult.Error -> {
                     Log.e(AuthRepository.DIAG_TAG, "[Stage 8] MainViewModel.signInWithGoogle -> Error: ${res.message}")
@@ -470,7 +478,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun attemptSilentSignIn(activityContext: Context) {
-        viewModelScope.launch {
+        if (silentSignInJob?.isActive == true || _isSigningIn.value) return
+        silentSignInJob = viewModelScope.launch {
             when (val res = authRepo.attemptSilentGoogleSignIn(activityContext)) {
                 is AuthResult.Success ->
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 5-Silent] MainViewModel.attemptSilentSignIn -> Success(uid=${res.user.uid})")

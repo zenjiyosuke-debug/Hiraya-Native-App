@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,12 +60,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,10 +89,12 @@ import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.VirtualGiftItem
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaBorder
+import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldDeep
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaLiveRed
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
@@ -94,7 +104,9 @@ import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
+import com.example.ui.theme.HirayaVioletBright
 import com.example.ui.theme.HirayaVioletSoft
+import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlayfairDisplayFamily
 
@@ -152,7 +164,7 @@ fun HirayaImage(
         else -> {
             Box(
                 modifier = modifier.background(
-                    Brush.linearGradient(listOf(Color(0xFF281A49), Color(0xFF141122)))
+                    Brush.linearGradient(listOf(Color(0xFF261C42), HirayaVoid))
                 )
             )
         }
@@ -230,39 +242,60 @@ fun HirayaAvatar(
 @Composable
 fun HirayaLogoWordmark(
     modifier: Modifier = Modifier,
-    fontSizeSp: Int = 22
+    fontSizeSp: Int = 22,
+    vibrantCompact: Boolean = false
 ) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size((fontSizeSp + 6).dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta, HirayaGold))
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size((fontSizeSp * 0.72f).dp)
-            )
-        }
+    if (vibrantCompact) {
         Text(
-            text = "HIRAYA",
+            text = "Hiraya",
+            modifier = modifier.padding(end = 2.dp),
             style = MaterialTheme.typography.titleLarge.copy(
                 fontFamily = PlayfairDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = fontSizeSp.sp,
-                letterSpacing = 2.sp,
-                brush = Brush.horizontalGradient(listOf(HirayaTextPrimary, HirayaGold))
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Black,
+                fontSize = (fontSizeSp + 4).sp,
+                letterSpacing = 0.2.sp,
+                brush = Brush.horizontalGradient(
+                    listOf(HirayaVioletBright, HirayaMagenta, Color(0xFFFB7185))
+                )
             )
         )
+    } else {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size((fontSizeSp + 6).dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta, HirayaGoldLight))
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size((fontSizeSp * 0.72f).dp)
+                )
+            }
+            Text(
+                text = "HIRAYA",
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontFamily = PlayfairDisplayFamily,
+                    fontStyle = FontStyle.Italic,
+                    fontWeight = FontWeight.Black,
+                    fontSize = fontSizeSp.sp,
+                    letterSpacing = 1.5.sp,
+                    brush = Brush.horizontalGradient(
+                        listOf(Color(0xFFFFF7D6), HirayaChampagneGold, HirayaGoldDeep)
+                    )
+                )
+            )
+        }
     }
 }
 
@@ -311,7 +344,7 @@ fun RoleBadge(
     }
 }
 
-private val HirayaSurfaceHighlightFallback = Color(0xFF231F38)
+private val HirayaSurfaceHighlightFallback = Color(0xFF252036)
 
 @Composable
 fun LiveBadge(text: String = "LIVE", modifier: Modifier = Modifier) {
@@ -425,6 +458,75 @@ fun NeonBorderCard(
         border = BorderStroke(1.dp, glowBrush)
     ) {
         Column(content = content)
+    }
+}
+
+@Composable
+fun NeonCorners(
+    modifier: Modifier = Modifier,
+    goldTone: Boolean = false
+) {
+    val cornerColor = if (goldTone) {
+        Color(0xFFD4AF37).copy(alpha = 0.78f)
+    } else {
+        Color(0xFFDC2626).copy(alpha = 0.68f)
+    }
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val inset = 8.dp.toPx()
+        val arm = 11.dp.toPx()
+        val strokePx = 1.5.dp.toPx()
+        val radius = 4.dp.toPx()
+        val stroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+
+        // Top-left bracket
+        drawPath(
+            path = Path().apply {
+                moveTo(inset, inset + arm)
+                lineTo(inset, inset + radius)
+                quadraticTo(inset, inset, inset + radius, inset)
+                lineTo(inset + arm, inset)
+            },
+            color = cornerColor,
+            style = stroke
+        )
+        // Top-right bracket
+        drawPath(
+            path = Path().apply {
+                moveTo(size.width - inset - arm, inset)
+                lineTo(size.width - inset - radius, inset)
+                quadraticTo(size.width - inset, inset, size.width - inset, inset + radius)
+                lineTo(size.width - inset, inset + arm)
+            },
+            color = cornerColor,
+            style = stroke
+        )
+        // Bottom-left bracket
+        drawPath(
+            path = Path().apply {
+                moveTo(inset, size.height - inset - arm)
+                lineTo(inset, size.height - inset - radius)
+                quadraticTo(inset, size.height - inset, inset + radius, size.height - inset)
+                lineTo(inset + arm, size.height - inset)
+            },
+            color = cornerColor,
+            style = stroke
+        )
+        // Bottom-right bracket
+        drawPath(
+            path = Path().apply {
+                moveTo(size.width - inset - arm, size.height - inset)
+                lineTo(size.width - inset - radius, size.height - inset)
+                quadraticTo(
+                    size.width - inset,
+                    size.height - inset,
+                    size.width - inset,
+                    size.height - inset - radius
+                )
+                lineTo(size.width - inset, size.height - inset - arm)
+            },
+            color = cornerColor,
+            style = stroke
+        )
     }
 }
 

@@ -6,39 +6,48 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AddAPhoto
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,34 +59,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
-import com.example.data.catalog.HirayaCatalogs
 import com.example.data.repository.AuthRepository
-import com.example.ui.components.HirayaGradientButton
-import com.example.ui.components.HirayaLogoWordmark
+import com.example.ui.components.NeonCorners
 import com.example.ui.components.StatusBanner
-import com.example.ui.theme.CinzelFamily
-import com.example.ui.theme.HirayaBorder
-import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaGoldDeep
-import com.example.ui.theme.HirayaMagenta
-import com.example.ui.theme.HirayaObsidian
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaSurface
-import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaViolet
+import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.PlayfairDisplayFamily
 import com.google.firebase.auth.FirebaseUser
@@ -109,111 +120,119 @@ fun AuthScreen(
             .fillMaxSize()
             .background(HirayaVoid)
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_login_hero),
-            contentDescription = "HIRAYA Stage Backdrop",
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.32f to HirayaVoid.copy(alpha = 0.28f),
-                        0.56f to HirayaVoid.copy(alpha = 0.82f),
-                        0.82f to HirayaVoid.copy(alpha = 0.96f),
-                        1.0f to HirayaVoid
-                    )
-                )
-        )
+        AuthAmbientBackground()
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp)
-                .widthIn(max = 520.dp)
-                .align(Alignment.BottomCenter),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Bottom
+                .padding(bottom = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(180.dp))
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            // Cropped upper creator artwork (status bar clipped clean) with cosmic #161423 dissolve
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .aspectRatio(853f / 535f)
+                    .clipToBounds()
             ) {
-                Surface(
-                    color = Color(0xFF1F1238).copy(alpha = 0.90f),
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(
-                        1.5.dp,
-                        Brush.linearGradient(listOf(HirayaGold, HirayaMagenta))
-                    )
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.WorkspacePremium,
-                            contentDescription = "HIRAYA Crown",
-                            tint = HirayaGold,
-                            modifier = Modifier.size(28.dp)
+                val topCropShiftPx = maxWidth * 0.068f
+                Image(
+                    painter = painterResource(id = R.drawable.hiraya_login_hero),
+                    contentDescription = "HIRAYA — Live Connect Shine",
+                    contentScale = ContentScale.FillWidth,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
+                        .graphicsLayer {
+                            translationY = -topCropShiftPx.toPx()
+                        }
+                )
+
+                // Top corner vignettes blending smoothly into #161423
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(HirayaVoid, Color.Transparent),
+                                center = Offset(0f, 0f),
+                                radius = 260f
+                            )
                         )
-                    }
-                }
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to HirayaVoid.copy(alpha = 0.25f),
+                                0.16f to Color.Transparent,
+                                0.62f to Color.Transparent,
+                                0.84f to HirayaVoid.copy(alpha = 0.72f),
+                                1.0f to HirayaVoid
+                            )
+                        )
+                )
+            }
+
+            // Overlapping Glowing Crown Emblem + Italic Champagne-Gold Branding + Plain Tagline
+            Column(
+                modifier = Modifier
+                    .offset(y = (-42).dp)
+                    .padding(horizontal = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                HirayaCrownBadge()
+
+                Spacer(Modifier.height(8.dp))
 
                 Text(
                     text = "HIRAYA",
                     style = MaterialTheme.typography.displaySmall.copy(
                         fontFamily = PlayfairDisplayFamily,
-                        fontSize = 44.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 5.sp,
-                        brush = Brush.horizontalGradient(listOf(HirayaGold, HirayaTextPrimary, HirayaGoldDeep))
+                        fontStyle = FontStyle.Italic,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 38.sp,
+                        lineHeight = 40.sp,
+                        letterSpacing = 1.8.sp,
+                        brush = Brush.verticalGradient(
+                            0.0f to Color(0xFFFFF7D6),
+                            0.34f to Color(0xFFF9DF8B),
+                            0.66f to HirayaChampagneGold,
+                            1.0f to HirayaGoldDeep
+                        )
                     )
                 )
 
-                Surface(
-                    color = Color(0xFF281748).copy(alpha = 0.85f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.50f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = HirayaGold,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "LIVE · CONNECT · SHINE",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = CinzelFamily,
-                                color = HirayaGold,
-                                letterSpacing = 1.6.sp
-                            )
-                        )
-                    }
-                }
+                Spacer(Modifier.height(6.dp))
+
+                Text(
+                    text = "LIVE · CONNECT · SHINE",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color(0xFFF8F5FF),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 3.4.sp
+                    ),
+                    textAlign = TextAlign.Center
+                )
             }
 
-            Spacer(Modifier.height(24.dp))
-
+            // Dark #221E32 Login Card with Purple Border + Gold-Crown Hairline Divider
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .offset(y = (-24).dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 396.dp)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 StatusBanner(
                     message = statusMessage,
@@ -222,25 +241,45 @@ fun AuthScreen(
                 )
 
                 Surface(
-                    color = HirayaObsidian.copy(alpha = 0.88f),
+                    color = HirayaSurface.copy(alpha = 0.94f),
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(
-                        1.5.dp,
-                        Brush.linearGradient(
-                            listOf(
-                                HirayaMagenta.copy(alpha = 0.75f),
-                                HirayaViolet.copy(alpha = 0.75f),
-                                HirayaGold.copy(alpha = 0.55f)
-                            )
-                        )
-                    )
+                        width = 1.5.dp,
+                        color = Color(0xFFA855F7).copy(alpha = 0.65f)
+                    ),
+                    shadowElevation = 14.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 18.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Welcome Back to the Stage",
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = PlayfairDisplayFamily,
+                                    fontStyle = FontStyle.Italic,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HirayaChampagneGold
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "Sign in with your Google account to join live rooms, parties, and creator gifts.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = HirayaTextSecondary,
+                                    fontSize = 12.sp
+                                ),
+                                textAlign = TextAlign.Center
+                            )
+                        }
 
                         Button(
                             onClick = {
@@ -250,7 +289,7 @@ fun AuthScreen(
                             enabled = !isSigningIn,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .heightIn(min = 50.dp)
                                 .testTag("google_sign_in_button"),
                             shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -259,30 +298,48 @@ fun AuthScreen(
                                 disabledContainerColor = Color.Transparent,
                                 disabledContentColor = HirayaTextSecondary
                             ),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)
+                            contentPadding = PaddingValues(0.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxSize()
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
                                     .background(
                                         brush = Brush.horizontalGradient(
-                                            listOf(HirayaViolet, HirayaMagenta)
+                                            listOf(
+                                                Color(0xFFA855F7),
+                                                Color(0xFF8B5CF6),
+                                                Color(0xFF6D28D9)
+                                            )
                                         ),
                                         shape = RoundedCornerShape(999.dp)
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = HirayaGold.copy(alpha = 0.65f),
+                                        color = HirayaChampagneGold.copy(alpha = 0.55f),
                                         shape = RoundedCornerShape(999.dp)
-                                    ),
+                                    )
+                                    .padding(horizontal = 20.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSigningIn) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(20.dp),
-                                        strokeWidth = 2.dp,
-                                        color = HirayaTextPrimary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = HirayaChampagneGold
+                                        )
+                                        Text(
+                                            text = "Connecting Google...",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                color = HirayaTextPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                    }
                                 } else {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -290,7 +347,7 @@ fun AuthScreen(
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(28.dp)
+                                                .size(26.dp)
                                                 .clip(CircleShape)
                                                 .background(Color.White),
                                             contentAlignment = Alignment.Center
@@ -298,14 +355,15 @@ fun AuthScreen(
                                             Image(
                                                 painter = painterResource(id = R.drawable.ic_google_logo),
                                                 contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                         Text(
                                             text = "Continue with Google",
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                color = HirayaTextPrimary,
-                                                fontWeight = FontWeight.Bold
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 14.sp
                                             )
                                         )
                                     }
@@ -315,8 +373,190 @@ fun AuthScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
+                // Bottom Gold-Crown Hairline Divider
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, HirayaChampagneGold.copy(alpha = 0.8f))
+                                )
+                            )
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Canvas(modifier = Modifier.size(18.dp)) {
+                        val w = size.width
+                        val h = size.height
+                        val crown = Path().apply {
+                            moveTo(w * 0.12f, h * 0.30f)
+                            lineTo(w * 0.32f, h * 0.56f)
+                            lineTo(w * 0.50f, h * 0.16f)
+                            lineTo(w * 0.68f, h * 0.56f)
+                            lineTo(w * 0.88f, h * 0.30f)
+                            lineTo(w * 0.78f, h * 0.78f)
+                            lineTo(w * 0.22f, h * 0.78f)
+                            close()
+                        }
+                        drawPath(path = crown, color = HirayaChampagneGold)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(64.dp)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(HirayaChampagneGold.copy(alpha = 0.8f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthAmbientBackground() {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Subtle ambient radial glows matching Web #161423 stage
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to HirayaVoid,
+                        0.48f to Color(0xFF1C182D),
+                        1.0f to HirayaVoid
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF8B5CF6).copy(alpha = 0.18f), Color.Transparent),
+                        center = Offset(540f, 360f),
+                        radius = 780f
+                    )
+                )
+        )
+
+        // Bottom Flowing Purple Energy Waves matching Web authWaveGlow1 & authWaveGlow2
+        Canvas(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(180.dp)
+        ) {
+            val w = size.width
+            val h = size.height
+
+            val fillWave = Path().apply {
+                moveTo(0f, h * 0.63f)
+                cubicTo(w * 0.23f, h * 0.36f, w * 0.43f, h * 0.86f, w * 0.70f, h * 0.54f)
+                cubicTo(w * 0.85f, h * 0.35f, w * 0.93f, h * 0.52f, w, h * 0.42f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                path = fillWave,
+                color = Color(0xFF6D28D9).copy(alpha = 0.20f)
+            )
+
+            val strokeWave1 = Path().apply {
+                moveTo(0f, h * 0.63f)
+                cubicTo(w * 0.23f, h * 0.36f, w * 0.43f, h * 0.86f, w * 0.70f, h * 0.54f)
+                cubicTo(w * 0.85f, h * 0.35f, w * 0.93f, h * 0.52f, w, h * 0.42f)
+            }
+            drawPath(
+                path = strokeWave1,
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF6D28D9).copy(alpha = 0f),
+                        Color(0xFFE879F9).copy(alpha = 0.55f),
+                        Color(0xFF7C3AED).copy(alpha = 0f)
+                    )
+                ),
+                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            val strokeWave2 = Path().apply {
+                moveTo(0f, h * 0.79f)
+                cubicTo(w * 0.27f, h * 0.60f, w * 0.52f, h * 0.94f, w * 0.77f, h * 0.67f)
+                cubicTo(w * 0.88f, h * 0.56f, w * 0.95f, h * 0.65f, w, h * 0.60f)
+            }
+            drawPath(
+                path = strokeWave2,
+                brush = Brush.horizontalGradient(
+                    listOf(
+                        Color(0xFF9333EA).copy(alpha = 0f),
+                        Color(0xFFA855F7).copy(alpha = 0.42f),
+                        Color(0xFFC026D3).copy(alpha = 0f)
+                    )
+                ),
+                style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
+            )
+        }
+    }
+}
+
+@Composable
+private fun HirayaCrownBadge() {
+    Box(
+        modifier = Modifier
+            .size(54.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF2B0C59).copy(alpha = 0.96f),
+                        Color(0xFF12042A).copy(alpha = 0.96f)
+                    )
+                )
+            )
+            .border(
+                width = 1.5.dp,
+                color = Color(0xFFF0ABFC).copy(alpha = 0.80f),
+                shape = RoundedCornerShape(16.dp)
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(30.dp, 26.dp)) {
+            val sx = size.width / 36f
+            val sy = size.height / 30f
+            val crownPath = Path().apply {
+                moveTo(4.5f * sx, 9f * sy)
+                lineTo(11.5f * sx, 16f * sy)
+                lineTo(18f * sx, 6f * sy)
+                lineTo(24.5f * sx, 16f * sy)
+                lineTo(31.5f * sx, 9f * sy)
+                lineTo(28f * sx, 22f * sy)
+                lineTo(8f * sx, 22f * sy)
+                close()
+            }
+            drawPath(
+                path = crownPath,
+                color = HirayaGoldLight,
+                style = Stroke(width = 2.2.dp.toPx(), join = StrokeJoin.Round)
+            )
+            drawLine(
+                color = HirayaGoldLight,
+                start = Offset(8.5f * sx, 25.5f * sy),
+                end = Offset(27.5f * sx, 25.5f * sy),
+                strokeWidth = 2.2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
         }
     }
 }
@@ -356,9 +596,6 @@ fun CompleteProfileScreen(
 
     var displayName by remember { mutableStateOf(defaultName) }
     var username by remember { mutableStateOf(defaultUser) }
-    var bigoId by remember { mutableStateOf("") }
-    var bio by remember { mutableStateOf("Official HIRAYA community member.") }
-    var city by remember { mutableStateOf("Metro Manila") }
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -367,157 +604,328 @@ fun CompleteProfileScreen(
         if (uri != null) avatarUri = uri
     }
 
-    val scroll = rememberScrollState()
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedContainerColor = Color(0xFF0D0521),
+        unfocusedContainerColor = Color(0xFF0D0521),
+        focusedBorderColor = Color(0xFF8B5CF6),
+        unfocusedBorderColor = Color(0xFF7C3AED).copy(alpha = 0.45f),
+        focusedTextColor = Color(0xFFF8F5FF),
+        unfocusedTextColor = Color(0xFFF8F5FF),
+        cursorColor = HirayaChampagneGold,
+        focusedPlaceholderColor = HirayaTextSecondary.copy(alpha = 0.6f),
+        unfocusedPlaceholderColor = HirayaTextSecondary.copy(alpha = 0.6f)
+    )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(HirayaVoid)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
-            .verticalScroll(scroll)
-            .padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            color = HirayaSurface,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 448.dp)
         ) {
-            HirayaLogoWordmark(fontSizeSp = 20)
-            OutlinedButton(
-                onClick = onSignOut,
-                border = BorderStroke(1.dp, HirayaBorder),
-                modifier = Modifier.testTag("onboarding_sign_out_button")
-            ) {
-                Text("Switch Account")
-            }
-        }
+            Box(modifier = Modifier.fillMaxWidth()) {
+                NeonCorners(
+                    goldTone = true,
+                    modifier = Modifier.matchParentSize()
+                )
 
-        Column(
-            modifier = Modifier.widthIn(max = 520.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text("Complete Your HIRAYA Profile", style = MaterialTheme.typography.headlineMedium)
-            Text(
-                text = "Signed in as ${firebaseUser.email ?: "Google User"}",
-                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
-            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(22.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    // Header + Top-Right Sign Out Pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "HIRAYA · COMPLETE PROFILE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = HirayaVioletSoft,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.8.sp
+                                )
+                            )
+                            Text(
+                                text = "Finish Your HIRAYA Account",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    brush = Brush.verticalGradient(
+                                        0.0f to Color(0xFFFFF7D6),
+                                        0.35f to Color(0xFFF9DF8B),
+                                        0.70f to HirayaChampagneGold,
+                                        1.0f to HirayaGoldDeep
+                                    )
+                                )
+                            )
+                            Text(
+                                text = firebaseUser.email ?: "Google User",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color(0xFFB9A9DA),
+                                    fontSize = 12.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-            StatusBanner(statusMessage, statusIsError, onDismissBanner)
+                        Surface(
+                            onClick = onSignOut,
+                            color = Color(0xFF1C0A3D),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("onboarding_sign_out_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                    contentDescription = "Sign Out",
+                                    tint = Color(0xFFFECACA),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Sign Out",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        color = Color(0xFFFECACA),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
 
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .size(98.dp)
-                    .clip(CircleShape)
-                    .background(HirayaSurface)
-                    .border(2.dp, HirayaGold, CircleShape)
-                    .clickable {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    StatusBanner(statusMessage, statusIsError, onDismissBanner)
+
+                    // Compact Avatar Picker Row
+                    Surface(
+                        color = Color(0xFF100626),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color(0xFF3B1E6E)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                photoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                            .testTag("onboarding_pick_avatar")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1A0B3B))
+                                    .border(1.dp, Color(0xFFD4AF37).copy(alpha = 0.50f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (avatarUri != null) {
+                                    AsyncImage(
+                                        model = avatarUri,
+                                        contentDescription = "Avatar preview",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoCamera,
+                                        contentDescription = "Upload profile avatar",
+                                        tint = HirayaChampagneGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (avatarUri != null) {
+                                    "Change Profile Photo"
+                                } else {
+                                    "Add Profile Photo (Optional)"
+                                },
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = HirayaChampagneGold,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 12.5.sp
+                                )
+                            )
+                        }
+                    }
+
+                    // Display Name *
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = "Display Name *",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = Color(0xFFDDD3F3),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = { displayName = it },
+                            placeholder = { Text("Your HIRAYA Display Name", fontSize = 13.sp) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = Color(0xFFD4AF37),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_display_name")
                         )
                     }
-                    .testTag("onboarding_pick_avatar"),
-                contentAlignment = Alignment.Center
-            ) {
-                if (avatarUri != null) {
-                    AsyncImage(
-                        model = avatarUri,
-                        contentDescription = "Selected profile picture",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.AddAPhoto, contentDescription = "Upload photo", tint = HirayaGold)
-                        Text("Avatar", style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary))
-                    }
-                }
-            }
 
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text("Display Name") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_display_name")
-            )
-
-            OutlinedTextField(
-                value = username,
-                onValueChange = { username = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' } },
-                label = { Text("@username (unique)") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_username")
-            )
-
-            OutlinedTextField(
-                value = bigoId,
-                onValueChange = { bigoId = it },
-                label = { Text("HIRAYA / Host ID (optional)") },
-                placeholder = { Text("Auto-generated if left blank") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_bigo_id")
-            )
-
-            OutlinedTextField(
-                value = bio,
-                onValueChange = { bio = it },
-                label = { Text("Bio / Intro") },
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Text("Home City", style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextSecondary))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                HirayaCatalogs.PH_CITIES.take(3).forEach { c ->
-                    val selected = city == c
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clickable { city = c },
-                        color = if (selected) HirayaViolet else HirayaSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (selected) HirayaGold else HirayaBorder)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = c,
-                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextPrimary),
-                                maxLines = 1
+                    // Custom Username * + Auto-generated User ID helper
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(
+                            text = "Custom Username *",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = Color(0xFFDDD3F3),
+                                fontWeight = FontWeight.SemiBold
                             )
+                        )
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { input ->
+                                username = input.lowercase().filter { c ->
+                                    c.isLetterOrDigit() || c == '_' || c == '.'
+                                }
+                            },
+                            placeholder = { Text("e.g. queen_miyu", fontSize = 13.sp) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("onboarding_username")
+                        )
+                        Text(
+                            text = "Your unique User ID will be generated automatically (numbers only).",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = HirayaVioletSoft,
+                                fontSize = 11.sp
+                            )
+                        )
+                    }
+
+                    // Complete & Enter HIRAYA CTA Pill
+                    Button(
+                        onClick = {
+                            onSubmitProfile(
+                                displayName,
+                                username,
+                                "",
+                                avatarUri,
+                                "Official HIRAYA community member.",
+                                "Philippines",
+                                "Metro Manila"
+                            )
+                        },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent
+                        ),
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_submit_button")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .background(
+                                    brush = Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF8B5CF6),
+                                            Color(0xFF6D28D9),
+                                            Color(0xFF5B21B6)
+                                        )
+                                    ),
+                                    shape = RoundedCornerShape(999.dp)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = HirayaChampagneGold.copy(alpha = 0.42f),
+                                    shape = RoundedCornerShape(999.dp)
+                                )
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isBusy) "Creating Profile..." else "Complete & Enter HIRAYA",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             }
-
-            Spacer(Modifier.height(6.dp))
-
-            StatusBanner(statusMessage, statusIsError, onDismissBanner)
-
-            HirayaGradientButton(
-                text = "Enter HIRAYA",
-                isLoading = isBusy,
-                onClick = {
-                    onSubmitProfile(displayName, username, bigoId, avatarUri, bio, "Philippines", city)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_submit_button")
-            )
         }
     }
 }

@@ -4,6 +4,7 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -11,13 +12,20 @@ import com.example.R
 val PlayfairDisplayFamily = FontFamily(
     Font(R.font.playfair_display, FontWeight.Normal),
     Font(R.font.playfair_display, FontWeight.SemiBold),
-    Font(R.font.playfair_display, FontWeight.Bold)
+    Font(R.font.playfair_display, FontWeight.Bold),
+    Font(R.font.playfair_display, FontWeight.Bold, FontStyle.Italic),
+    Font(R.font.playfair_display, FontWeight.Black, FontStyle.Italic)
 )
 
 val CinzelFamily = FontFamily(
     Font(R.font.cinzel, FontWeight.Normal),
     Font(R.font.cinzel, FontWeight.SemiBold),
     Font(R.font.cinzel, FontWeight.Bold)
+)
+
+val CaveatFamily = FontFamily(
+    Font(R.font.caveat, FontWeight.Normal),
+    Font(R.font.caveat, FontWeight.Bold)
 )
 
 val PlusJakartaFamily = FontFamily(
@@ -39,16 +47,16 @@ val HirayaTypography = Typography(
         fontWeight = FontWeight.Bold,
         fontSize = 32.sp,
         lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
+        letterSpacing = (-0.3).sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = PlayfairDisplayFamily,
+        fontFamily = CinzelFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 30.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = PlusJakartaFamily,
+        fontFamily = CinzelFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 20.sp,
         lineHeight = 26.sp

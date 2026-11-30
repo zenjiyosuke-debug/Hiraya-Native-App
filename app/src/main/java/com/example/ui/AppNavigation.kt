@@ -5,7 +5,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,21 +15,27 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -35,13 +43,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.model.DiscoveryTab
 import com.example.data.model.LiveRoomType
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
 import com.example.data.repository.AccountStreamState
+import androidx.compose.ui.graphics.Color
 import com.example.ui.components.GiftPickerSheet
 import com.example.ui.components.HirayaBottomNavBar
 import com.example.ui.components.HirayaGradientButton
+import com.example.ui.components.HirayaLogoWordmark
 import com.example.ui.components.HirayaMainTab
 import com.example.ui.components.HirayaNavRail
 import com.example.ui.components.HirayaTopBar
@@ -66,6 +77,7 @@ import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVoid
@@ -109,10 +121,29 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(HirayaVoid),
+                    .background(HirayaVoid)
+                    .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = HirayaViolet)
+                Surface(
+                    color = HirayaSurface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    shadowElevation = 12.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HirayaLogoWordmark(fontSizeSp = 28, vibrantCompact = true)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = HirayaViolet
+                        )
+                    }
+                }
             }
         }
 
@@ -298,9 +329,18 @@ private fun AuthenticatedAppShell(
             composable<HomeRoute> {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 600.dp
+                    val isDiscoveryHome = activeTab == HirayaMainTab.LIVE
+                    val isFeedFullscreen = activeTab == HirayaMainTab.FEED
+                    val isFeaturedDiscoveryMode = isDiscoveryHome && discoveryTab == DiscoveryTab.FEATURED
+                    val hasActivePartyRoom = remember(liveRooms) {
+                        liveRooms.any { it.typeEnum.isParty || it.maxSeats > 0 }
+                    }
+                    val density = LocalDensity.current
+                    var topChromeHeightPx by remember { mutableIntStateOf(0) }
+                    val topChromeHeightDp = with(density) { topChromeHeightPx.toDp() }
 
                     Row(modifier = Modifier.fillMaxSize()) {
-                        if (useRail) {
+                        if (useRail && !isFeedFullscreen) {
                             HirayaNavRail(
                                 activeTab = activeTab,
                                 unreadChatsCount = unreadChats,
@@ -310,39 +350,14 @@ private fun AuthenticatedAppShell(
 
                         Scaffold(
                             containerColor = HirayaVoid,
-                            topBar = {
-                                Column {
-                                    HirayaTopBar(
-                                        diamonds = wallet.diamondBalance,
-                                        unreadNotifications = unreadNotifications,
-                                        onOpenSearch = { showSearch = true },
-                                        onOpenNotifications = { showNotifications = true },
-                                        onOpenWallet = { navController.navigate(WalletRoute) }
-                                    )
-                                    StatusBanner(
-                                        message = statusMessage,
-                                        isError = statusIsError,
-                                        onDismiss = viewModel::clearBanner,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                    )
-                                    if (minimizedRoom != null) {
-                                        MinimizedRoomPipBar(
-                                            room = minimizedRoom,
-                                            onRestore = {
-                                                viewModel.restoreMinimizedRoom()
-                                                navController.navigate(LiveStageRoute(minimizedRoom.id))
-                                            },
-                                            onClose = viewModel::leaveActiveOrMinimizedRoom
-                                        )
-                                    }
-                                }
-                            },
                             bottomBar = {
-                                if (!useRail) {
+                                if (!useRail && !isFeedFullscreen) {
                                     HirayaBottomNavBar(
                                         activeTab = activeTab,
                                         unreadChatsCount = unreadChats,
-                                        onSelectTab = viewModel::selectTab
+                                        onSelectTab = viewModel::selectTab,
+                                        isFeaturedMode = isFeaturedDiscoveryMode,
+                                        hasActiveLiveRoom = hasActivePartyRoom
                                     )
                                 }
                             }
@@ -350,7 +365,7 @@ private fun AuthenticatedAppShell(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(innerPadding)
+                                    .padding(bottom = innerPadding.calculateBottomPadding())
                             ) {
                                 when (activeTab) {
                                     HirayaMainTab.LIVE -> DiscoveryHomeScreen(
@@ -376,19 +391,27 @@ private fun AuthenticatedAppShell(
                                         onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
                                         onOpenMemberProfile = { inspectedMember = it },
                                         onOpenEvents = { navController.navigate(EventsRoute) },
-                                        onOpenFamilyDirectory = { navController.navigate(FamilyRoute) }
+                                        onOpenFamilyDirectory = { navController.navigate(FamilyRoute) },
+                                        showInlineTabs = useRail,
+                                        nonFeaturedTopPadding = topChromeHeightDp
                                     )
 
-                                    HirayaMainTab.PARTY -> PartyRoomsScreen(
-                                        liveRooms = liveRooms,
-                                        onEnterRoom = { room ->
-                                            viewModel.enterRoom(room.id)
-                                            navController.navigate(LiveStageRoute(room.id))
-                                        },
-                                        onStartPartyRoom = { t ->
-                                            navController.navigate(LiveSetupRoute(t.value))
-                                        }
-                                    )
+                                    HirayaMainTab.PARTY -> Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = topChromeHeightDp)
+                                    ) {
+                                        PartyRoomsScreen(
+                                            liveRooms = liveRooms,
+                                            onEnterRoom = { room ->
+                                                viewModel.enterRoom(room.id)
+                                                navController.navigate(LiveStageRoute(room.id))
+                                            },
+                                            onStartPartyRoom = { t ->
+                                                navController.navigate(LiveSetupRoute(t.value))
+                                            }
+                                        )
+                                    }
 
                                     HirayaMainTab.FEED -> MediaFeedScreen(
                                         account = account,
@@ -409,43 +432,101 @@ private fun AuthenticatedAppShell(
                                                 post.authorDisplayName,
                                                 "post" to post.id
                                             )
-                                        }
-                                    )
-
-                                    HirayaMainTab.CHATS -> ChatsScreen(
-                                        account = account,
-                                        groupMessages = groupMessages,
-                                        conversations = conversations,
-                                        selectedConversationId = selectedConversationId,
-                                        directMessages = directMessages,
-                                        members = members,
-                                        isBusy = isBusy,
-                                        onSendGroupMessage = viewModel::sendGroupMessage,
-                                        onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
-                                        onSelectConversation = viewModel::selectConversation,
-                                        onOpenConversationWithMember = viewModel::openConversationWithMember,
-                                        onSendDirectMessage = viewModel::sendDirectMessage
-                                    )
-
-                                    HirayaMainTab.ME -> ProfileScreen(
-                                        account = account,
-                                        wallet = wallet,
-                                        follows = follows,
-                                        myPosts = mediaPosts.filter { it.authorUid == account.uid },
-                                        myRooms = liveRooms.filter { it.hostUid == account.uid },
-                                        myGifts = giftTransactions.filter {
-                                            it.receiverUid == account.uid || it.senderUid == account.uid
                                         },
-                                        onOpenWallet = { navController.navigate(WalletRoute) },
-                                        onOpenEvents = { navController.navigate(EventsRoute) },
-                                        onOpenFamily = { navController.navigate(FamilyRoute) },
-                                        onOpenSettings = { navController.navigate(SettingsRoute) },
-                                        onOpenAdmin = { navController.navigate(AdminRoute) },
-                                        onEnterRoom = { room ->
-                                            viewModel.enterRoom(room.id)
-                                            navController.navigate(LiveStageRoute(room.id))
-                                        }
+                                        onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) }
                                     )
+
+                                    HirayaMainTab.CHATS -> Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = topChromeHeightDp)
+                                    ) {
+                                        ChatsScreen(
+                                            account = account,
+                                            groupMessages = groupMessages,
+                                            conversations = conversations,
+                                            selectedConversationId = selectedConversationId,
+                                            directMessages = directMessages,
+                                            members = members,
+                                            isBusy = isBusy,
+                                            onSendGroupMessage = viewModel::sendGroupMessage,
+                                            onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
+                                            onSelectConversation = viewModel::selectConversation,
+                                            onOpenConversationWithMember = viewModel::openConversationWithMember,
+                                            onSendDirectMessage = viewModel::sendDirectMessage
+                                        )
+                                    }
+
+                                    HirayaMainTab.ME -> Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(top = topChromeHeightDp)
+                                    ) {
+                                        ProfileScreen(
+                                            account = account,
+                                            wallet = wallet,
+                                            follows = follows,
+                                            myPosts = mediaPosts.filter { it.authorUid == account.uid },
+                                            myRooms = liveRooms.filter { it.hostUid == account.uid },
+                                            myGifts = giftTransactions.filter {
+                                                it.receiverUid == account.uid || it.senderUid == account.uid
+                                            },
+                                            onOpenWallet = { navController.navigate(WalletRoute) },
+                                            onOpenEvents = { navController.navigate(EventsRoute) },
+                                            onOpenFamily = { navController.navigate(FamilyRoute) },
+                                            onOpenSettings = { navController.navigate(SettingsRoute) },
+                                            onOpenAdmin = { navController.navigate(AdminRoute) },
+                                            onEnterRoom = { room ->
+                                                viewModel.enterRoom(room.id)
+                                                navController.navigate(LiveStageRoute(room.id))
+                                            }
+                                        )
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .fillMaxWidth()
+                                        .onSizeChanged {
+                                            if (!isFeedFullscreen) topChromeHeightPx = it.height
+                                        }
+                                ) {
+                                    if (!isFeedFullscreen) {
+                                        HirayaTopBar(
+                                            diamonds = wallet.diamondBalance,
+                                            unreadNotifications = unreadNotifications,
+                                            onOpenSearch = { showSearch = true },
+                                            onOpenNotifications = { showNotifications = true },
+                                            onOpenWallet = { navController.navigate(WalletRoute) },
+                                            isDiscoveryHome = isDiscoveryHome,
+                                            isFeaturedMode = isFeaturedDiscoveryMode,
+                                            useRail = useRail,
+                                            activeDiscoveryTab = discoveryTab,
+                                            onSelectDiscoveryTab = viewModel::selectDiscoveryTab
+                                        )
+                                    }
+                                    StatusBanner(
+                                        message = statusMessage,
+                                        isError = statusIsError,
+                                        onDismiss = viewModel::clearBanner,
+                                        modifier = Modifier.padding(
+                                            start = 12.dp,
+                                            end = 12.dp,
+                                            top = if (isFeedFullscreen) 58.dp else 4.dp,
+                                            bottom = 4.dp
+                                        )
+                                    )
+                                    if (minimizedRoom != null && !isFeedFullscreen) {
+                                        MinimizedRoomPipBar(
+                                            room = minimizedRoom,
+                                            onRestore = {
+                                                viewModel.restoreMinimizedRoom()
+                                                navController.navigate(LiveStageRoute(minimizedRoom.id))
+                                            },
+                                            onClose = viewModel::leaveActiveOrMinimizedRoom
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -460,6 +541,7 @@ private fun AuthenticatedAppShell(
                     account = account,
                     initialRoomType = initialType,
                     isBusy = isBusy,
+                    events = events,
                     onBack = { navController.popBackStack() },
                     onGoLive = { title, type, maxSeats, access, category, coverUri, setup ->
                         viewModel.createLiveRoom(
@@ -551,7 +633,16 @@ private fun AuthenticatedAppShell(
                         onRespondPk = viewModel::respondToPkBattle,
                         onEndPk = viewModel::endPkBattle,
                         onOpenRecharge = { navController.navigate(WalletRoute) },
-                        onRecordWatchMinute = viewModel::recordRoomWatchMinute
+                        onRecordWatchMinute = viewModel::recordRoomWatchMinute,
+                        members = members,
+                        giftTransactions = giftTransactions,
+                        events = events,
+                        onNavigateToRoom = { target ->
+                            viewModel.enterRoom(target.id)
+                            navController.navigate(LiveStageRoute(target.id)) {
+                                popUpTo(LiveStageRoute(room.id)) { inclusive = true }
+                            }
+                        }
                     )
                 }
             }

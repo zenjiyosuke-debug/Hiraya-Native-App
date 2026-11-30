@@ -3,6 +3,8 @@ package com.example.data.repository
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.MutableContextWrapper
+import android.util.Base64
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -47,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.SecureRandom
 import kotlin.random.Random
 
 sealed interface AuthResult {
@@ -170,30 +173,42 @@ class AuthRepository(
     }
 
     suspend fun signInWithGoogleInteractive(activityContext: Context): AuthResult {
+        val activity = activityContext.findActivity()
         return try {
             val serverClientId = context.getString(R.string.default_web_client_id)
-            val promptContext = activityContext.findActivity() ?: activityContext
+            if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                Log.e(
+                    DIAG_TAG,
+                    "[Stage 1] Invalid Activity for CredentialManager: activity=$activity, finishing=${activity?.isFinishing}, destroyed=${activity?.isDestroyed}"
+                )
+                return AuthResult.Error("Cannot start Google Sign-In because the screen is no longer active. Please try again.")
+            }
+            val wrappedContext = MutableContextWrapper(activity)
+            val activeCredentialManager = CredentialManager.create(wrappedContext)
+            val nonce = generateSecureNonce()
             Log.i(
                 DIAG_TAG,
-                "[Stage 1] Starting interactive Google Sign-In: promptContext=${promptContext.javaClass.name}, isActivity=${promptContext is Activity}, webClientIdConfigured=${serverClientId.isNotBlank()}, webClientIdLength=${serverClientId.length}"
+                "[Stage 1] Starting interactive Google Sign-In: activity=${activity.javaClass.name}, finishing=${activity.isFinishing}, destroyed=${activity.isDestroyed}, webClientIdConfigured=${serverClientId.isNotBlank()}, webClientIdLength=${serverClientId.length}"
             )
-            val googleOption = GetSignInWithGoogleOption.Builder(serverClientId).build()
+            val googleOption = GetSignInWithGoogleOption.Builder(serverClientId)
+                .setNonce(nonce)
+                .build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
                 .build()
-            val result = credentialManager.getCredential(
-                context = promptContext,
+            val result = activeCredentialManager.getCredential(
+                context = wrappedContext,
                 request = request
             )
             Log.i(
                 DIAG_TAG,
-                "[Stage 1] Google account selection returned credential: class=${result.credential.javaClass.name}, type=${result.credential.type}"
+                "[Stage 1] Google account selection returned credential: class=${result.credential.javaClass.name}, type=${result.credential.type}, activityFinishing=${activity.isFinishing}, activityDestroyed=${activity.isDestroyed}"
             )
             handleGoogleCredential(result.credential)
         } catch (e: GetCredentialCancellationException) {
             Log.e(
                 DIAG_TAG,
-                "[Stage 1] GetCredentialCancellationException: class=${e.javaClass.name}, type=${e.type}, errorMessage=${e.errorMessage}, msg=${e.message}",
+                "[Stage 1] GetCredentialCancellationException: class=${e.javaClass.name}, type=${e.type}, errorMessage=${e.errorMessage}, msg=${e.message}, activityFinishing=${activity?.isFinishing}, activityDestroyed=${activity?.isDestroyed}",
                 e
             )
             AuthResult.Cancelled(
@@ -237,23 +252,30 @@ class AuthRepository(
             Log.d(DIAG_TAG, "[Stage 1-Silent] Skipping silent sign-in; FirebaseAuth.currentUser already present (uid=${existingUser.uid})")
             return null
         }
+        val activity = activityContext.findActivity()
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            Log.d(DIAG_TAG, "[Stage 1-Silent] Skipping silent sign-in; Activity unavailable or finishing")
+            return null
+        }
         return try {
             val serverClientId = context.getString(R.string.default_web_client_id)
-            val promptContext = activityContext.findActivity() ?: activityContext
+            val wrappedContext = MutableContextWrapper(activity)
+            val activeCredentialManager = CredentialManager.create(wrappedContext)
             Log.d(
                 DIAG_TAG,
-                "[Stage 1-Silent] Attempting silent Google Sign-In: promptContext=${promptContext.javaClass.name}, webClientIdConfigured=${serverClientId.isNotBlank()}"
+                "[Stage 1-Silent] Attempting silent Google Sign-In: activity=${activity.javaClass.name}, webClientIdConfigured=${serverClientId.isNotBlank()}"
             )
             val option = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(true)
                 .setServerClientId(serverClientId)
+                .setNonce(generateSecureNonce())
                 .setAutoSelectEnabled(true)
                 .build()
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(option)
                 .build()
-            val result = credentialManager.getCredential(
-                context = promptContext,
+            val result = activeCredentialManager.getCredential(
+                context = wrappedContext,
                 request = request
             )
             Log.i(
@@ -828,6 +850,12 @@ class AuthRepository(
             updatedAt = data["updatedAt"] as? Timestamp,
             lastActive = data["lastActive"] as? Timestamp
         )
+    }
+
+    private fun generateSecureNonce(): String {
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        return Base64.encodeToString(bytes, Base64.NO_WRAP or Base64.URL_SAFE or Base64.NO_PADDING)
     }
 
     private tailrec fun Context.findActivity(): Activity? = when (this) {

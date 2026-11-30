@@ -28,18 +28,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddComment
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Reply
-import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,12 +55,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.core.TimeUtils
 import com.example.data.model.Conversation
@@ -69,10 +74,13 @@ import com.example.data.model.UserAccount
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
-import com.example.ui.theme.HirayaLiveRed
+import com.example.ui.theme.HirayaInnerPanel
+import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaSurfaceElevated
@@ -103,37 +111,168 @@ fun ChatsScreen(
         if (!selectedConversationId.isNullOrBlank()) mode = 1
     }
 
+    val onlineCount = remember(members) { members.count { it.isOnline } }
+    val unreadDmCount = remember(conversations, account.uid) {
+        conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(HirayaVoid)
             .imePadding()
     ) {
-        Row(
+        // Unified Messenger Header Card matching Web UnifiedChatsSection
+        Surface(
+            color = HirayaSurface,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+            shadowElevation = 6.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            listOf("Family Group Chat", "Direct Messages").forEachIndexed { idx, label ->
-                val selected = mode == idx
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(42.dp)
-                        .clickable { mode = idx }
-                        .testTag("chats_tab_$idx"),
-                    color = if (selected) HirayaViolet else HirayaSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, if (selected) HirayaGold else HirayaBorder)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                color = if (selected) Color.White else HirayaTextSecondary
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(HirayaViolet, Color(0xFFDB2777), HirayaAmber)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Forum,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
                             )
-                        )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "HIRAYA Messages",
+                                style = TextStyle(
+                                    brush = Brush.horizontalGradient(
+                                        listOf(Color(0xFFFFF7D6), Color(0xFFFDE047), HirayaMagenta)
+                                    ),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 14.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Group,
+                                    contentDescription = null,
+                                    tint = HirayaEmerald,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "$onlineCount online now",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = HirayaEmerald,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.sp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Capsule Pill Switcher: Group Chat | Direct Messages
+                Surface(
+                    color = HirayaVoid,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val tabs = listOf("Group Chat", "Direct Messages")
+                        tabs.forEachIndexed { idx, label ->
+                            val selected = mode == idx
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.background(
+                                                Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                            )
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                                    .clickable { mode = idx }
+                                    .padding(vertical = 8.dp, horizontal = 10.dp)
+                                    .testTag("chats_tab_$idx"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (idx == 0) Icons.Rounded.Forum else Icons.AutoMirrored.Rounded.Send,
+                                        contentDescription = null,
+                                        tint = if (selected) Color.White else HirayaTextSecondary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = if (selected) Color.White else HirayaTextSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (idx == 1 && unreadDmCount > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(HirayaMagenta)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (unreadDmCount > 99) "99+" else unreadDmCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color.White,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -193,7 +332,7 @@ private fun GroupChatPanel(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(14.dp, 8.dp, 14.dp, 12.dp),
+            contentPadding = PaddingValues(12.dp, 6.dp, 12.dp, 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(messages, key = { it.id }) { msg ->
@@ -202,7 +341,10 @@ private fun GroupChatPanel(
                 Surface(
                     color = if (isMine) Color(0xFF281948) else HirayaSurface,
                     shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(1.dp, if (isMine) HirayaViolet.copy(0.6f) else HirayaBorder),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isMine) HirayaViolet.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -214,7 +356,7 @@ private fun GroupChatPanel(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             HirayaAvatar(msg.senderAvatar, msg.senderDisplayName, size = 32.dp, role = msg.senderRole)
-                            Text(msg.senderDisplayName, style = MaterialTheme.typography.titleSmall)
+                            Text(msg.senderDisplayName, style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
                             RoleBadge(msg.senderRole)
                             Spacer(Modifier.weight(1f))
                             Text(TimeUtils.formatRelativeTime(msg.createdAt), style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextMuted))
@@ -232,7 +374,7 @@ private fun GroupChatPanel(
 
                         if (msg.replyToSender.isNotBlank()) {
                             Surface(
-                                color = HirayaVoid.copy(0.65f),
+                                color = HirayaInnerPanel,
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
@@ -309,7 +451,10 @@ private fun GroupChatPanel(
             }
         }
 
-        Surface(color = HirayaObsidian, border = BorderStroke(0.5.dp, HirayaBorder)) {
+        Surface(
+            color = HirayaObsidian,
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -320,16 +465,34 @@ private fun GroupChatPanel(
                 IconButton(
                     onClick = {
                         picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
+                    },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(HirayaSurface)
                 ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = HirayaGold)
+                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = HirayaGold, modifier = Modifier.size(20.dp))
                 }
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it },
-                    placeholder = { Text(if (account.isMuted) "You are muted" else "Message HIRAYA family...") },
+                    placeholder = {
+                        Text(
+                            if (account.isMuted) "You are muted" else "Message HIRAYA family...",
+                            color = HirayaTextMuted
+                        )
+                    },
                     enabled = !account.isMuted,
                     singleLine = true,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color(0xFF2B1F47),
+                        unfocusedContainerColor = HirayaInnerPanel,
+                        focusedBorderColor = HirayaViolet,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                        focusedTextColor = HirayaTextPrimary,
+                        unfocusedTextColor = HirayaTextPrimary
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("group_chat_input")
@@ -345,10 +508,13 @@ private fun GroupChatPanel(
                     enabled = !isBusy && !account.isMuted && (input.isNotBlank() || imageUri != null),
                     modifier = Modifier
                         .size(48.dp)
-                        .background(HirayaViolet, CircleShape)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                        )
                         .testTag("group_chat_send_button")
                 ) {
-                    Icon(Icons.Rounded.Send, contentDescription = "Send", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White)
                 }
             }
         }
@@ -403,7 +569,10 @@ private fun DirectMessagesPanel(
         }
 
         Column(modifier = modifier.fillMaxWidth()) {
-            Surface(color = HirayaSurface, border = BorderStroke(0.5.dp, HirayaBorder)) {
+            Surface(
+                color = HirayaSurface,
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -412,11 +581,11 @@ private fun DirectMessagesPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     IconButton(onClick = { onSelectConversation(null) }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to conversations")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to conversations", tint = Color.White)
                     }
                     HirayaAvatar(peerProfile.profilePicture, peerProfile.displayName, size = 38.dp, role = peerProfile.familyRole, isOnline = peerProfile.isOnline)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(peerProfile.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(peerProfile.displayName, style = MaterialTheme.typography.titleMedium.copy(color = Color.White))
                         Text("@${peerProfile.username}", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary))
                     }
                 }
@@ -439,11 +608,14 @@ private fun DirectMessagesPanel(
                         Surface(
                             color = if (mine) Color(0xFF331D58) else HirayaSurface,
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (mine) HirayaViolet.copy(0.6f) else HirayaBorder)
+                            border = BorderStroke(
+                                1.dp,
+                                if (mine) HirayaViolet.copy(0.6f) else Color.White.copy(alpha = 0.08f)
+                            )
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (m.text.isNotBlank()) {
-                                    Text(m.text, style = MaterialTheme.typography.bodyMedium)
+                                    Text(m.text, style = MaterialTheme.typography.bodyMedium.copy(color = Color.White))
                                 }
                                 if (m.imageUrl.isNotBlank()) {
                                     HirayaImage(
@@ -464,7 +636,10 @@ private fun DirectMessagesPanel(
                 }
             }
 
-            Surface(color = HirayaObsidian, border = BorderStroke(0.5.dp, HirayaBorder)) {
+            Surface(
+                color = HirayaObsidian,
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -472,16 +647,31 @@ private fun DirectMessagesPanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(onClick = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach photo", tint = HirayaGold)
+                    IconButton(
+                        onClick = {
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(HirayaSurface)
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach photo", tint = HirayaGold, modifier = Modifier.size(20.dp))
                     }
                     OutlinedTextField(
                         value = dmInput,
                         onValueChange = { dmInput = it },
-                        placeholder = { Text("Message ${peerProfile.displayName}...") },
+                        placeholder = { Text("Message ${peerProfile.displayName}...", color = HirayaTextMuted) },
                         singleLine = true,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = Color(0xFF2B1F47),
+                            unfocusedContainerColor = HirayaInnerPanel,
+                            focusedBorderColor = HirayaViolet,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
+                            focusedTextColor = HirayaTextPrimary,
+                            unfocusedTextColor = HirayaTextPrimary
+                        ),
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
@@ -494,23 +684,24 @@ private fun DirectMessagesPanel(
                         enabled = !isBusy && (dmInput.isNotBlank() || dmImage != null),
                         modifier = Modifier
                             .size(48.dp)
-                            .background(HirayaViolet, CircleShape)
+                            .clip(CircleShape)
+                            .background(Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta)))
                     ) {
-                        Icon(Icons.Rounded.Send, contentDescription = "Send DM", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send DM", tint = Color.White)
                     }
                 }
             }
         }
     } else {
-        Column(modifier = modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+        Column(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Conversations", style = MaterialTheme.typography.titleMedium)
+                Text("Conversations", style = MaterialTheme.typography.titleMedium.copy(color = Color.White))
                 TextButton(onClick = { showNewDmDialog = true }, modifier = Modifier.testTag("new_dm_button")) {
-                    Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.AddComment, contentDescription = null, modifier = Modifier.size(18.dp), tint = HirayaGold)
                     Spacer(Modifier.width(4.dp))
                     Text("New Message", color = HirayaGold)
                 }
@@ -522,11 +713,18 @@ private fun DirectMessagesPanel(
             ) {
                 if (conversations.isEmpty()) {
                     item {
-                        Text(
-                            "No direct messages yet. Tap New Message to chat with any HIRAYA member.",
-                            style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
-                            modifier = Modifier.padding(top = 20.dp)
-                        )
+                        Surface(
+                            color = HirayaSurface,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "No direct messages yet. Tap New Message to chat with any HIRAYA member.",
+                                style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
+                                modifier = Modifier.padding(18.dp)
+                            )
+                        }
                     }
                 } else {
                     items(conversations, key = { it.id }) { conv ->
@@ -539,7 +737,10 @@ private fun DirectMessagesPanel(
                                 .clickable { onSelectConversation(conv) },
                             color = HirayaSurface,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, if (unread > 0) HirayaGold else HirayaBorder)
+                            border = BorderStroke(
+                                1.dp,
+                                if (unread > 0) HirayaGold else Color.White.copy(alpha = 0.08f)
+                            )
                         ) {
                             Row(
                                 modifier = Modifier.padding(12.dp),
@@ -548,7 +749,7 @@ private fun DirectMessagesPanel(
                             ) {
                                 HirayaAvatar(profile?.avatar.orEmpty(), profile?.displayName ?: "Member", size = 46.dp, role = profile?.role ?: "Member")
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(profile?.displayName ?: "HIRAYA Member", style = MaterialTheme.typography.titleSmall)
+                                    Text(profile?.displayName ?: "HIRAYA Member", style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
                                     Text(
                                         conv.lastMessage,
                                         style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary),
@@ -557,8 +758,20 @@ private fun DirectMessagesPanel(
                                     )
                                 }
                                 if (unread > 0) {
-                                    Badge(containerColor = HirayaLiveRed) {
-                                        Text(unread.toString(), color = Color.White)
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(HirayaMagenta)
+                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            unread.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -574,7 +787,7 @@ private fun DirectMessagesPanel(
         AlertDialog(
             onDismissRequest = { showNewDmDialog = false },
             containerColor = HirayaObsidian,
-            title = { Text("Start Direct Message") },
+            title = { Text("Start Direct Message", color = Color.White) },
             text = {
                 LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(candidates, key = { it.uid }) { m ->
@@ -591,7 +804,7 @@ private fun DirectMessagesPanel(
                             Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 HirayaAvatar(m.profilePicture, m.displayName, size = 38.dp, role = m.familyRole, isOnline = m.isOnline)
                                 Column {
-                                    Text(m.displayName, style = MaterialTheme.typography.titleSmall)
+                                    Text(m.displayName, style = MaterialTheme.typography.titleSmall.copy(color = Color.White))
                                     Text("@${m.username}", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary))
                                 }
                             }
@@ -600,7 +813,7 @@ private fun DirectMessagesPanel(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showNewDmDialog = false }) { Text("Close") }
+                TextButton(onClick = { showNewDmDialog = false }) { Text("Close", color = HirayaGold) }
             }
         )
     }
