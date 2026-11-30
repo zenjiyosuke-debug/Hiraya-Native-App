@@ -50,6 +50,7 @@ import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.LiveBadge
@@ -88,13 +89,14 @@ fun AdminDashboardScreen(
     var annBody by remember { mutableStateOf("") }
     var annPinned by remember { mutableStateOf(true) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -108,7 +110,7 @@ fun AdminDashboardScreen(
 
         ScrollableTabRow(
             selectedTabIndex = tab,
-            containerColor = HirayaVoid,
+            containerColor = Color.Transparent,
             contentColor = HirayaGold,
             edgePadding = 12.dp,
             divider = {}
@@ -287,6 +289,7 @@ fun AdminDashboardScreen(
                 }
             }
         }
+    }
     }
 }
 

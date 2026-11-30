@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +27,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -39,8 +43,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.data.model.DiscoveryTab
@@ -56,6 +62,8 @@ import com.example.ui.components.HirayaLogoWordmark
 import com.example.ui.components.HirayaMainTab
 import com.example.ui.components.HirayaNavRail
 import com.example.ui.components.HirayaTopBar
+import com.example.ui.components.ImmersiveFullscreenController
+import com.example.ui.components.LocalImmersiveFullscreen
 import com.example.ui.components.MemberProfileBottomSheet
 import com.example.ui.components.MinimizedRoomPipBar
 import com.example.ui.components.NotificationCenterSheet
@@ -211,7 +219,15 @@ private fun AuthenticatedAppShell(
     viewModel: MainViewModel
 ) {
     val navController = rememberNavController()
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
+    val isImmersiveLiveRoute = remember(currentBackStackEntry, activeTab) {
+        val dest = currentBackStackEntry?.destination
+        dest?.hasRoute<LiveSetupRoute>() == true ||
+            dest?.hasRoute<LiveStageRoute>() == true ||
+            (dest?.hasRoute<HomeRoute>() == true && activeTab == HirayaMainTab.FEED)
+    }
+    ImmersiveFullscreenController(enabled = isImmersiveLiveRoute)
     val discoveryTab by viewModel.discoveryTab.collectAsStateWithLifecycle()
     val discoveryCategory by viewModel.discoveryCategory.collectAsStateWithLifecycle()
     val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
@@ -318,6 +334,7 @@ private fun AuthenticatedAppShell(
         else liveRooms.firstOrNull { it.id == minimizedRoomId }
     }
 
+    CompositionLocalProvider(LocalImmersiveFullscreen provides isImmersiveLiveRoute) {
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
@@ -813,5 +830,6 @@ private fun AuthenticatedAppShell(
                 viewModel.submitReport(uid, label, typePair.first, typePair.second, reason)
             }
         )
+    }
     }
 }

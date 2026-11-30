@@ -19,17 +19,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -101,6 +107,7 @@ import com.example.data.model.LiveRoomType
 import com.example.data.model.UserAccount
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaEmerald
@@ -185,7 +192,7 @@ fun LiveSetupStudioScreen(
     var accessMode by remember { mutableStateOf("public") }
     var seatJoinMode by remember { mutableStateOf("open") }
     var category by remember { mutableStateOf("Chat") }
-    var themeId by remember { mutableStateOf("twilight") }
+    var themeId by remember { mutableStateOf("hiraya_royal") }
     var micDecorId by remember { mutableStateOf("plus") }
     var voiceWaveId by remember { mutableStateOf("violet_pulse") }
     var selectedGame by remember { mutableStateOf(HirayaCatalogs.GAMES_LIST.first()) }
@@ -232,7 +239,7 @@ fun LiveSetupStudioScreen(
             coverUri,
             LiveRoomSetupConfig(
                 themeId = themeId,
-                backgroundId = "theme_$themeId",
+                backgroundId = HirayaCatalogs.LIVE_THEMES.firstOrNull { it.id == themeId }?.drawableKey ?: "home_bg",
                 multiGuestLayout = multiGuestLayout,
                 audioLayout = audioLayout,
                 micDecorId = micDecorId,
@@ -261,58 +268,40 @@ fun LiveSetupStudioScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E091A))) {
-        // 1. FULLSCREEN ADAPTIVE BACKGROUND STAGE
-        when (selectedType) {
-            LiveRoomType.STANDARD_LIVE, LiveRoomType.CAMERA -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF1A1030), Color(0xFF110A21), Color(0xFF0A0614))
-                            )
+        // 1. FULLSCREEN ADAPTIVE HIRAYA BACKGROUND STAGE
+        if (coverUri != null) {
+            AsyncImage(
+                model = coverUri,
+                contentDescription = "Stage backdrop",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            HirayaImage(
+                urlOrKey = themeId.ifBlank { "home_bg" },
+                contentDescription = "Stage backdrop",
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color(0xFF0E091A).copy(alpha = 0.45f),
+                            Color(0xFF0E091A).copy(alpha = 0.25f),
+                            Color(0xFF0A0614).copy(alpha = 0.78f)
                         )
-                )
-            }
-            LiveRoomType.GAME_LIVE -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color(0xFF1B1F30), Color(0xFF11131F), Color(0xFF090A12))
-                            )
-                        )
-                )
-            }
-            else -> {
-                if (coverUri != null) {
-                    AsyncImage(
-                        model = coverUri,
-                        contentDescription = "Stage backdrop",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
                     )
-                } else {
-                    HirayaImage(
-                        urlOrKey = themeId,
-                        contentDescription = "Stage backdrop",
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(0.4f), Color.Black.copy(0.2f), Color.Black.copy(0.75f))
-                            )
-                        )
                 )
-                if (effectId != "none") {
-                    StageEffectOverlayLayer(effectId = effectId, modifier = Modifier.fillMaxSize())
-                }
-            }
+        )
+        if (selectedType != LiveRoomType.STANDARD_LIVE &&
+            selectedType != LiveRoomType.CAMERA &&
+            selectedType != LiveRoomType.GAME_LIVE &&
+            effectId != "none"
+        ) {
+            StageEffectOverlayLayer(effectId = effectId, modifier = Modifier.fillMaxSize())
         }
 
         // Bottom vignette gradient
@@ -328,8 +317,13 @@ fun LiveSetupStudioScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+                    )
+                )
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(top = 6.dp, bottom = 4.dp)
         ) {
             // Top bar with mode indicator / close X
             Row(
@@ -346,9 +340,9 @@ fun LiveSetupStudioScreen(
                     modifier = Modifier.clickable { activeSheet = StudioToolSheet.SETTINGS }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Box(
                             modifier = Modifier
@@ -369,7 +363,7 @@ fun LiveSetupStudioScreen(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.42f))
                         .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
@@ -379,7 +373,7 @@ fun LiveSetupStudioScreen(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close Live Setup",
                         tint = Color.White,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1083,6 +1077,7 @@ fun LiveSetupStudioScreen(
             onDismissRequest = { activeSheet = null },
             containerColor = HirayaSurface
         ) {
+            SyncImmersiveDialogWindow()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2034,7 +2029,7 @@ private fun StudioToolbarItem(
                 imageVector = icon,
                 contentDescription = label,
                 tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(24.dp)
             )
             if (showDot) {
                 Box(

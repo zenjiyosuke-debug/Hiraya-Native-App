@@ -63,6 +63,7 @@ import com.example.data.model.MissionItem
 import com.example.data.model.RankingPeriod
 import com.example.data.model.UserAccount
 import com.example.data.model.UserMissionProgress
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.theme.HirayaAmber
@@ -102,13 +103,14 @@ fun EventsMissionsScreen(
     val weeklyStart = remember { TimeUtils.getWeeklyMissionStartMs() }
     val memberByUid = remember(members) { members.associateBy { it.uid } }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -751,5 +753,6 @@ fun EventsMissionsScreen(
                 }
             }
         }
+    }
     }
 }

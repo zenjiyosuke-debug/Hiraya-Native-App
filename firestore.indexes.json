@@ -50,6 +50,21 @@
       "fields": [
         { "fieldPath": "createdAtIso", "order": "DESCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "roomTaskRewardHistory",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "uid", "order": "ASCENDING" },
+        { "fieldPath": "claimedAtMs", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "roomTaskAuditLogs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "createdAtMs", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

@@ -96,6 +96,7 @@ import com.example.data.model.SocialLinks
 import com.example.data.model.UserAccount
 import com.example.data.model.UserWarning
 import com.example.data.model.WalletAccount
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
@@ -163,13 +164,13 @@ fun ProfileScreen(
         if (dt != null) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(dt) else "Member"
     }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
         // Main Web-Matched Profile Card
         item {
             Surface(
@@ -933,6 +934,7 @@ fun ProfileScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1118,14 +1120,15 @@ fun SettingsScreen(
         onTogglePushNotifications(granted)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .imePadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1241,6 +1244,7 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
     }
 }
 

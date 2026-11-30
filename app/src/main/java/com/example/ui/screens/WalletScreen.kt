@@ -76,6 +76,7 @@ import com.example.data.model.WalletAccount
 import com.example.data.model.WalletTransaction
 import com.example.data.model.WithdrawalRequest
 import com.example.ui.components.GoldButton
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaCardDark
 import com.example.ui.theme.HirayaCyan
@@ -149,13 +150,14 @@ fun WalletScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -713,5 +715,6 @@ fun WalletScreen(
                 }
             }
         }
+    }
     }
 }

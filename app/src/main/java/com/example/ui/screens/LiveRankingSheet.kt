@@ -57,6 +57,7 @@ import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
 import com.example.ui.components.HirayaAvatar
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaGold
@@ -215,6 +216,7 @@ fun LiveRankingBottomSheet(
         containerColor = HirayaSurface,
         dragHandle = null
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

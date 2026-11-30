@@ -13,10 +13,18 @@ import com.example.core.configureAppCheck
 import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.HirayaAppRoot
 import com.example.ui.MainViewModel
+import com.example.ui.components.applyImmersiveSystemBars
 import com.example.ui.theme.HirayaTheme
 
 class MainActivity : ComponentActivity() {
     private var mainViewModelRef: MainViewModel? = null
+    @Volatile
+    private var immersiveFullscreenLocked: Boolean = false
+
+    fun setImmersiveFullscreenLocked(locked: Boolean) {
+        immersiveFullscreenLocked = locked
+        applyImmersiveSystemBars(window, window.decorView, locked)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,6 +46,20 @@ class MainActivity : ComponentActivity() {
                 }
                 HirayaAppRoot(viewModel = mainViewModel)
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (immersiveFullscreenLocked) {
+            applyImmersiveSystemBars(window, window.decorView, true)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && immersiveFullscreenLocked) {
+            applyImmersiveSystemBars(window, window.decorView, true)
         }
     }
 

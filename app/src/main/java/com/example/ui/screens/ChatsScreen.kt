@@ -78,9 +78,11 @@ import com.example.data.model.DirectMessage
 import com.example.data.model.GroupMessage
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
@@ -124,12 +126,13 @@ fun ChatsScreen(
         conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
-            .imePadding()
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        HirayaAppBackdrop()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+        ) {
         // Unified Messenger Header Card matching Web UnifiedChatsSection
         Surface(
             color = HirayaSurface,
@@ -316,6 +319,7 @@ fun ChatsScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+    }
     }
 }
 
@@ -1200,7 +1204,10 @@ private fun DirectMessagesPanel(
         AlertDialog(
             onDismissRequest = { showNewDmDialog = false },
             containerColor = HirayaObsidian,
-            title = { Text("Start Direct Message", color = Color.White) },
+            title = {
+                SyncImmersiveDialogWindow()
+                Text("Start Direct Message", color = Color.White)
+            },
             text = {
                 LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(candidates, key = { it.uid }) { m ->

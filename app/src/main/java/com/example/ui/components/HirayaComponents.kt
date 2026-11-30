@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
@@ -110,6 +111,39 @@ import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlayfairDisplayFamily
+
+@Composable
+fun HirayaAppBackdrop(
+    modifier: Modifier = Modifier,
+    scrimTopAlpha: Float = 0.72f,
+    scrimBottomAlpha: Float = 0.90f
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(HirayaVoid)
+    ) {
+        Image(
+            painter = painterResource(id = com.example.R.drawable.hiraya_home_bg),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            HirayaVoid.copy(alpha = scrimTopAlpha),
+                            HirayaObsidian.copy(alpha = ((scrimTopAlpha + scrimBottomAlpha) / 2f).coerceIn(0f, 1f)),
+                            HirayaVoid.copy(alpha = scrimBottomAlpha)
+                        )
+                    )
+                )
+        )
+    }
+}
 
 @Composable
 fun HirayaImage(
@@ -180,7 +214,8 @@ fun HirayaAvatar(
     size: Dp = 44.dp,
     role: String = "Member",
     isOnline: Boolean = false,
-    showRing: Boolean = true
+    showRing: Boolean = true,
+    shape: Shape = CircleShape
 ) {
     val roleEnum = CommunityRole.fromString(role)
     val ringBrush = when (roleEnum) {
@@ -199,10 +234,10 @@ fun HirayaAvatar(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
-                    if (showRing) Modifier.border(2.dp, ringBrush, CircleShape).padding(2.dp)
+                    if (showRing) Modifier.border(2.dp, ringBrush, shape).padding(2.dp)
                     else Modifier
                 )
-                .clip(CircleShape)
+                .clip(shape)
                 .background(HirayaSurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
@@ -684,6 +719,7 @@ fun GiftPickerSheet(
         onDismissRequest = onDismiss,
         containerColor = HirayaObsidian
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -847,6 +883,7 @@ fun MemberProfileBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = HirayaObsidian
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1019,7 +1056,10 @@ fun ReportDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = HirayaObsidian,
-        title = { Text("Report $targetLabel") },
+        title = {
+            SyncImmersiveDialogWindow()
+            Text("Report $targetLabel")
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(

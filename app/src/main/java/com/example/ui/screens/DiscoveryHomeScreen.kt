@@ -78,6 +78,7 @@ import com.example.data.model.UserAccount
 import com.example.ui.components.CountryFlagBadge
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.ExploreCountryOption
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaExploreCountries
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.LiveStreamCard
@@ -177,11 +178,12 @@ fun DiscoveryHomeScreen(
             .fillMaxSize()
             .background(HirayaVoid)
     ) {
+        HirayaAppBackdrop()
         Column(modifier = Modifier.fillMaxSize()) {
             if (showInlineTabs) {
                 ScrollableTabRow(
                     selectedTabIndex = pagerState.currentPage,
-                    containerColor = HirayaVoid,
+                    containerColor = Color.Transparent,
                     contentColor = HirayaTextPrimary,
                     edgePadding = 12.dp,
                     divider = {},

@@ -912,8 +912,8 @@ class DiscoveryLiveRepository(
         val cfgMap = d.get("setupConfig") as? Map<*, *>
         val setup = cfgMap?.let {
             LiveRoomSetupConfig(
-                themeId = it["themeId"] as? String ?: "twilight",
-                backgroundId = it["backgroundId"] as? String ?: "theme_twilight",
+                themeId = it["themeId"] as? String ?: "hiraya_royal",
+                backgroundId = it["backgroundId"] as? String ?: "home_bg",
                 multiGuestLayout = it["multiGuestLayout"] as? String ?: "asymmetric",
                 audioLayout = it["audioLayout"] as? String ?: "audio_9_standard",
                 micDecorId = it["micDecorId"] as? String ?: "plus",

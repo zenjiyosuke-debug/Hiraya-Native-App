@@ -17,12 +17,23 @@ import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.NotificationItem
+import com.example.data.model.MysteryPackRevealResult
 import com.example.data.model.PkBattle
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomDailyTaskContributor
+import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskDoc
+import com.example.data.model.RoomDailyTaskMilestoneSnapshot
+import com.example.data.model.RoomTaskAuditLog
+import com.example.data.model.RoomTaskRarity
+import com.example.data.model.RoomTaskRewardHistoryEntry
+import com.example.data.model.RoomTaskRewardTypes
 import com.example.data.model.UserAccount
+import com.example.data.model.UserInventoryItem
 import com.example.data.model.UserMissionProgress
 import com.example.data.model.WalletAccount
 import com.example.data.model.WalletTransaction
+import com.example.data.domain.RoomDailyTaskEngine
 import com.google.firebase.Timestamp
 
 /**
@@ -42,7 +53,7 @@ object DebugGuestPreviewData {
         bigoId = "90000001",
         bigoIdLower = "90000001",
         profilePicture = "",
-        coverPhoto = "drawable://hiraya_hero_banner_1",
+        coverPhoto = "drawable://hiraya_home_bg",
         bio = "Debug-only local Guest preview session for testing internal HIRAYA screens.",
         familyRole = "Member",
         accountStatus = "approved",
@@ -178,8 +189,8 @@ object DebugGuestPreviewData {
                 category = "Music",
                 activeEventTitle = "Lucky Star Festival",
                 setupConfig = LiveRoomSetupConfig(
-                    themeId = "twilight",
-                    backgroundId = "theme_twilight",
+                    themeId = "hiraya_royal",
+                    backgroundId = "home_bg",
                     announcement = "Welcome to HIRAYA Debug Preview Stage!"
                 ),
                 diamondScore = 4280,
@@ -202,8 +213,8 @@ object DebugGuestPreviewData {
                 coverUrl = "drawable://hiraya_hero_banner_2",
                 category = "Chat",
                 setupConfig = LiveRoomSetupConfig(
-                    themeId = "harmony",
-                    backgroundId = "theme_harmony",
+                    themeId = "hiraya_royal",
+                    backgroundId = "home_bg",
                     multiGuestLayout = "asymmetric",
                     announcement = "Tap any open seat to test multi-guest join!"
                 ),
@@ -227,8 +238,8 @@ object DebugGuestPreviewData {
                 category = "Music",
                 activeEventTitle = "",
                 setupConfig = LiveRoomSetupConfig(
-                    themeId = "sing",
-                    backgroundId = "theme_sing",
+                    themeId = "hiraya_royal",
+                    backgroundId = "home_bg",
                     audioLayout = "audio_9_standard",
                     micDecorId = "crown",
                     voiceWaveId = "gold_halo"
@@ -252,8 +263,8 @@ object DebugGuestPreviewData {
                 coverUrl = "drawable://hiraya_hero_banner_4",
                 category = "Gaming",
                 setupConfig = LiveRoomSetupConfig(
-                    themeId = "olympic_games",
-                    backgroundId = "theme_olympic_games",
+                    themeId = "hiraya_royal",
+                    backgroundId = "home_bg",
                     selectedGame = "Mobile Legends: Bang Bang"
                 ),
                 diamondScore = 1120,
@@ -605,4 +616,281 @@ object DebugGuestPreviewData {
             endsAtMs = System.currentTimeMillis() + 135_000L
         )
     )
+
+    fun sampleRoomTaskConfig(): RoomDailyTaskConfig = RoomDailyTaskConfig()
+
+    fun sampleRoomTaskCyclesByRoom(): Map<String, List<RoomDailyTaskCycle>> {
+        val nowMs = System.currentTimeMillis()
+        val window = RoomDailyTaskEngine.computeCycleWindow(nowMs = nowMs)
+        val prevWindow = RoomDailyTaskEngine.computeCycleWindow(nowMs = nowMs - 86_400_000L)
+        val multiRoom = sampleLiveRooms().first { it.id == "debug_room_multi_2" }
+        val voiceRoom = sampleLiveRooms().first { it.id == "debug_room_voice_3" }
+
+        val multiToday = RoomDailyTaskCycle(
+            roomId = multiRoom.id,
+            dateKey = window.dateKey,
+            hostUid = multiRoom.hostUid,
+            roomType = multiRoom.roomType,
+            totalPoints = 1480,
+            beansPoints = 1475,
+            micPoints = 2,
+            giverPoints = 3,
+            beansReceived = 1475,
+            uniqueGiversCount = 3,
+            uniqueGuestsCount = 2,
+            heartCount = 215,
+            currentLevel = 1,
+            completedMilestones = listOf(1),
+            milestoneStates = mapOf(
+                "1" to RoomDailyTaskMilestoneSnapshot(
+                    level = 1,
+                    threshold = 1_000,
+                    completed = true,
+                    completedAtMs = nowMs - 1_800_000L,
+                    eligibleContributorUids = listOf(GUEST_UID, "debug_marco", "debug_chloe")
+                ),
+                "2" to RoomDailyTaskMilestoneSnapshot(
+                    level = 2,
+                    threshold = 5_000,
+                    completed = false
+                )
+            ),
+            regularTaskProgress = mapOf(
+                "task_beans_500" to 1475,
+                "task_mic_3" to 2,
+                "task_givers_5" to 3
+            ),
+            regularTaskCompletions = mapOf(
+                "task_beans_500" to 1,
+                "task_mic_3" to 0,
+                "task_givers_5" to 1
+            ),
+            cycleStartAtMs = window.cycleStartAtMs,
+            cycleEndAtMs = window.cycleEndAtMs,
+            expiresAtMs = window.expiresAtMs,
+            updatedAtMs = nowMs
+        )
+
+        val multiPrev = RoomDailyTaskCycle(
+            roomId = multiRoom.id,
+            dateKey = prevWindow.dateKey,
+            hostUid = multiRoom.hostUid,
+            roomType = multiRoom.roomType,
+            totalPoints = 5420,
+            beansPoints = 5412,
+            micPoints = 4,
+            giverPoints = 4,
+            beansReceived = 5412,
+            uniqueGiversCount = 4,
+            uniqueGuestsCount = 4,
+            heartCount = 410,
+            currentLevel = 2,
+            completedMilestones = listOf(1, 2),
+            milestoneStates = mapOf(
+                "1" to RoomDailyTaskMilestoneSnapshot(
+                    level = 1,
+                    threshold = 1_000,
+                    completed = true,
+                    completedAtMs = nowMs - 90_000_000L,
+                    eligibleContributorUids = listOf(GUEST_UID, "debug_marco")
+                ),
+                "2" to RoomDailyTaskMilestoneSnapshot(
+                    level = 2,
+                    threshold = 5_000,
+                    completed = true,
+                    completedAtMs = nowMs - 88_000_000L,
+                    eligibleContributorUids = listOf(GUEST_UID, "debug_marco")
+                )
+            ),
+            cycleStartAtMs = prevWindow.cycleStartAtMs,
+            cycleEndAtMs = prevWindow.cycleEndAtMs,
+            expiresAtMs = nowMs + 36_000_000L,
+            updatedAtMs = nowMs - 87_000_000L
+        )
+
+        val voiceToday = RoomDailyTaskCycle(
+            roomId = voiceRoom.id,
+            dateKey = window.dateKey,
+            hostUid = voiceRoom.hostUid,
+            roomType = voiceRoom.roomType,
+            totalPoints = 820,
+            beansPoints = 816,
+            micPoints = 2,
+            giverPoints = 2,
+            beansReceived = 816,
+            uniqueGiversCount = 2,
+            uniqueGuestsCount = 2,
+            heartCount = 190,
+            currentLevel = 0,
+            regularTaskProgress = mapOf(
+                "task_beans_500" to 816,
+                "task_mic_3" to 2,
+                "task_givers_5" to 2
+            ),
+            regularTaskCompletions = mapOf(
+                "task_beans_500" to 1,
+                "task_mic_3" to 0,
+                "task_givers_5" to 0
+            ),
+            cycleStartAtMs = window.cycleStartAtMs,
+            cycleEndAtMs = window.cycleEndAtMs,
+            expiresAtMs = window.expiresAtMs,
+            updatedAtMs = nowMs
+        )
+
+        return mapOf(
+            multiRoom.id to listOf(multiToday, multiPrev),
+            voiceRoom.id to listOf(voiceToday)
+        )
+    }
+
+    fun sampleRoomContributorsByRoom(): Map<String, List<RoomDailyTaskContributor>> {
+        val nowMs = System.currentTimeMillis()
+        val dateKey = RoomDailyTaskEngine.computeCycleWindow(nowMs = nowMs).dateKey
+        return mapOf(
+            "debug_room_multi_2" to listOf(
+                RoomDailyTaskContributor(
+                    uid = GUEST_UID,
+                    roomId = "debug_room_multi_2",
+                    dateKey = dateKey,
+                    displayName = "HIRAYA Guest (Debug)",
+                    beansSent = 850,
+                    beansPoints = 850,
+                    micPoints = 1,
+                    giverPoints = 1,
+                    totalPoints = 852,
+                    joinedMic = true,
+                    sentGift = true,
+                    lastContributionAtMs = nowMs - 300_000L
+                ),
+                RoomDailyTaskContributor(
+                    uid = "debug_marco",
+                    roomId = "debug_room_multi_2",
+                    dateKey = dateKey,
+                    displayName = "Marco Santos",
+                    beansSent = 425,
+                    beansPoints = 425,
+                    micPoints = 1,
+                    giverPoints = 1,
+                    totalPoints = 427,
+                    joinedMic = true,
+                    sentGift = true,
+                    lastContributionAtMs = nowMs - 600_000L
+                ),
+                RoomDailyTaskContributor(
+                    uid = "debug_chloe",
+                    roomId = "debug_room_multi_2",
+                    dateKey = dateKey,
+                    displayName = "Chloe Tan",
+                    beansSent = 200,
+                    beansPoints = 200,
+                    micPoints = 0,
+                    giverPoints = 1,
+                    totalPoints = 201,
+                    joinedMic = false,
+                    sentGift = true,
+                    lastContributionAtMs = nowMs - 900_000L
+                )
+            ),
+            "debug_room_voice_3" to listOf(
+                RoomDailyTaskContributor(
+                    uid = "debug_mia",
+                    roomId = "debug_room_voice_3",
+                    dateKey = dateKey,
+                    displayName = "Mia Reyes",
+                    beansSent = 616,
+                    beansPoints = 616,
+                    micPoints = 1,
+                    giverPoints = 1,
+                    totalPoints = 618,
+                    joinedMic = true,
+                    sentGift = true,
+                    lastContributionAtMs = nowMs - 400_000L
+                ),
+                RoomDailyTaskContributor(
+                    uid = GUEST_UID,
+                    roomId = "debug_room_voice_3",
+                    dateKey = dateKey,
+                    displayName = "HIRAYA Guest (Debug)",
+                    beansSent = 200,
+                    beansPoints = 200,
+                    micPoints = 1,
+                    giverPoints = 1,
+                    totalPoints = 202,
+                    joinedMic = true,
+                    sentGift = true,
+                    lastContributionAtMs = nowMs - 500_000L
+                )
+            )
+        )
+    }
+
+    fun sampleInventory(): List<UserInventoryItem> {
+        val nowMs = System.currentTimeMillis()
+        return listOf(
+            UserInventoryItem(
+                id = "heat_torch_free",
+                uid = GUEST_UID,
+                itemId = "heat_torch_free",
+                name = "Free Heat Torch",
+                itemType = RoomTaskRewardTypes.FREE_HEAT_GIFT,
+                rarity = RoomTaskRarity.COMMON,
+                icon = "\uD83D\uDD25",
+                quantity = 3,
+                isEquipped = false,
+                isTemporary = false,
+                sourceLabel = "Room Daily Task Starter",
+                acquiredAtMs = nowMs - 86_400_000L,
+                updatedAtMs = nowMs - 86_400_000L
+            ),
+            UserInventoryItem(
+                id = "frame_violet_halo",
+                uid = GUEST_UID,
+                itemId = "frame_violet_halo",
+                name = "Violet Halo Frame",
+                itemType = RoomTaskRewardTypes.AVATAR_FRAME,
+                rarity = RoomTaskRarity.EPIC,
+                icon = "\uD83C\uDF1F",
+                quantity = 1,
+                isEquipped = true,
+                isTemporary = true,
+                expiresAtMs = nowMs + 48 * 3_600_000L,
+                sourceLabel = "Lv.1 Bronze Mystery Pack",
+                acquiredAtMs = nowMs - 3_600_000L,
+                updatedAtMs = nowMs - 3_600_000L
+            )
+        )
+    }
+
+    fun sampleRewardHistory(): List<RoomTaskRewardHistoryEntry> = listOf(
+        RoomTaskRewardHistoryEntry(
+            id = "hist_preview_1",
+            uid = GUEST_UID,
+            roomId = "debug_room_multi_2",
+            roomTitle = "Late Night Tambayan & Q&A",
+            dateKey = RoomDailyTaskEngine.computeCycleWindow().dateKey,
+            claimKind = "contributor_milestone",
+            milestoneLevel = 1,
+            rewardTitle = "Violet Halo Frame (48h)",
+            rewardType = RoomTaskRewardTypes.AVATAR_FRAME,
+            rarity = RoomTaskRarity.EPIC,
+            mysteryPackTier = "bronze",
+            quantity = 1,
+            claimedAtMs = System.currentTimeMillis() - 3_600_000L
+        )
+    )
+
+    fun sampleAuditLogs(): List<RoomTaskAuditLog> = listOf(
+        RoomTaskAuditLog(
+            id = "rtlog_preview_1",
+            action = "config_update",
+            roomId = "",
+            dateKey = "",
+            reason = "Initialized HIRAYA Room Daily Task defaults (Asia/Manila 00:00 reset)",
+            actorUid = "debug_mia",
+            actorName = "Mia Reyes",
+            createdAtMs = System.currentTimeMillis() - 7_200_000L
+        )
+    )
 }
+

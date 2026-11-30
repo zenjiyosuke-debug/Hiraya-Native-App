@@ -873,6 +873,7 @@ fun SearchOverlayDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        SyncImmersiveDialogWindow()
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1004,6 +1005,7 @@ fun NotificationCenterSheet(
         onDismissRequest = onDismiss,
         containerColor = HirayaObsidian
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

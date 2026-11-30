@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
 import com.example.ui.components.DiscoveryCardVariant
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.LiveStreamCard
 import com.example.ui.components.VoiceRoomCard
 import com.example.ui.theme.HirayaMagenta
@@ -78,6 +79,7 @@ fun PartyRoomsScreen(
             .fillMaxSize()
             .background(HirayaVoid)
     ) {
+        HirayaAppBackdrop()
         val multiGuestCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
 
         LazyColumn(

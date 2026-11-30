@@ -26,9 +26,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,16 +38,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -95,8 +99,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -105,6 +113,7 @@ import androidx.core.content.ContextCompat
 import com.example.core.LiveKitStatus
 import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
+import com.example.data.catalog.HirayaDrawables
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
@@ -121,7 +130,9 @@ import com.example.data.model.UserAccount
 import com.example.data.model.VirtualGiftItem
 import com.example.data.repository.YouTubeSearchResult
 import com.example.ui.components.GiftPickerSheet
+import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaGold
@@ -270,7 +281,6 @@ fun LiveStageScreen(
     var showRequestsSheet by remember { mutableStateOf(false) }
     var showTasksSheet by remember { mutableStateOf(false) }
     var tasksSheetInitialTab by remember { mutableIntStateOf(1) }
-    var showPkDialog by remember { mutableStateOf(false) }
     var showYouTubeSheet by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var showStickersSheet by remember { mutableStateOf(false) }
@@ -284,12 +294,18 @@ fun LiveStageScreen(
     var dismissedLiveKitMsg by remember(room.id, liveKitMessage) { mutableStateOf(false) }
     var activeRankingTab by remember { mutableStateOf<LiveRankTab?>(null) }
     var inspectedEvent by remember { mutableStateOf<HirayaEvent?>(null) }
-    var isFullscreenStage by remember { mutableStateOf(false) }
+    var isFullscreenStage by remember { mutableStateOf(true) }
     var youtubeQuery by remember { mutableStateOf("") }
     var bannerGiftMessage by remember { mutableStateOf<LiveRoomMessage?>(null) }
     var showAutoJoinPrompt by remember(room.id) { mutableStateOf(false) }
     var dismissedAutoJoinPrompt by remember(room.id) { mutableStateOf(false) }
+    BackHandler(enabled = showAutoJoinPrompt) {
+        showAutoJoinPrompt = false
+        dismissedAutoJoinPrompt = true
+    }
+    var promptTargetSeatIndex by remember(room.id) { mutableStateOf<Int?>(null) }
     var pendingSeatJoinIndex by remember(room.id) { mutableStateOf<Int?>(null) }
+    var pendingSeatJoinWithVideo by remember(room.id) { mutableStateOf(true) }
     var pendingCameraEnable by remember(room.id) { mutableStateOf(false) }
     var promptedCamForApprovedSeat by remember(room.id) { mutableStateOf(false) }
     val signalInfo = rememberNetworkSignalInfo()
@@ -394,6 +410,11 @@ fun LiveStageScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
 
     val camPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -404,8 +425,9 @@ fun LiveStageScreen(
             pendingSeatJoinIndex = null
             val targetIdx = if (pendingIdx >= 0) pendingIdx else firstOpenSeatIndex
             if (targetIdx != null) {
-                val enableCam = granted && !room.typeEnum.isVoiceOnly
+                val enableCam = pendingSeatJoinWithVideo && granted && !room.typeEnum.isVoiceOnly
                 cameraEnabled = enableCam
+                micEnabled = true
                 onJoinSeat(room, targetIdx, enableCam)
             }
         } else if (pendingCameraEnable) {
@@ -415,6 +437,27 @@ fun LiveStageScreen(
                 if (mySeat != null) {
                     onToggleSeatMedia(room.id, mySeat, true, micEnabled)
                 }
+            }
+        }
+    }
+
+    val joinModePermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        hasCameraPermission = results[Manifest.permission.CAMERA]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+        hasAudioPermission = results[Manifest.permission.RECORD_AUDIO]
+            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+
+        val pendingIdx = pendingSeatJoinIndex
+        if (pendingIdx != null) {
+            pendingSeatJoinIndex = null
+            val targetIdx = if (pendingIdx >= 0) pendingIdx else firstOpenSeatIndex
+            if (targetIdx != null) {
+                val enableCam = pendingSeatJoinWithVideo && hasCameraPermission && !room.typeEnum.isVoiceOnly
+                cameraEnabled = enableCam
+                micEnabled = true
+                onJoinSeat(room, targetIdx, enableCam)
             }
         }
     }
@@ -476,9 +519,10 @@ fun LiveStageScreen(
                 !room.isInvitationMode &&
                 !dismissedAutoJoinPrompt
             ) {
+                promptTargetSeatIndex = firstOpenSeatIndex
                 showAutoJoinPrompt = true
             }
-        } else {
+        } else if (mySeat != null) {
             showAutoJoinPrompt = false
         }
     }
@@ -550,16 +594,38 @@ fun LiveStageScreen(
         }
     }
 
-    val joinSeatWithPermissionCheck: (Int) -> Unit = { seatIdx ->
+    val joinSeatWithMode: (Int, Boolean) -> Unit = { seatIdx, withVideo ->
         if (room.isInvitationMode && !canManageSeats) {
-            onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
-        } else if (!room.typeEnum.isVoiceOnly && !hasCameraPermission) {
-            pendingSeatJoinIndex = seatIdx
-            camPermLauncher.launch(Manifest.permission.CAMERA)
+            onRequestSeat(room.id, if (withVideo && !room.typeEnum.isVoiceOnly) "video" else "voice")
         } else {
-            val enableCam = !room.typeEnum.isVoiceOnly
-            cameraEnabled = enableCam
-            onJoinSeat(room, seatIdx, enableCam)
+            val needCamera = withVideo && !room.typeEnum.isVoiceOnly && !hasCameraPermission
+            val needAudio = !hasAudioPermission
+            if (needCamera || needAudio) {
+                pendingSeatJoinIndex = seatIdx
+                pendingSeatJoinWithVideo = withVideo
+                val perms = buildList {
+                    if (needCamera) add(Manifest.permission.CAMERA)
+                    if (needAudio) add(Manifest.permission.RECORD_AUDIO)
+                }.toTypedArray()
+                joinModePermLauncher.launch(perms)
+            } else {
+                val enableCam = withVideo && !room.typeEnum.isVoiceOnly
+                cameraEnabled = enableCam
+                micEnabled = true
+                onJoinSeat(room, seatIdx, enableCam)
+            }
+        }
+    }
+
+    val openJoinModePromptOrRequest: (Int?) -> Unit = { preferredSeatIdx ->
+        val targetIdx = preferredSeatIdx ?: firstOpenSeatIndex
+        if (room.isInvitationMode) {
+            onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
+        } else if (targetIdx != null) {
+            promptTargetSeatIndex = targetIdx
+            showAutoJoinPrompt = true
+        } else {
+            showRequestsSheet = true
         }
     }
 
@@ -613,7 +679,6 @@ fun LiveStageScreen(
         !showCustomizeSheet &&
         !showOwnSeatControlSheet &&
         activeRankingTab == null &&
-        !showPkDialog &&
         !showYouTubeSheet &&
         inspectedEvent == null
 
@@ -754,9 +819,9 @@ fun LiveStageScreen(
                 }
         ) {
             // 1. Stage Backdrop / Host LiveKit Video / CameraX Preview Fallback
-            val themeKey = room.setupConfig?.themeId ?: "twilight"
+            val stageBgKey = HirayaDrawables.resolveStageBackgroundKey(room)
             HirayaImage(
-                urlOrKey = room.coverUrl.ifBlank { themeKey },
+                urlOrKey = stageBgKey,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize()
             )
@@ -765,7 +830,7 @@ fun LiveStageScreen(
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color(0x660B0618), Color(0x380B0618), Color(0xBF080412))
+                            listOf(Color(0x520B0618), Color(0x280B0618), Color(0xAA080412))
                         )
                     )
             )
@@ -819,15 +884,20 @@ fun LiveStageScreen(
             // 2. Foreground Live Stage Overlay (Stage + Anchored Chat/Input Overlay above keyboard)
             val chatMaxHeight = when {
                 isTypingActive -> (screenHeight * 0.28f).coerceIn(160.dp, 225.dp)
-                room.maxSeats > 0 -> (screenHeight * 0.33f).coerceIn(185.dp, 275.dp)
-                else -> (screenHeight * 0.44f).coerceIn(240.dp, 355.dp)
+                room.maxSeats > 0 -> (screenHeight * 0.37f).coerceIn(205.dp, 305.dp)
+                else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+                        )
+                    )
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CompactLiveHostHeader(
@@ -907,73 +977,6 @@ fun LiveStageScreen(
                     }
                 }
 
-                // Active or Pending PK Scoreboard
-                if (activePk != null) {
-                    Surface(
-                        color = Color.Black.copy(0.65f),
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, HirayaGold.copy(0.55f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (activePk.status == "pending") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        "PK Challenge: ${activePk.challengerName} vs ${activePk.opponentName}",
-                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (activePk.opponentUid == account.uid) {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Button(onClick = { onRespondPk(activePk, true) }) { Text("Accept") }
-                                            OutlinedButton(onClick = { onRespondPk(activePk, false) }) { Text("Decline") }
-                                        }
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        "${activePk.challengerName}: ${activePk.challengerScore}",
-                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaPkBlue)
-                                    )
-                                    Text("PK LIVE", style = MaterialTheme.typography.labelSmall.copy(color = HirayaGold))
-                                    Text(
-                                        "${activePk.opponentName}: ${activePk.opponentScore}",
-                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaPkPink)
-                                    )
-                                }
-                                val total = (activePk.challengerScore + activePk.opponentScore).coerceAtLeast(1)
-                                LinearProgressIndicator(
-                                    progress = { activePk.challengerScore.toFloat() / total.toFloat() },
-                                    color = HirayaPkBlue,
-                                    trackColor = HirayaPkPink,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                )
-                                if (isHost) {
-                                    TextButton(
-                                        onClick = { onEndPk(activePk) },
-                                        modifier = Modifier.align(Alignment.End)
-                                    ) {
-                                        Text("Finish PK", color = HirayaGold)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 // Multi-Guest / Voice Seat Grid when maxSeats > 0
                 if (room.maxSeats > 0) {
                     StageMultiGuestGrid(
@@ -995,7 +998,7 @@ fun LiveStageScreen(
                         hostLevel = hostMember?.userLevel ?: account.userLevel,
                         onInitLiveKitRenderer = onInitLiveKitRenderer,
                         onToggleSeatLock = onToggleSeatLock,
-                        onJoinSeat = { _, seatIdx, _ -> joinSeatWithPermissionCheck(seatIdx) },
+                        onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
                         onLeaveSeat = onLeaveSeat,
                         onTapOwnSeat = { showOwnSeatControlSheet = true },
                         onTapGuestForGift = { seat ->
@@ -1012,8 +1015,12 @@ fun LiveStageScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(top = 82.dp, start = 12.dp, end = 12.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+                        )
+                    )
+                    .padding(top = 92.dp, start = 12.dp, end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AnimatedVisibility(
@@ -1069,101 +1076,6 @@ fun LiveStageScreen(
                 }
             }
 
-            // 4-Second Open Mode Auto-Join Video/Voice Prompt Overlay
-            AnimatedVisibility(
-                visible = showAutoJoinPrompt && !isTypingActive && firstOpenSeatIndex != null && !room.isInvitationMode && mySeat == null,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-            ) {
-                val isVoiceRoom = room.typeEnum.isVoiceOnly
-                Surface(
-                    color = Color(0xEB180B33),
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.2.dp, HirayaLiveCtaCyan.copy(alpha = 0.72f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 320.dp)
-                        .testTag("live_open_join_prompt")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            color = HirayaViolet.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.65f)),
-                            modifier = Modifier.size(46.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (isVoiceRoom) Icons.Rounded.Mic else Icons.Rounded.Videocam,
-                                    contentDescription = if (isVoiceRoom) "Join Voice Room" else "Join Video Room",
-                                    tint = HirayaLiveCtaCyan,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (isVoiceRoom) "Join Voice Room?" else "Join Video Room?",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Seat #${(firstOpenSeatIndex ?: 0) + 1} is open right now. Would you like to join on stage?",
-                            fontSize = 12.sp,
-                            color = HirayaTextSecondary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    showAutoJoinPrompt = false
-                                    dismissedAutoJoinPrompt = true
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("live_reject_join_seat_button")
-                            ) {
-                                Text("Reject", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            }
-                            Button(
-                                onClick = {
-                                    showAutoJoinPrompt = false
-                                    firstOpenSeatIndex?.let { joinSeatWithPermissionCheck(it) }
-                                },
-                                shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = HirayaLiveCtaCyan,
-                                    contentColor = Color(0xFF04131A)
-                                ),
-                                modifier = Modifier
-                                    .weight(1.35f)
-                                    .testTag("live_accept_join_seat_button")
-                            ) {
-                                Text(
-                                    text = if (isVoiceRoom) "Join Voice Room" else "Join Video Room",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // Anchored Chat Bubbles + Input Bar rising together directly above the keyboard
             Column(
                 modifier = Modifier
@@ -1185,8 +1097,8 @@ fun LiveStageScreen(
                         }
                     )
                     .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                    .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -1207,7 +1119,7 @@ fun LiveStageScreen(
                             topSupporters = topSupporters,
                             chatScroll = chatScroll,
                             modifier = Modifier
-                                .widthIn(max = 248.dp)
+                                .widthIn(max = 288.dp)
                                 .height(chatMaxHeight)
                         )
                         // Empty right-side tap zone beside chat bubbles -> spawns consecutive animated hearts (viewers/guests only)
@@ -1266,16 +1178,7 @@ fun LiveStageScreen(
                         onOpenStickers = { showStickersSheet = true },
                         onOpenMenu = { showMenuSheet = true },
                         onOpenSeatsOrRequests = { showRequestsSheet = true },
-                        onOpenPk = { showPkDialog = true },
-                        onJoinSeatRequest = {
-                            if (room.isInvitationMode) {
-                                onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
-                            } else if (firstOpenSeatIndex != null) {
-                                joinSeatWithPermissionCheck(firstOpenSeatIndex)
-                            } else {
-                                showRequestsSheet = true
-                            }
-                        },
+                        onJoinSeatRequest = { openJoinModePromptOrRequest(null) },
                         onOpenGift = {
                             giftTargetUid = if (isHost) {
                                 seats.firstOrNull { it.uid != account.uid }?.uid ?: room.hostUid
@@ -1296,6 +1199,182 @@ fun LiveStageScreen(
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            // Open Mode Join Video Room / Join Voice Room / Reject Card (rendered ABOVE chat & toolbar)
+            val resolvedJoinSeatIdx = promptTargetSeatIndex ?: firstOpenSeatIndex
+            AnimatedVisibility(
+                visible = showAutoJoinPrompt && !isTypingActive && resolvedJoinSeatIdx != null && !room.isInvitationMode && mySeat == null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                val isVoiceRoom = room.typeEnum.isVoiceOnly
+                val topicName = room.title.ifBlank { room.hostName }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { /* absorb background taps while prompt is active */ }
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 360.dp)
+                            .testTag("live_open_join_prompt"),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(24.dp),
+                            shadowElevation = 20.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 36.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {}
+                        ) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                TextButton(
+                                    onClick = {
+                                        showAutoJoinPrompt = false
+                                        dismissedAutoJoinPrompt = true
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(top = 6.dp, end = 8.dp)
+                                        .testTag("live_reject_join_seat_button")
+                                ) {
+                                    Text(
+                                        text = "Reject",
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 20.dp, end = 20.dp, top = 46.dp, bottom = 22.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = room.hostName,
+                                        fontSize = 17.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Text(
+                                        text = buildAnnotatedString {
+                                            append("Join the ")
+                                            withStyle(SpanStyle(color = Color(0xFF06B6D4), fontWeight = FontWeight.Medium)) {
+                                                append(topicName)
+                                            }
+                                            append(" topic")
+                                        },
+                                        fontSize = 14.5.sp,
+                                        color = Color(0xFF334155),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+
+                                    Spacer(modifier = Modifier.height(20.dp))
+
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        if (!isVoiceRoom) {
+                                            Button(
+                                                onClick = {
+                                                    showAutoJoinPrompt = false
+                                                    resolvedJoinSeatIdx?.let { joinSeatWithMode(it, true) }
+                                                },
+                                                shape = RoundedCornerShape(999.dp),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = HirayaLiveCtaCyan,
+                                                    contentColor = Color.White
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(48.dp)
+                                                    .testTag("live_accept_join_seat_button")
+                                            ) {
+                                                Text(
+                                                    text = "Join Video Room",
+                                                    fontSize = 16.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                showAutoJoinPrompt = false
+                                                resolvedJoinSeatIdx?.let { joinSeatWithMode(it, false) }
+                                            },
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = if (isVoiceRoom) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                containerColor = if (isVoiceRoom) HirayaLiveCtaCyan else Color.White,
+                                                contentColor = if (isVoiceRoom) Color.White else Color(0xFF0F172A)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("live_accept_join_voice_button")
+                                        ) {
+                                            Text(
+                                                text = "Join Voice Room",
+                                                fontSize = 16.sp,
+                                                fontWeight = if (isVoiceRoom) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Protruding Host Circular Avatar overlapping top edge of white card
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .border(2.5.dp, Color.White, CircleShape)
+                                .padding(2.dp)
+                                .border(1.5.dp, HirayaLiveCtaCyan, CircleShape)
+                                .padding(2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = room.hostAvatar,
+                                displayName = room.hostName,
+                                size = 64.dp,
+                                showRing = false
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1367,7 +1446,6 @@ fun LiveStageScreen(
             onOpenSeats = { showRequestsSheet = true },
             onOpenCustomize = { showCustomizeSheet = true },
             onOpenStickers = { showStickersSheet = true },
-            onOpenPk = { showPkDialog = true },
             onOpenYouTube = { showYouTubeSheet = true },
             onOpenTasks = {
                 tasksSheetInitialTab = 1
@@ -1444,32 +1522,13 @@ fun LiveStageScreen(
             },
             onJoinSeat = {
                 showTasksSheet = false
-                if (room.isInvitationMode) {
-                    onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
-                } else if (firstOpenSeatIndex != null) {
-                    joinSeatWithPermissionCheck(firstOpenSeatIndex)
-                } else {
-                    showRequestsSheet = true
-                }
+                openJoinModePromptOrRequest(null)
             },
             onNavigateToRoom = { targetRoom ->
                 showTasksSheet = false
                 onNavigateToRoom(targetRoom)
             },
             onDismiss = { showTasksSheet = false }
-        )
-    }
-
-    if (showPkDialog) {
-        LivePkChallengeDialog(
-            currentRoomId = room.id,
-            currentUid = account.uid,
-            otherLiveRooms = otherLiveRooms,
-            onChallenge = { target ->
-                showPkDialog = false
-                onCreatePkChallenge(room.id, target)
-            },
-            onDismiss = { showPkDialog = false }
         )
     }
 
@@ -1516,6 +1575,7 @@ fun LiveStageScreen(
             titleContentColor = Color.White,
             textContentColor = HirayaTextSecondary,
             title = {
+                SyncImmersiveDialogWindow()
                 Text(
                     text = if (isHost) "End Live Stream?" else "Leave Live Room?",
                     fontWeight = FontWeight.ExtraBold
@@ -1574,9 +1634,9 @@ private fun AdjacentLiveRoomPreviewCard(
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.background(HirayaVoid)) {
-        val themeKey = room.setupConfig?.themeId ?: "twilight"
+        val stageBgKey = HirayaDrawables.resolveStageBackgroundKey(room)
         HirayaImage(
-            urlOrKey = room.coverUrl.ifBlank { themeKey },
+            urlOrKey = stageBgKey,
             contentDescription = null,
             modifier = Modifier.fillMaxSize()
         )
@@ -1585,7 +1645,7 @@ private fun AdjacentLiveRoomPreviewCard(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0x8A080414), Color(0x45080414), Color(0xCC060310))
+                        listOf(Color(0x6E080414), Color(0x38080414), Color(0xBD060310))
                     )
                 )
         )
@@ -1593,7 +1653,11 @@ private fun AdjacentLiveRoomPreviewCard(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
+                    )
+                )
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween

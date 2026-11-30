@@ -124,12 +124,10 @@ object HirayaCatalogs {
     data class LiveThemePreset(val id: String, val name: String, val drawableKey: String)
 
     val LIVE_THEMES = listOf(
-        LiveThemePreset("twilight", "Twilight Purple", "theme_twilight"),
-        LiveThemePreset("harmony", "Cosmic Harmony", "theme_harmony"),
+        LiveThemePreset("hiraya_royal", "HIRAYA Royal", "home_bg"),
+        LiveThemePreset("mysterious", "Royal Velvet", "theme_mysterious"),
         LiveThemePreset("sing", "Karaoke Stage", "theme_sing"),
-        LiveThemePreset("date", "Sweet Date", "theme_date"),
-        LiveThemePreset("mysterious", "Midnight Neon", "theme_mysterious"),
-        LiveThemePreset("olympic_games", "Arena PK", "theme_olympic_games"),
+        LiveThemePreset("date", "Cosmic Heart", "theme_date"),
     )
 
     val VOICE_LAYOUTS = listOf(

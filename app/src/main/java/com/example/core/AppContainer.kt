@@ -10,6 +10,7 @@ import com.example.data.repository.CommunityRepository
 import com.example.data.repository.DiscoveryLiveRepository
 import com.example.data.repository.EconomyRepository
 import com.example.data.repository.MediaUploadRepository
+import com.example.data.repository.RoomDailyTaskRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 
@@ -59,5 +60,10 @@ class AppContainer(context: Context) {
     val adminRepository = AdminRepository(
         auth = auth,
         firestore = firestore
+    )
+    val roomDailyTaskRepository = RoomDailyTaskRepository(
+        auth = auth,
+        firestore = firestore,
+        backendBridge = backendBridge
     )
 }

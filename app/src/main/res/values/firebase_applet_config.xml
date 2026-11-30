@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
-    <string name="firestore_database_id" translatable="false">ai-studio-android-hirayana-960c45ed-1136-4b3c-9c87-8cf8c78e6fd9</string>
+    <string name="firestore_database_id" translatable="false">ai-studio-hirayaapp-f3b5719f-6782-46ca-aecc-7359a1575f2e</string>
     <string name="recaptcha_site_key" translatable="false">6LdRpTguAAAAAJS_57t-6m9ccCDo-xaArlcZDhJE</string>
 </resources>

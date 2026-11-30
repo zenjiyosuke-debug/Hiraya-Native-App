@@ -113,6 +113,7 @@ import com.example.data.repository.YouTubeSearchResult
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.NeonBorderCard
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
@@ -164,7 +165,6 @@ internal fun ThreeLineMenuBottomSheet(
     onOpenSeats: () -> Unit,
     onOpenCustomize: () -> Unit,
     onOpenStickers: () -> Unit,
-    onOpenPk: () -> Unit,
     onOpenYouTube: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenRankings: () -> Unit,
@@ -213,16 +213,6 @@ internal fun ThreeLineMenuBottomSheet(
                     icon = Icons.Rounded.Group,
                     badge = if (pendingRequestsCount > 0) "$pendingRequestsCount" else null,
                     onClick = { onDismiss(); onOpenSeats() }
-                )
-            )
-        }
-        if (isHost) {
-            add(
-                MenuToolItem(
-                    id = "pk",
-                    label = "PK Battle",
-                    icon = Icons.Rounded.EmojiEvents,
-                    onClick = { onDismiss(); onOpenPk() }
                 )
             )
         }
@@ -309,6 +299,7 @@ internal fun ThreeLineMenuBottomSheet(
         containerColor = HirayaSurface,
         dragHandle = null
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -506,6 +497,7 @@ internal fun GuestSeatSelfControlSheet(
         containerColor = HirayaSurface,
         dragHandle = null
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -563,6 +555,7 @@ internal fun LiveStickersBottomSheet(
         containerColor = HirayaSurface,
         dragHandle = null
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -684,6 +677,7 @@ internal fun RoomStageCustomizeSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaSurface) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -777,6 +771,7 @@ internal fun LiveViewersSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -821,6 +816,7 @@ internal fun LiveSeatRequestsSheet(
         else -> 12
     }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1062,6 +1058,7 @@ internal fun LiveDailyTasksSheet(
         containerColor = Color.White,
         dragHandle = null
     ) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2275,55 +2272,6 @@ private fun TaskMetricMini(label: String, value: String, modifier: Modifier = Mo
     }
 }
 
-@Composable
-internal fun LivePkChallengeDialog(
-    currentRoomId: String,
-    currentUid: String,
-    otherLiveRooms: List<LiveRoom>,
-    onChallenge: (LiveRoom) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val candidates = otherLiveRooms.filter { it.id != currentRoomId && it.hostUid != currentUid }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = HirayaObsidian,
-        title = { Text("Challenge Room to PK Battle") },
-        text = {
-            if (candidates.isEmpty()) {
-                Text("No other live rooms are currently open to challenge.")
-            } else {
-                LazyColumn(modifier = Modifier.height(220.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(candidates, key = { it.id }) { target ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onChallenge(target) },
-                            color = HirayaSurface,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                HirayaAvatar(target.hostAvatar, target.hostName, size = 36.dp)
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(target.hostName, style = MaterialTheme.typography.titleSmall)
-                                    Text(target.title, style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary), maxLines = 1)
-                                }
-                                Text("Challenge", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LiveYouTubeSearchSheet(
@@ -2338,6 +2286,7 @@ internal fun LiveYouTubeSearchSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2440,6 +2389,7 @@ internal fun LiveEventInfoSheet(
     onDismiss: () -> Unit
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaSurface) {
+        SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()

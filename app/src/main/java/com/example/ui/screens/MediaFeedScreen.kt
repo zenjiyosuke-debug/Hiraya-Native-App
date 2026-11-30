@@ -100,10 +100,12 @@ import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaReactionKey
 import com.example.data.model.UserAccount
+import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaGold
@@ -179,6 +181,7 @@ fun MediaFeedScreen(
             .background(if (sectionIndex == 1) Color.Black else MediaVoid)
     ) {
         if (sectionIndex == 0) {
+            HirayaAppBackdrop()
             // Post Feed
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -292,16 +295,16 @@ fun MediaFeedScreen(
             // Fullscreen Vertical Video Reel Feed
             if (videoPosts.isEmpty()) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MediaVoid)
-                        .padding(24.dp),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
+                    HirayaAppBackdrop()
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.widthIn(max = 320.dp)
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .widthIn(max = 320.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Videocam,
@@ -360,17 +363,13 @@ fun MediaFeedScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .background(
-                    if (sectionIndex == 1) {
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.78f),
-                                Color.Black.copy(alpha = 0.35f),
-                                Color.Transparent
-                            )
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = if (sectionIndex == 1) 0.78f else 0.56f),
+                            Color.Black.copy(alpha = if (sectionIndex == 1) 0.35f else 0.22f),
+                            Color.Transparent
                         )
-                    } else {
-                        Brush.verticalGradient(listOf(MediaVoid, MediaVoid.copy(alpha = 0.94f)))
-                    }
+                    )
                 )
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -509,6 +508,7 @@ fun MediaFeedScreen(
             onDismissRequest = { showComposerSheet = false },
             containerColor = MediaCardSurface
         ) {
+            SyncImmersiveDialogWindow()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -713,6 +713,7 @@ fun MediaFeedScreen(
             onDismissRequest = { showAnnouncementsSheet = false },
             containerColor = MediaCardSurface
         ) {
+            SyncImmersiveDialogWindow()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -779,6 +780,7 @@ fun MediaFeedScreen(
             onDismissRequest = { onOpenComments(null) },
             containerColor = MediaCardSurface
         ) {
+            SyncImmersiveDialogWindow()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -26,8 +26,8 @@ enum class LiveRoomType(val value: String, val label: String, val defaultMaxSeat
 @Keep
 @IgnoreExtraProperties
 data class LiveRoomSetupConfig(
-    val themeId: String = "twilight",
-    val backgroundId: String = "theme_twilight",
+    val themeId: String = "hiraya_royal",
+    val backgroundId: String = "home_bg",
     val multiGuestLayout: String = "asymmetric",
     val audioLayout: String = "audio_9_standard",
     val micDecorId: String = "plus",

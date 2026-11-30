@@ -613,46 +613,181 @@
     },
     "RoomDailyTask": {
       "title": "RoomDailyTask",
-      "description": "Manila-day room mission aggregate document keyed by YYYY-MM-DD under liveRooms/{roomId}/daily_tasks.",
+      "description": "Configurable-timezone daily task cycle aggregate document keyed by YYYY-MM-DD under liveRooms/{roomId}/daily_tasks.",
       "type": "object",
       "properties": {
         "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "hostUid": { "type": "string", "maxLength": 128 },
+        "roomType": { "type": "string", "maxLength": 40 },
+        "totalPoints": { "type": "integer" },
+        "beansPoints": { "type": "integer" },
+        "micPoints": { "type": "integer" },
+        "giverPoints": { "type": "integer" },
         "beans_received": { "type": "integer" },
         "unique_givers_count": { "type": "integer" },
         "unique_guests_count": { "type": "integer" },
         "heart_count": { "type": "integer" },
+        "currentLevel": { "type": "integer" },
+        "completedMilestones": { "type": "array" },
+        "milestoneStates": { "type": "object" },
+        "regularTaskProgress": { "type": "object" },
+        "regularTaskCompletions": { "type": "object" },
+        "isDisabledByPunishment": { "type": "boolean" },
+        "punishmentReason": { "type": "string", "maxLength": 400 },
         "hostRewardClaimed": { "type": "boolean" },
-        "hostRewardClaimedAtIso": { "type": "string", "format": "date-time" },
         "participantClaimsCount": { "type": "integer" },
-        "updatedAtIso": { "type": "string", "format": "date-time" }
+        "cycleStartAtMs": { "type": "integer" },
+        "cycleEndAtMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" }
       },
-      "required": ["roomId", "dateKey", "beans_received", "unique_givers_count", "unique_guests_count", "heart_count"]
+      "required": ["roomId", "dateKey", "totalPoints", "beansPoints", "micPoints", "giverPoints", "beans_received", "unique_givers_count", "unique_guests_count", "heart_count"]
+    },
+    "RoomDailyTaskConfig": {
+      "title": "RoomDailyTaskConfig",
+      "description": "Admin-configurable room daily task thresholds, reset schedule, eligible room types, regular tasks, and Mystery Pack weighted pools.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "isEnabled": { "type": "boolean" },
+        "eligibleRoomTypes": { "type": "array" },
+        "timezoneId": { "type": "string" },
+        "resetHour": { "type": "integer" },
+        "resetMinute": { "type": "integer" },
+        "claimWindowHours": { "type": "integer" },
+        "pointsPerBean": { "type": "integer" },
+        "micPointPerUniqueUid": { "type": "integer" },
+        "giverPointPerUniqueUid": { "type": "integer" },
+        "excludeHostFromMic": { "type": "boolean" },
+        "milestones": { "type": "array" },
+        "regularTasks": { "type": "array" },
+        "mysteryPackPools": { "type": "object" },
+        "updatedAtMs": { "type": "integer" },
+        "updatedByUid": { "type": "string" }
+      },
+      "required": ["id", "isEnabled", "eligibleRoomTypes", "timezoneId"]
+    },
+    "RoomDailyTaskContributor": {
+      "title": "RoomDailyTaskContributor",
+      "description": "Per-UID per-room per-cycle contribution breakdown for Beans, Mic, and Unique Giver points.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "roomId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "displayName": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "beansSent": { "type": "integer" },
+        "beansPoints": { "type": "integer" },
+        "micPoints": { "type": "integer" },
+        "giverPoints": { "type": "integer" },
+        "totalPoints": { "type": "integer" },
+        "joinedMic": { "type": "boolean" },
+        "sentGift": { "type": "boolean" },
+        "isHost": { "type": "boolean" },
+        "lastContributionAtMs": { "type": "integer" }
+      },
+      "required": ["uid", "roomId", "dateKey", "totalPoints"]
     },
     "RoomDailyTaskMarker": {
       "title": "RoomDailyTaskMarker",
-      "description": "Idempotent per-user deduplication marker for unique daily gift-givers and seated guests.",
+      "description": "Idempotent per-user deduplication marker for unique daily gift-givers and active-mic guests.",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "micActivated": { "type": "boolean" },
         "createdAtIso": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "dateKey", "createdAtIso"]
     },
     "RoomDailyTaskClaim": {
       "title": "RoomDailyTaskClaim",
-      "description": "Idempotent one-time per-user daily task participant or host reward claim marker.",
+      "description": "Idempotent one-time per-user daily task contributor, owner bonus, or regular task reward claim receipt.",
       "type": "object",
       "properties": {
+        "id": { "type": "string" },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "rewardDiamonds": { "type": "integer" },
         "dateKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
-        "claimedAtIso": { "type": "string", "format": "date-time" }
+        "claimKind": { "type": "string", "enum": ["contributor_milestone", "owner_milestone", "regular_task"] },
+        "milestoneLevel": { "type": "integer" },
+        "taskId": { "type": "string" },
+        "occurrence": { "type": "integer" },
+        "rewardType": { "type": "string" },
+        "rewardId": { "type": "string" },
+        "rewardTitle": { "type": "string" },
+        "rewardQty": { "type": "integer" },
+        "mysteryPackResult": { "type": "object" },
+        "claimedAtMs": { "type": "integer" }
       },
-      "required": ["uid", "roomId", "rewardDiamonds", "dateKey", "claimedAtIso"]
+      "required": ["id", "uid", "roomId", "dateKey", "claimKind", "rewardType", "claimedAtMs"]
+    },
+    "UserInventoryItem": {
+      "title": "UserInventoryItem",
+      "description": "User-owned Free Heat Gifts, cosmetics, frames, pendants, entrance effects, chat bubbles, medals, and temporary privileges.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "itemId": { "type": "string" },
+        "name": { "type": "string" },
+        "itemType": { "type": "string" },
+        "rarity": { "type": "string" },
+        "icon": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "isEquipped": { "type": "boolean" },
+        "isTemporary": { "type": "boolean" },
+        "expiresAtMs": { "type": "integer" },
+        "sourceRoomId": { "type": "string" },
+        "sourceDateKey": { "type": "string" },
+        "lastClaimId": { "type": "string" },
+        "acquiredAtMs": { "type": "integer" }
+      },
+      "required": ["id", "uid", "itemId", "name", "itemType", "quantity"]
+    },
+    "RoomTaskRewardHistory": {
+      "title": "RoomTaskRewardHistory",
+      "description": "Claimed room task milestone, mystery pack, and owner bonus ledger.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "uid": { "type": "string" },
+        "roomId": { "type": "string" },
+        "roomTitle": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "claimKind": { "type": "string" },
+        "milestoneLevel": { "type": "integer" },
+        "taskId": { "type": "string" },
+        "rewardTitle": { "type": "string" },
+        "rewardType": { "type": "string" },
+        "rarity": { "type": "string" },
+        "mysteryPackTier": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "claimedAtMs": { "type": "integer" }
+      },
+      "required": ["id", "uid", "roomId", "dateKey", "claimKind", "rewardTitle", "claimedAtMs"]
+    },
+    "RoomTaskAuditLog": {
+      "title": "RoomTaskAuditLog",
+      "description": "Immutable audit trail for gift reversals, punishment cycle disables, and room task config edits.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "action": { "type": "string" },
+        "roomId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "txId": { "type": "string" },
+        "deltaBeans": { "type": "integer" },
+        "deltaPoints": { "type": "integer" },
+        "reason": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "createdAtMs": { "type": "integer" }
+      },
+      "required": ["id", "action", "reason", "actorUid", "createdAtMs"]
     },
     "RankingRulesConfig": {
       "title": "RankingRulesConfig",
@@ -977,87 +1112,44 @@
     "/liveRooms/{roomId}/seatRequests/{reqUid}": {
       "description": "Guest seat join requests inside multi-guest, voice, or video rooms."
     },
+    "/users/{userId}/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/UserInventoryItem" },
+      "description": "User-owned Free Heat Gifts, cosmetics, avatar frames, pendants, entrance effects, chat bubbles, medals, and temporary privileges."
+    },
     "/liveRooms/{roomId}/daily_tasks/{dateKey}": {
       "schema": { "$ref": "#/entities/RoomDailyTask" },
-      "description": "Manila-timezone daily task counters (YYYY-MM-DD) for live rooms, written strictly by server."
+      "description": "Daily task cycle counters, points, milestone snapshots, and punishment flags keyed by YYYY-MM-DD."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}/contributors/{uid}": {
+      "schema": { "$ref": "#/entities/RoomDailyTaskContributor" },
+      "description": "Per-UID per-room per-cycle contribution breakdown (Beans, Mic, Unique Givers)."
     },
     "/liveRooms/{roomId}/daily_tasks/{dateKey}/givers/{uid}": {
       "schema": { "$ref": "#/entities/RoomDailyTaskMarker" },
-      "description": "Per-user deduplication marker ensuring unique_givers_count increments once per user per Manila day."
+      "description": "Per-user deduplication marker ensuring unique_givers_count increments once per user per cycle."
     },
     "/liveRooms/{roomId}/daily_tasks/{dateKey}/guests/{uid}": {
       "schema": { "$ref": "#/entities/RoomDailyTaskMarker" },
-      "description": "Per-user deduplication marker ensuring unique_guests_count increments once per user per Manila day."
+      "description": "Per-user deduplication marker ensuring active mic participation increments once per user per cycle."
+    },
+    "/liveRooms/{roomId}/daily_tasks/{dateKey}/eventMarkers/{eventKey}": {
+      "description": "Idempotency event markers preventing duplicate gift transaction point awards."
     },
     "/liveRooms/{roomId}/daily_tasks/{dateKey}/claims/{claimId}": {
       "schema": { "$ref": "#/entities/RoomDailyTaskClaim" },
-      "description": "One-time host and participant daily task reward claim receipts."
+      "description": "One-time host and contributor milestone & regular task reward claim receipts."
     },
-    "/follows/{followId}": {
-      "description": "Follower -> Target user social graph links."
+    "/roomTaskConfig/{configId}": {
+      "schema": { "$ref": "#/entities/RoomDailyTaskConfig" },
+      "description": "Global admin-configurable settings for Room Daily Tasks, milestone thresholds, rewards, reset schedule, and Mystery Pack pools."
     },
-    "/wallets/{uid}": {
-      "description": "HIRAYA user diamond balance and creator earnings wallet."
+    "/roomTaskRewardHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/RoomTaskRewardHistory" },
+      "description": "User-facing history of claimed room daily task rewards and mystery pack opens."
     },
-    "/walletTransactions/{txId}": {
-      "description": "Diamond recharge, gift, mission, withdrawal, and admin wallet ledger."
-    },
-    "/rechargeOrders/{orderId}": {
-      "description": "PayMongo GCash diamond recharge checkout & payment verification records."
-    },
-    "/giftTransactions/{txId}": {
-      "description": "Real-time virtual gift send/receive ledger."
-    },
-    "/withdrawalRequests/{reqId}": {
-      "description": "Creator diamond-to-cash GCash payout withdrawal requests."
-    },
-    "/pkBattles/{battleId}": {
-      "description": "Live room PK Battles with countdown timer and real-time diamond scores."
-    },
-    "/userMissions/{entryId}": {
-      "description": "User mission completion and claim tracking."
-    },
-    "/events/{eventId}": {
-      "description": "Platform events (Lucky Star, creator campaigns)."
-    },
-    "/moderationQueue/{itemId}": {
-      "description": "Gemini AI moderation & human review queue."
-    },
-    "/userWarnings/{warningId}": {
-      "description": "Admin moderation warnings and strikes issued to users."
-    },
-    "/reportAppeals/{appealId}": {
-      "description": "User appeals for moderation decisions or account restrictions."
-    },
-    "/adminAuditLogs/{logId}": {
-      "description": "Administrator action audit trail."
-    },
-    "/platformSettings/{settingId}": {
-      "description": "Global HIRAYA platform settings managed by administrators."
-    },
-    "/rankingRulesConfig/{configId}": {
-      "schema": { "$ref": "#/entities/RankingRulesConfig" },
-      "description": "Server-authoritative scoring rules and regional configuration for live rankings."
-    },
-    "/rankingPeriods/{periodDocId}": {
-      "schema": { "$ref": "#/entities/RankingPeriod" },
-      "description": "Authoritative hourly, daily, and weekly ranking period state and boundaries."
-    },
-    "/rankingEntries/{entryId}": {
-      "schema": { "$ref": "#/entities/RankingLeaderboardEntry" },
-      "description": "Pre-aggregated, PII-free leaderboard entries keyed by periodDocId and UID."
-    },
-    "/rankingContributions/{contribId}": {
-      "schema": { "$ref": "#/entities/RankingContribution" },
-      "description": "Idempotent contribution ledger linking verified gift/engagement events to scores."
-    },
-    "/rankingSnapshots/{snapshotId}": {
-      "schema": { "$ref": "#/entities/RankingSnapshot" },
-      "description": "Immutable historical ranking winner archives saved upon period rollover."
-    },
-    "/rankingBadges/{badgeId}": {
-      "schema": { "$ref": "#/entities/RankingBadge" },
-      "description": "Period-scoped and archived champion badges displayed in rooms, lists, and profiles."
+    "/roomTaskAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/RoomTaskAuditLog" },
+      "description": "Immutable admin audit trail for gift reversals, cycle punishment toggles, and config changes."
     },
     "/rankingAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/RankingAuditLog" },

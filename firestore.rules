@@ -404,6 +404,60 @@ service cloud.firestore {
         && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId))
         && matchesDirectoryAfter(incoming(), userId);
       allow delete: if isValidId(userId) && isAdmin();
+
+      match /inventory/{itemId} {
+        allow get, list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId)
+          && isValidId(itemId)
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && isApprovedMember()
+              && incoming().id == itemId
+              && incoming().uid == userId
+              && incoming().quantity is int && incoming().quantity >= 1
+              && incoming().sourceRoomId is string && incoming().sourceRoomId.size() >= 1
+              && incoming().sourceDateKey is string && incoming().sourceDateKey.matches('^\\d{4}-\\d{2}-\\d{2}$')
+              && incoming().lastClaimId is string && incoming().lastClaimId.size() >= 1
+              && (
+                existsAfter(/databases/$(database)/documents/liveRooms/$(incoming().sourceRoomId)/daily_tasks/$(incoming().sourceDateKey)/claims/$(incoming().lastClaimId))
+                || exists(/databases/$(database)/documents/liveRooms/$(incoming().sourceRoomId)/daily_tasks/$(incoming().sourceDateKey)/claims/$(incoming().lastClaimId))
+              )
+            )
+          );
+        allow update: if isValidId(userId)
+          && isValidId(itemId)
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && isApprovedMember()
+              && incoming().uid == userId
+              && incoming().itemId == existing().itemId
+              && incoming().itemType == existing().itemType
+              && incoming().quantity is int && incoming().quantity >= 0
+              && (
+                incoming().diff(existing()).affectedKeys().hasOnly(['isEquipped', 'updatedAtMs'])
+                || (
+                  existing().itemType == 'free_heat_gift'
+                  && incoming().quantity == existing().quantity - 1
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'updatedAtMs'])
+                )
+                || (
+                  incoming().lastClaimId is string
+                  && incoming().lastClaimId != existing().get('lastClaimId', '')
+                  && incoming().quantity > existing().quantity
+                  && (
+                    existsAfter(/databases/$(database)/documents/liveRooms/$(incoming().sourceRoomId)/daily_tasks/$(incoming().sourceDateKey)/claims/$(incoming().lastClaimId))
+                    || exists(/databases/$(database)/documents/liveRooms/$(incoming().sourceRoomId)/daily_tasks/$(incoming().sourceDateKey)/claims/$(incoming().lastClaimId))
+                  )
+                )
+              )
+            )
+          );
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -1355,28 +1409,194 @@ service cloud.firestore {
       }
 
       match /daily_tasks/{dateKey} {
-        allow get: if isValidId(roomId)
-          && isValidId(dateKey)
+        function isValidTaskDateKey(key) {
+          return key is string && key.matches('^\\d{4}-\\d{2}-\\d{2}$');
+        }
+
+        function isEligibleTaskRoom() {
+          let roomData = get(/databases/$(database)/documents/liveRooms/$(roomId)).data;
+          return exists(/databases/$(database)/documents/liveRooms/$(roomId))
+            && roomData.isRestricted == false;
+        }
+
+        allow get, list: if isValidId(roomId)
+          && isValidTaskDateKey(dateKey)
           && (isApprovedMember() || isAdmin());
-        allow list: if isValidId(roomId) && (isApprovedMember() || isAdmin());
-        allow create, update, delete: if false;
+        allow create: if isValidId(roomId)
+          && isValidTaskDateKey(dateKey)
+          && (isApprovedMember() || isAdmin())
+          && (isNotMuted() || isAdmin())
+          && isEligibleTaskRoom()
+          && incoming().roomId == roomId
+          && incoming().dateKey == dateKey
+          && incoming().hostUid == get(/databases/$(database)/documents/liveRooms/$(roomId)).data.hostUid
+          && incoming().totalPoints is int && incoming().totalPoints >= 0
+          && incoming().beansPoints is int && incoming().beansPoints >= 0
+          && incoming().micPoints is int && incoming().micPoints >= 0
+          && incoming().giverPoints is int && incoming().giverPoints >= 0
+          && incoming().totalPoints == incoming().beansPoints + incoming().micPoints + incoming().giverPoints
+          && incoming().beans_received is int && incoming().beans_received >= 0
+          && incoming().unique_givers_count is int && incoming().unique_givers_count >= 0
+          && incoming().unique_guests_count is int && incoming().unique_guests_count >= 0
+          && incoming().heart_count is int && incoming().heart_count >= 0
+          && incoming().get('isDisabledByPunishment', false) == false
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(roomId)
+          && isValidTaskDateKey(dateKey)
+          && incoming().roomId == roomId
+          && incoming().dateKey == dateKey
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin()
+            || (
+              (isApprovedMember() || isAdmin())
+              && (isNotMuted() || isAdmin())
+              && isEligibleTaskRoom()
+              && existing().get('isDisabledByPunishment', false) == false
+              && incoming().get('isDisabledByPunishment', false) == false
+              && incoming().hostUid == existing().hostUid
+              && incoming().totalPoints is int
+              && incoming().beansPoints is int
+              && incoming().micPoints is int
+              && incoming().giverPoints is int
+              && incoming().totalPoints == incoming().beansPoints + incoming().micPoints + incoming().giverPoints
+              && incoming().beansPoints >= existing().beansPoints
+              && incoming().micPoints >= existing().micPoints
+              && incoming().giverPoints >= existing().giverPoints
+              && incoming().totalPoints >= existing().totalPoints
+              && incoming().beans_received >= existing().beans_received
+              && incoming().unique_givers_count >= existing().unique_givers_count
+              && incoming().unique_guests_count >= existing().unique_guests_count
+              && incoming().heart_count >= existing().heart_count
+              && incoming().get('participantClaimsCount', 0) >= existing().get('participantClaimsCount', 0)
+            )
+          );
+        allow delete: if false;
+
+        match /contributors/{uid} {
+          allow get, list: if isValidId(roomId) && isValidTaskDateKey(dateKey) && (isApprovedMember() || isAdmin());
+          allow create: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(uid)
+            && (isApprovedMember() || isAdmin())
+            && (isOwner(uid) || isRoomHostOrRoomAdmin(roomId) || isAdmin())
+            && incoming().uid == uid
+            && incoming().roomId == roomId
+            && incoming().dateKey == dateKey
+            && incoming().totalPoints is int && incoming().totalPoints >= 0
+            && incoming().beansPoints is int && incoming().beansPoints >= 0
+            && incoming().micPoints is int && incoming().micPoints >= 0
+            && incoming().giverPoints is int && incoming().giverPoints >= 0
+            && incoming().totalPoints == incoming().beansPoints + incoming().micPoints + incoming().giverPoints
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(uid)
+            && incoming().uid == uid
+            && incoming().roomId == roomId
+            && incoming().dateKey == dateKey
+            && incoming().updatedAt == request.time
+            && (
+              isAdmin()
+              || (
+                (isApprovedMember() || isAdmin())
+                && (isOwner(uid) || isRoomHostOrRoomAdmin(roomId))
+                && incoming().totalPoints == incoming().beansPoints + incoming().micPoints + incoming().giverPoints
+                && incoming().totalPoints >= existing().totalPoints
+              )
+            );
+          allow delete: if false;
+        }
 
         match /givers/{uid} {
-          allow get: if isValidId(roomId) && isValidId(dateKey) && isValidId(uid) && isAdmin();
-          allow list: if isValidId(roomId) && isValidId(dateKey) && isAdmin();
-          allow create, update, delete: if false;
+          allow get, list: if isValidId(roomId) && isValidTaskDateKey(dateKey) && isValidId(uid) && (isApprovedMember() || isAdmin());
+          allow create: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(uid)
+            && (isApprovedMember() || isAdmin())
+            && uid == request.auth.uid
+            && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/givers/$(uid))
+            && incoming().uid == uid
+            && incoming().dateKey == dateKey
+            && incoming().updatedAt == request.time;
+          allow update, delete: if false;
         }
 
         match /guests/{uid} {
-          allow get: if isValidId(roomId) && isValidId(dateKey) && isValidId(uid) && isAdmin();
-          allow list: if isValidId(roomId) && isValidId(dateKey) && isAdmin();
-          allow create, update, delete: if false;
+          allow get, list: if isValidId(roomId) && isValidTaskDateKey(dateKey) && isValidId(uid) && (isApprovedMember() || isAdmin());
+          allow create: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(uid)
+            && (isApprovedMember() || isAdmin())
+            && (uid == request.auth.uid || isRoomHostOrRoomAdmin(roomId) || isAdmin())
+            && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/guests/$(uid))
+            && incoming().uid == uid
+            && incoming().dateKey == dateKey
+            && incoming().micActivated == true
+            && exists(/databases/$(database)/documents/liveRooms/$(roomId))
+            && get(/databases/$(database)/documents/liveRooms/$(roomId)).data.hostUid != uid
+            && incoming().updatedAt == request.time;
+          allow update, delete: if false;
+        }
+
+        match /eventMarkers/{eventKey} {
+          allow get, list: if isValidId(roomId) && isValidTaskDateKey(dateKey) && (isApprovedMember() || isAdmin());
+          allow create: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(eventKey)
+            && (isApprovedMember() || isAdmin())
+            && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/eventMarkers/$(eventKey))
+            && incoming().actorUid == request.auth.uid
+            && incoming().updatedAt == request.time;
+          allow update, delete: if false;
         }
 
         match /claims/{claimId} {
-          allow get: if isValidId(roomId) && isValidId(dateKey) && isValidId(claimId) && isAdmin();
-          allow list: if isValidId(roomId) && isValidId(dateKey) && isAdmin();
-          allow create, update, delete: if false;
+          allow get, list: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && (isApprovedMember() || isAdmin());
+          allow create: if isValidId(roomId)
+            && isValidTaskDateKey(dateKey)
+            && isValidId(claimId)
+            && (isApprovedMember() || isAdmin())
+            && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/claims/$(claimId))
+            && incoming().id == claimId
+            && incoming().uid == request.auth.uid
+            && incoming().roomId == roomId
+            && incoming().dateKey == dateKey
+            && incoming().claimedAtMs is int
+            && incoming().updatedAt == request.time
+            && exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey))
+            && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.get('isDisabledByPunishment', false) == false
+            && (
+              get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.get('expiresAtMs', 0) == 0
+              || request.time.toMillis() <= get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.get('expiresAtMs', 0)
+            )
+            && (
+              (
+                incoming().claimKind == 'owner_milestone'
+                && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.hostUid == request.auth.uid
+                && claimId == ('owner_lv' + string(incoming().milestoneLevel) + '_' + request.auth.uid)
+                && string(incoming().milestoneLevel) in get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates
+                && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates[string(incoming().milestoneLevel)].completed == true
+                && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates[string(incoming().milestoneLevel)].get('ownerClaimed', false) == false
+              )
+              || (
+                incoming().claimKind == 'contributor_milestone'
+                && claimId == ('contrib_lv' + string(incoming().milestoneLevel) + '_' + request.auth.uid)
+                && string(incoming().milestoneLevel) in get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates
+                && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates[string(incoming().milestoneLevel)].completed == true
+                && request.auth.uid in get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.milestoneStates[string(incoming().milestoneLevel)].eligibleContributorUids
+              )
+              || (
+                incoming().claimKind == 'regular_task'
+                && claimId == ('task_' + incoming().taskId + '_' + string(incoming().occurrence) + '_' + request.auth.uid)
+                && incoming().taskId in get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.regularTaskCompletions
+                && incoming().occurrence >= 1
+                && incoming().occurrence <= get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.regularTaskCompletions[incoming().taskId]
+              )
+            );
+          allow update, delete: if false;
         }
       }
     }
@@ -1561,6 +1781,37 @@ service cloud.firestore {
     match /rankingAuditLogs/{logId} {
       allow get, list: if isAdmin();
       allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // HIRAYA Room Daily Tasks Config, Reward History & Immutable Audit Logs
+    // -------------------------------------------------------------------------
+    match /roomTaskConfig/{configId} {
+      allow get, list: if isApprovedMember() || isAdmin();
+      allow create, update: if isValidId(configId) && configId == 'global' && isAdmin();
+      allow delete: if false;
+    }
+
+    match /roomTaskRewardHistory/{historyId} {
+      allow get: if isValidId(historyId)
+        && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(historyId)
+        && (isApprovedMember() || isAdmin())
+        && incoming().id == historyId
+        && incoming().uid == request.auth.uid
+        && incoming().claimedAtMs is int;
+      allow update, delete: if false;
+    }
+
+    match /roomTaskAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAtMs is int;
+      allow update, delete: if false;
     }
   }
 }
