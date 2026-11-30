@@ -489,6 +489,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ).onSuccess {
                 showBanner("Welcome to HIRAYA, ${it.displayName}!", isError = false)
             }.onFailure { err ->
+                android.util.Log.e("HirayaAuth", "completeProfile failed: ${err.message}", err)
                 showBanner(err.message ?: "Unable to save profile.", isError = true)
             }
             _isBusy.value = false

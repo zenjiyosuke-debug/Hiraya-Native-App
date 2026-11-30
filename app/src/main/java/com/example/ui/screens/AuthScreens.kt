@@ -486,6 +486,8 @@ fun CompleteProfileScreen(
 
             Spacer(Modifier.height(6.dp))
 
+            StatusBanner(statusMessage, statusIsError, onDismissBanner)
+
             HirayaGradientButton(
                 text = "Enter HIRAYA",
                 isLoading = isBusy,

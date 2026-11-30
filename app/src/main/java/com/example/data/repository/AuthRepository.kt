@@ -25,19 +25,25 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 sealed interface AuthResult {
@@ -83,6 +89,10 @@ class AuthRepository(
             close()
             return@callbackFlow
         }
+        launch {
+            runCatching { firestore.enableNetwork().await() }
+                .onFailure { Log.w(TAG, "observeAccount enableNetwork warning for uid=$uid", it) }
+        }
         val docRef = firestore.collection("users").document(uid)
         val reg = docRef.addSnapshotListener { snap, error ->
             if (error != null) {
@@ -105,7 +115,7 @@ class AuthRepository(
         awaitClose { reg.remove() }
     }.catch { error ->
         if (FirestoreErrorHandler.shouldRethrowCancellation(error)) throw error
-        emit(AccountStreamState.Error(FirestoreErrorHandler.toFriendlyMessage(error)))
+        emit(AccountStreamState.Error(FirestoreErrorHandler.toFriendlyMessage(error, OperationType.GET, "users/$uid")))
     }
 
     suspend fun signInWithGoogleInteractive(activityContext: Context): AuthResult {
@@ -197,8 +207,8 @@ class AuthRepository(
         val fbUser = auth.currentUser
             ?: return Result.failure(IllegalStateException("Sign in with Google first."))
         val uid = fbUser.uid
-        val email = fbUser.email?.trim().takeIf { !it.isNullOrBlank() && it.length >= 3 }
-            ?: "${uid.take(12)}@hiraya.app"
+        val email = (fbUser.email?.trim().takeIf { !it.isNullOrBlank() && it.length >= 3 }
+            ?: "${uid.take(12)}@hiraya.app").take(160)
 
         val cleanDisplayName = displayName.trim().take(60)
         if (cleanDisplayName.length < 2) {
@@ -229,13 +239,35 @@ class AuthRepository(
             email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
         val assignedRole = if (isBootstrapped) "Owner" else "Member"
 
+        var currentStepPath = "auth/idToken"
+        var currentOp = OperationType.CREATE
         return try {
-            val usernameSnap = firestore.collection("usernames").document(usernameLower).get().await()
-            if (usernameSnap.exists() && usernameSnap.getString("uid") != uid) {
+            // Verify Google/Firebase ID token is active before touching Firestore
+            val tokenResult = fbUser.getIdToken(true).await()
+            if (tokenResult.token.isNullOrBlank()) {
+                return Result.failure(IllegalStateException("Google authentication token is missing. Please sign in again."))
+            }
+
+            // Ensure Firestore transport is online after returning from Google Sign-In UI
+            runCatching { firestore.enableNetwork().await() }
+                .onFailure { Log.w(TAG, "enableNetwork() warning before registration", it) }
+
+            currentOp = OperationType.GET
+            currentStepPath = "usernames/$usernameLower"
+            val usernameSnap = fetchServerDocOrNullOnTransientOffline(
+                firestore.collection("usernames").document(usernameLower),
+                currentStepPath
+            )
+            if (usernameSnap != null && usernameSnap.exists() && usernameSnap.getString("uid") != uid) {
                 return Result.failure(IllegalStateException("That @username is already taken."))
             }
-            val bigoSnap = firestore.collection("bigoIds").document(bigoIdLower).get().await()
-            if (bigoSnap.exists() && bigoSnap.getString("uid") != uid) {
+
+            currentStepPath = "bigoIds/$bigoIdLower"
+            val bigoSnap = fetchServerDocOrNullOnTransientOffline(
+                firestore.collection("bigoIds").document(bigoIdLower),
+                currentStepPath
+            )
+            if (bigoSnap != null && bigoSnap.exists() && bigoSnap.getString("uid") != uid) {
                 return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
             }
 
@@ -304,40 +336,152 @@ class AuthRepository(
                 "lastActive" to ts
             )
 
-            val batch = firestore.batch()
-            if (!usernameSnap.exists()) {
-                batch.set(
-                    firestore.collection("usernames").document(usernameLower),
-                    mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
-                )
-            }
-            if (!bigoSnap.exists()) {
-                batch.set(
-                    firestore.collection("bigoIds").document(bigoIdLower),
-                    mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
-                )
-            }
-            batch.set(firestore.collection("users").document(uid), userPayload)
-            batch.set(firestore.collection("memberDirectory").document(uid), directoryPayload)
-            batch.set(
-                firestore.collection("wallets").document(uid),
-                mapOf(
-                    "uid" to uid,
-                    "diamondBalance" to 0,
-                    "earningsDiamonds" to 0,
-                    "totalRecharged" to 0,
-                    "totalSpent" to 0
-                )
+            currentOp = OperationType.CREATE
+            currentStepPath = "users/$uid"
+            val walletsPayload = mapOf(
+                "uid" to uid,
+                "diamondBalance" to 0,
+                "earningsDiamonds" to 0,
+                "totalRecharged" to 0,
+                "totalSpent" to 0
             )
-            batch.commit().await()
+            commitBatchWithRetry(uid) {
+                firestore.batch().apply {
+                    if (usernameSnap == null || !usernameSnap.exists()) {
+                        set(
+                            firestore.collection("usernames").document(usernameLower),
+                            mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
+                        )
+                    }
+                    if (bigoSnap == null || !bigoSnap.exists()) {
+                        set(
+                            firestore.collection("bigoIds").document(bigoIdLower),
+                            mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
+                        )
+                    }
+                    set(firestore.collection("users").document(uid), userPayload)
+                    set(firestore.collection("memberDirectory").document(uid), directoryPayload)
+                    set(firestore.collection("wallets").document(uid), walletsPayload)
+                }
+            }
 
-            val snap = firestore.collection("users").document(uid).get().await()
-            Result.success(mapUserDoc(uid, snap))
+            val snap = runCatching {
+                firestore.collection("users").document(uid).get(Source.SERVER).await()
+            }.getOrElse {
+                runCatching {
+                    firestore.collection("users").document(uid).get(Source.CACHE).await()
+                }.getOrNull()
+            }
+
+            if (snap != null && snap.exists()) {
+                Result.success(mapUserDoc(uid, snap))
+            } else {
+                Result.success(
+                    UserAccount(
+                        uid = uid,
+                        email = email,
+                        username = cleanUsername,
+                        usernameLower = usernameLower,
+                        displayName = cleanDisplayName,
+                        bigoId = cleanBigoId,
+                        bigoIdLower = bigoIdLower,
+                        profilePicture = cleanAvatar,
+                        bio = cleanBio,
+                        familyRole = assignedRole,
+                        accountStatus = "approved",
+                        isMuted = false,
+                        vipLevel = 0,
+                        userLevel = 1,
+                        xp = 0,
+                        isVerifiedBadge = isBootstrapped,
+                        isCreatorBadge = isBootstrapped,
+                        country = cleanCountry,
+                        city = cleanCity,
+                        familyName = "HIRAYA"
+                    )
+                )
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = FirestoreErrorHandler.handle(e, OperationType.CREATE, "users/$uid")
+            val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            if (fs?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                val takenUsername = runCatching {
+                    val s = firestore.collection("usernames").document(usernameLower).get(Source.SERVER).await()
+                    s.exists() && s.getString("uid") != uid
+                }.getOrDefault(false)
+                if (takenUsername) {
+                    return Result.failure(IllegalStateException("That @username is already taken."))
+                }
+                val takenBigoId = runCatching {
+                    val s = firestore.collection("bigoIds").document(bigoIdLower).get(Source.SERVER).await()
+                    s.exists() && s.getString("uid") != uid
+                }.getOrDefault(false)
+                if (takenBigoId) {
+                    return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
+                }
+            }
+            val msg = FirestoreErrorHandler.handle(e, currentOp, currentStepPath)
             Result.failure(IllegalStateException(msg, e))
+        }
+    }
+
+    private suspend fun fetchServerDocOrNullOnTransientOffline(
+        docRef: DocumentReference,
+        path: String
+    ): DocumentSnapshot? {
+        repeat(2) { attempt ->
+            try {
+                return withTimeoutOrNull(8_000L) {
+                    docRef.get(Source.SERVER).await()
+                } ?: throw FirebaseFirestoreException(
+                    "Timed out reading $path",
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                Log.w(TAG, "Transient Firestore read failure on '$path' (attempt ${attempt + 1}): ${fs?.code?.name}: ${fs?.message}", e)
+                if (attempt == 0) {
+                    runCatching { firestore.enableNetwork().await() }
+                    delay(350L)
+                }
+            }
+        }
+        Log.w(TAG, "Proceeding to atomic batch registration after transient read failure on '$path'")
+        return null
+    }
+
+    private suspend fun commitBatchWithRetry(uid: String, buildBatch: () -> WriteBatch) {
+        repeat(2) { attempt ->
+            try {
+                val batch = buildBatch()
+                val committed = withTimeoutOrNull(25_000L) {
+                    batch.commit().await()
+                    true
+                }
+                if (committed != true) {
+                    throw FirebaseFirestoreException(
+                        "Registration write timed out after 25s (Firestore gRPC stream did not respond).",
+                        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    )
+                }
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient || attempt == 1) throw e
+                Log.w(TAG, "Transient Firestore commit failure for users/$uid (attempt ${attempt + 1}): ${fs?.code?.name}: ${fs?.message}", e)
+                runCatching { firestore.enableNetwork().await() }
+                delay(500L)
+            }
         }
     }
 
