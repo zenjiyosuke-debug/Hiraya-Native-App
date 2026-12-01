@@ -15,6 +15,8 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.core.FirestoreErrorHandler
+import com.example.core.FirestoreRestClient
+import com.example.core.FirestoreRestWrite
 import com.example.core.OperationType
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.PrivacyPrefs
@@ -69,7 +71,8 @@ sealed interface AccountStreamState {
 class AuthRepository(
     private val context: Context,
     private val auth: FirebaseAuth,
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    private val restClient: FirestoreRestClient? = null
 ) {
     private val credentialManager by lazy { CredentialManager.create(context) }
 
@@ -575,16 +578,43 @@ class AuthRepository(
                 "totalRecharged" to 0,
                 "totalSpent" to 0
             )
-            commitBatchWithRetry(uid) {
+            val usernamePayload = mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
+            val bigoIdPayload = mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
+            val restWrites = listOf(
+                FirestoreRestWrite(
+                    documentPath = "usernames/$usernameLower",
+                    fields = usernamePayload,
+                    serverTimestampFields = listOf("createdAt"),
+                    requireExists = false
+                ),
+                FirestoreRestWrite(
+                    documentPath = "bigoIds/$bigoIdLower",
+                    fields = bigoIdPayload,
+                    serverTimestampFields = listOf("createdAt", "updatedAt"),
+                    requireExists = false
+                ),
+                FirestoreRestWrite(
+                    documentPath = "users/$uid",
+                    fields = userPayload,
+                    serverTimestampFields = listOf("createdAt", "updatedAt", "lastActive"),
+                    requireExists = false
+                ),
+                FirestoreRestWrite(
+                    documentPath = "memberDirectory/$uid",
+                    fields = directoryPayload,
+                    serverTimestampFields = listOf("createdAt", "updatedAt", "lastActive"),
+                    requireExists = false
+                ),
+                FirestoreRestWrite(
+                    documentPath = "wallets/$uid",
+                    fields = walletsPayload,
+                    requireExists = false
+                )
+            )
+            commitBatchWithRetry(uid, restWrites) {
                 firestore.batch().apply {
-                    set(
-                        firestore.collection("usernames").document(usernameLower),
-                        mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
-                    )
-                    set(
-                        firestore.collection("bigoIds").document(bigoIdLower),
-                        mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
-                    )
+                    set(firestore.collection("usernames").document(usernameLower), usernamePayload)
+                    set(firestore.collection("bigoIds").document(bigoIdLower), bigoIdPayload)
                     set(firestore.collection("users").document(uid), userPayload)
                     set(firestore.collection("memberDirectory").document(uid), directoryPayload)
                     set(firestore.collection("wallets").document(uid), walletsPayload)
@@ -593,13 +623,12 @@ class AuthRepository(
 
             Log.i(DIAG_TAG, "[Stage 7] Batch registration committed successfully for users/$uid")
             val snap = runCatching {
-                firestore.collection("users").document(uid).get(Source.SERVER).await()
-            }.getOrElse { serverErr ->
-                Log.w(DIAG_TAG, "[Stage 7] Post-commit SERVER read failed for users/$uid (${serverErr.javaClass.name}: ${serverErr.message}), trying CACHE", serverErr)
-                runCatching {
-                    firestore.collection("users").document(uid).get(Source.CACHE).await()
-                }.getOrNull()
-            }
+                withTimeoutOrNull(3_000L) {
+                    firestore.collection("users").document(uid).get(Source.SERVER).await()
+                }
+            }.getOrNull() ?: runCatching {
+                firestore.collection("users").document(uid).get(Source.CACHE).await()
+            }.getOrNull()
 
             if (snap != null && snap.exists()) {
                 Log.i(DIAG_TAG, "[Stage 7] Registration complete; verified users/$uid from Firestore (fromCache=${snap.metadata.isFromCache})")
@@ -667,59 +696,64 @@ class AuthRepository(
         docRef: DocumentReference,
         path: String
     ): DocumentSnapshot? {
-        repeat(2) { attempt ->
-            try {
-                return withTimeoutOrNull(8_000L) {
-                    docRef.get(Source.SERVER).await()
-                } ?: throw FirebaseFirestoreException(
-                    "Timed out reading $path",
-                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
-                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
-                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-                if (!isTransient) throw e
-                Log.w(TAG, "Transient Firestore read failure on '$path' (attempt ${attempt + 1}): ${fs?.code?.name}: ${fs?.message}", e)
-                if (attempt == 0) {
-                    runCatching { firestore.enableNetwork().await() }
-                    delay(350L)
-                }
-            }
+        try {
+            return withTimeoutOrNull(4_000L) {
+                docRef.get(Source.SERVER).await()
+            } ?: throw FirebaseFirestoreException(
+                "Timed out reading $path",
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            if (!isTransient) throw e
+            Log.w(TAG, "Transient Firestore read failure on '$path': ${fs?.code?.name}: ${fs?.message}", e)
+            runCatching { firestore.enableNetwork().await() }
         }
         Log.w(TAG, "Proceeding to atomic batch registration after transient read failure on '$path'")
         return null
     }
 
-    private suspend fun commitBatchWithRetry(uid: String, buildBatch: () -> WriteBatch) {
-        repeat(2) { attempt ->
-            try {
-                val batch = buildBatch()
-                val committed = withTimeoutOrNull(25_000L) {
-                    batch.commit().await()
-                    true
-                }
-                if (committed != true) {
-                    throw FirebaseFirestoreException(
-                        "Registration write timed out after 25s (Firestore gRPC stream did not respond).",
-                        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-                    )
-                }
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
-                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
-                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-                if (!isTransient || attempt == 1) throw e
-                Log.w(TAG, "Transient Firestore commit failure for users/$uid (attempt ${attempt + 1}): ${fs?.code?.name}: ${fs?.message}", e)
-                runCatching { firestore.enableNetwork().await() }
-                delay(500L)
+    private suspend fun commitBatchWithRetry(
+        uid: String,
+        restWrites: List<FirestoreRestWrite>,
+        buildBatch: () -> WriteBatch
+    ) {
+        try {
+            val batch = buildBatch()
+            val committed = withTimeoutOrNull(6_000L) {
+                batch.commit().await()
+                true
             }
+            if (committed == true) return
+            Log.w(TAG, "gRPC batch commit timed out for users/$uid after 6s — attempting Firestore REST API commit.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            if (!isTransient) throw e
+            Log.w(TAG, "Transient Firestore commit failure for users/$uid: ${fs?.code?.name}: ${fs?.message} — attempting REST fallback.", e)
+            runCatching { firestore.enableNetwork().await() }
         }
+
+        val rest = restClient
+        if (rest != null) {
+            val restRes = rest.commit(restWrites)
+            if (restRes.isSuccess) return
+            throw restRes.exceptionOrNull() ?: FirebaseFirestoreException(
+                "Registration commit failed over REST API.",
+                FirebaseFirestoreException.Code.UNAVAILABLE
+            )
+        }
+        throw FirebaseFirestoreException(
+            "Registration write timed out (Firestore gRPC stream did not respond).",
+            FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+        )
     }
 
     suspend fun updatePresence(uid: String, isOnline: Boolean) {
@@ -744,12 +778,31 @@ class AuthRepository(
     suspend fun syncFcmToken(uid: String, pushEnabled: Boolean? = null): Result<Unit> {
         if (uid.isBlank()) return Result.failure(IllegalStateException("Sign in required."))
         return try {
-            val token = FirebaseMessaging.getInstance().token.await().trim()
-            val userRef = firestore.collection("users").document(uid)
-            val snap = userRef.get().await()
-            if (!snap.exists()) return Result.success(Unit)
+            val token = runCatching {
+                withTimeoutOrNull(4_000L) {
+                    FirebaseMessaging.getInstance().token.await().trim()
+                }
+            }.getOrNull().orEmpty()
 
-            val existingTokens = (snap.get("fcmTokens") as? List<*>)
+            val userRef = firestore.collection("users").document(uid)
+            val grpcSnap = withTimeoutOrNull(4_000L) {
+                runCatching { userRef.get().await() }.getOrNull()
+            }
+
+            val existingTokensRaw: List<*>?
+            val existingPrefsRaw: Map<*, *>?
+            if (grpcSnap != null) {
+                if (!grpcSnap.exists()) return Result.success(Unit)
+                existingTokensRaw = grpcSnap.get("fcmTokens") as? List<*>
+                existingPrefsRaw = grpcSnap.get("notificationPrefs") as? Map<*, *>
+            } else {
+                val restDoc = restClient?.getDocument("users/$uid")?.getOrNull()
+                    ?: return Result.success(Unit)
+                existingTokensRaw = restDoc["fcmTokens"] as? List<*>
+                existingPrefsRaw = restDoc["notificationPrefs"] as? Map<*, *>
+            }
+
+            val existingTokens = existingTokensRaw
                 ?.mapNotNull { it as? String }
                 ?.filter { it.isNotBlank() && it != token }
                 .orEmpty()
@@ -759,7 +812,7 @@ class AuthRepository(
                 existingTokens.take(5)
             }
 
-            val existingPrefs = snap.get("notificationPrefs") as? Map<*, *> ?: emptyMap<Any, Any>()
+            val existingPrefs = existingPrefsRaw ?: emptyMap<Any, Any>()
             val nextPrefs = mapOf(
                 "groupChat" to (existingPrefs["groupChat"] as? Boolean ?: true),
                 "directMessages" to (existingPrefs["directMessages"] as? Boolean ?: true),
@@ -768,14 +821,44 @@ class AuthRepository(
             )
 
             val ts = FieldValue.serverTimestamp()
-            userRef.update(
-                mapOf(
-                    "fcmTokens" to nextTokens,
-                    "notificationPrefs" to nextPrefs,
-                    "updatedAt" to ts,
-                    "lastActive" to ts
+            val updateFields = mapOf(
+                "fcmTokens" to nextTokens,
+                "notificationPrefs" to nextPrefs,
+                "updatedAt" to ts,
+                "lastActive" to ts
+            )
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    userRef.update(updateFields).await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked && restClient != null) {
+                val restRes = restClient.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "users/$uid",
+                            fields = updateFields,
+                            serverTimestampFields = listOf("updatedAt", "lastActive"),
+                            requireExists = true,
+                            updateMaskFields = listOf("fcmTokens", "notificationPrefs", "updatedAt", "lastActive")
+                        )
+                    )
                 )
-            ).await()
+                if (restRes.isFailure) {
+                    return Result.failure(
+                        restRes.exceptionOrNull() ?: IllegalStateException("Unable to sync notification settings.")
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

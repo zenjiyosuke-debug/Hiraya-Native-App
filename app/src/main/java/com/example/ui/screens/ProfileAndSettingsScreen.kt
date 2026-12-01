@@ -64,6 +64,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -85,7 +86,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.example.core.PermissionUtils
 import com.example.core.TimeUtils
 import com.example.data.model.FollowRelation
 import com.example.data.model.GiftTransaction
@@ -1417,6 +1422,7 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var displayName by remember { mutableStateOf(account.displayName) }
     var bio by remember { mutableStateOf(account.bio) }
     var city by remember { mutableStateOf(account.city) }
@@ -1434,6 +1440,10 @@ fun SettingsScreen(
     var notifPush by remember(account.notificationPrefs.pushEnabled) {
         mutableStateOf(account.notificationPrefs.pushEnabled)
     }
+    var hasOsNotificationPerm by remember {
+        mutableStateOf(PermissionUtils.hasNotificationPermission(context))
+    }
+    var notifDeniedInDialog by remember { mutableStateOf(false) }
 
     var avatarUri by remember { mutableStateOf<Uri?>(null) }
     var coverUri by remember { mutableStateOf<Uri?>(null) }
@@ -1447,8 +1457,26 @@ fun SettingsScreen(
         if (uri != null) coverUri = uri
     }
     val pushPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasOsNotificationPerm = granted
         notifPush = granted
+        notifDeniedInDialog = !granted
         onTogglePushNotifications(granted)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = PermissionUtils.hasNotificationPermission(context)
+                if (nowGranted && !hasOsNotificationPerm) {
+                    notifPush = true
+                    notifDeniedInDialog = false
+                    onTogglePushNotifications(true)
+                }
+                hasOsNotificationPerm = nowGranted
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -1512,14 +1540,43 @@ fun SettingsScreen(
             ToggleRow("Group Chat Alerts", notifGroup) { notifGroup = it }
             ToggleRow("Direct Message Alerts", notifDm) { notifDm = it }
             ToggleRow("Announcement Alerts", notifAnn) { notifAnn = it }
-            ToggleRow("Push Notifications (FCM)", notifPush) { enabled ->
+            ToggleRow("Push Notifications (FCM)", notifPush && hasOsNotificationPerm) { enabled ->
                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    !PermissionUtils.hasNotificationPermission(context)
                 ) {
-                    pushPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    if (notifDeniedInDialog) {
+                        PermissionUtils.openNotificationSettings(context)
+                    } else {
+                        pushPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
                 } else {
                     notifPush = enabled
                     onTogglePushNotifications(enabled)
+                }
+            }
+            if (!hasOsNotificationPerm) {
+                Surface(
+                    color = Color(0xFF281938),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Android notification permission is off. Enable it to receive Live & DM alerts.",
+                            style = MaterialTheme.typography.bodySmall.copy(color = Color.White.copy(alpha = 0.88f)),
+                            modifier = Modifier.weight(1f).padding(end = 10.dp)
+                        )
+                        OutlinedButton(onClick = { PermissionUtils.openNotificationSettings(context) }) {
+                            Text("Settings")
+                        }
+                    }
                 }
             }
 

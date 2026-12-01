@@ -14,6 +14,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.core.FirestoreRestClient
+import com.example.core.FirestoreRestWrite
+import com.example.data.repository.BackendBridgeClient
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -24,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
 class HirayaFirebaseMessagingService : FirebaseMessagingService() {
@@ -47,6 +51,9 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
                         description = "Live stage invites, direct messages, gifts, and community announcements."
+                        enableLights(true)
+                        lightColor = 0xFF7C3AED.toInt()
+                        enableVibration(true)
                     }
                     manager.createNotificationChannel(channel)
                 }
@@ -84,7 +91,8 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_hiraya_notification)
+                .setColor(0xFF7C3AED.toInt())
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -107,29 +115,62 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val auth = FirebaseAuth.getInstance()
+        val uid = auth.currentUser?.uid ?: return
         if (token.isBlank()) return
 
         serviceScope.launch {
             runCatching {
                 val dbId = applicationContext.getString(R.string.firestore_database_id)
                 val firestore = FirebaseFirestore.getInstance(dbId)
+                val rest = FirestoreRestClient(
+                    context = applicationContext,
+                    auth = auth,
+                    firestore = firestore,
+                    httpClient = BackendBridgeClient(auth = auth).httpClient
+                )
                 val userRef = firestore.collection("users").document(uid)
-                val snap = userRef.get().await()
-                if (!snap.exists()) return@runCatching
-                val currentTokens = (snap.get("fcmTokens") as? List<*>)
-                    ?.mapNotNull { it as? String }
-                    ?.filter { it.isNotBlank() && it != token }
-                    .orEmpty()
-                val nextTokens = (listOf(token) + currentTokens).take(5)
+                val grpcSnap = withTimeoutOrNull(4_000L) {
+                    runCatching { userRef.get().await() }.getOrNull()
+                }
+                val existingTokens: List<String> = if (grpcSnap != null && grpcSnap.exists()) {
+                    (grpcSnap.get("fcmTokens") as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.filter { it.isNotBlank() && it != token }
+                        .orEmpty()
+                } else {
+                    val restDoc = rest.getDocument("users/$uid").getOrNull() ?: return@runCatching
+                    (restDoc["fcmTokens"] as? List<*>)
+                        ?.mapNotNull { it as? String }
+                        ?.filter { it.isNotBlank() && it != token }
+                        .orEmpty()
+                }
+                val nextTokens = (listOf(token) + existingTokens).take(5)
                 val ts = FieldValue.serverTimestamp()
-                userRef.update(
-                    mapOf(
-                        "fcmTokens" to nextTokens,
-                        "updatedAt" to ts,
-                        "lastActive" to ts
+                val fields = mapOf(
+                    "fcmTokens" to nextTokens,
+                    "updatedAt" to ts,
+                    "lastActive" to ts
+                )
+                val acked = withTimeoutOrNull(4_000L) {
+                    runCatching {
+                        userRef.update(fields).await()
+                        true
+                    }.getOrDefault(false)
+                } == true
+                if (!acked) {
+                    rest.commit(
+                        listOf(
+                            FirestoreRestWrite(
+                                documentPath = "users/$uid",
+                                fields = fields,
+                                serverTimestampFields = listOf("updatedAt", "lastActive"),
+                                requireExists = true,
+                                updateMaskFields = listOf("fcmTokens", "updatedAt", "lastActive")
+                            )
+                        )
                     )
-                ).await()
+                }
             }.onFailure {
                 Log.w(TAG, "Failed syncing refreshed FCM token", it)
             }

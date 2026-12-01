@@ -50,24 +50,116 @@ object HirayaExploreCountries {
 
     val all = page1 + page2
 
+    fun resolveOptionId(countryCode: String?, countryName: String?): String {
+        val cleanCode = countryCode.orEmpty().trim().uppercase()
+        if (cleanCode.isNotBlank()) {
+            all.firstOrNull { it.id.equals(cleanCode, true) || it.code.equals(cleanCode, true) }
+                ?.let { return it.id }
+            if (cleanCode == "GB" || cleanCode == "UK") return "GB"
+        }
+        val cleanName = countryName.orEmpty().trim().lowercase()
+        if (cleanName.isNotBlank()) {
+            all.firstOrNull { opt ->
+                opt.id != "ALL" && (
+                    opt.label.equals(cleanName, true) ||
+                        opt.keywords.any { kw -> matchesToken(cleanName, kw) }
+                    )
+            }?.let { return it.id }
+        }
+        return "ALL"
+    }
+
+    fun matchesCountry(
+        selectedCountryId: String,
+        hostCountry: String,
+        hostCity: String,
+        roomTitle: String,
+        roomCategory: String
+    ): Boolean {
+        if (selectedCountryId == "ALL") return true
+        val opt = all.firstOrNull { it.id.equals(selectedCountryId, ignoreCase = true) }
+            ?: return true
+        val normalizedHostCountry = hostCountry.trim()
+        if (normalizedHostCountry.isNotBlank()) {
+            if (normalizedHostCountry.equals(opt.label, ignoreCase = true) ||
+                normalizedHostCountry.equals(opt.code, ignoreCase = true) ||
+                normalizedHostCountry.equals(opt.id, ignoreCase = true)
+            ) {
+                return true
+            }
+            if (opt.keywords.any { kw -> matchesToken(normalizedHostCountry, kw) }) {
+                return true
+            }
+            // Host explicitly belongs to a different country; do not misclassify via room title/category
+            return false
+        }
+        val hay = "$hostCity $roomCategory $roomTitle"
+        return opt.keywords.any { kw -> matchesToken(hay, kw) }
+    }
+
+    fun cityMatchScore(
+        selectedCity: String,
+        hostCity: String,
+        hostCountry: String,
+        roomTitle: String,
+        roomCategory: String
+    ): Int {
+        val target = normalizeCityToken(selectedCity)
+        if (target.isBlank()) return 1
+        val cleanHostCity = normalizeCityToken(hostCity)
+        if (cleanHostCity.isNotBlank()) {
+            if (cleanHostCity == target) return 3
+            if (cleanHostCity.contains(target) || target.contains(cleanHostCity)) return 2
+            val metroCities = setOf(
+                "metro manila", "manila", "ncr", "quezon city", "makati",
+                "taguig", "bgc", "pasig", "mandaluyong", "pasay", "paranaque",
+                "las pinas", "marikina", "caloocan", "muntinlupa", "san juan", "valenzuela"
+            )
+            if (target in metroCities && cleanHostCity in metroCities) return 1
+            return 0
+        }
+        val fallbackHay = "$roomTitle $roomCategory $hostCountry".lowercase()
+        return if (matchesToken(fallbackHay, target)) 1 else 0
+    }
+
+    private fun normalizeCityToken(raw: String): String = raw
+        .trim()
+        .removePrefix("City of ")
+        .removePrefix("Municipality of ")
+        .replace("/ BGC", "", ignoreCase = true)
+        .replace(" City", "", ignoreCase = true)
+        .trim()
+        .lowercase()
+
+    private fun matchesToken(text: String, keyword: String): Boolean {
+        val lowerText = text.lowercase()
+        val kw = keyword.trim().lowercase()
+        if (kw.isEmpty()) return false
+        return if (kw.length <= 3) {
+            Regex("(^|[^a-z0-9])${Regex.escape(kw)}([^a-z0-9]|$)").containsMatchIn(lowerText)
+        } else {
+            lowerText.contains(kw)
+        }
+    }
+
     fun inferCountryCode(rawText: String?): Pair<String, String> {
         val raw = rawText.orEmpty().lowercase()
         return when {
-            raw.contains("japan") || raw.contains("tokyo") || raw == "jp" -> "JP" to "Japan"
-            raw.contains("korea") || raw.contains("seoul") || raw == "kr" -> "KR" to "Korea"
-            raw.contains("saudi") || raw.contains("riyadh") || raw == "sa" -> "SA" to "Saudi Arabia"
-            raw.contains("singapore") || raw == "sg" -> "SG" to "Singapore"
-            raw.contains("uae") || raw.contains("dubai") || raw == "ae" -> "AE" to "UAE"
-            raw.contains("usa") || raw.contains("united states") || raw == "us" -> "US" to "USA"
-            raw.contains("australia") || raw == "au" -> "AU" to "Australia"
-            raw.contains("malaysia") || raw == "my" -> "MY" to "Malaysia"
-            raw.contains("canada") || raw == "ca" -> "CA" to "Canada"
-            raw.contains("uk") || raw.contains("london") || raw == "gb" -> "GB" to "UK"
-            raw.contains("thailand") || raw == "th" -> "TH" to "Thailand"
-            raw.contains("new zealand") || raw == "nz" -> "NZ" to "New Zealand"
-            raw.contains("laos") || raw == "la" -> "LA" to "Laos"
-            raw.contains("cambodia") || raw == "kh" -> "KH" to "Cambodia"
-            raw.contains("global") || raw == "all" -> "GLOBAL" to "Global"
+            matchesToken(raw, "japan") || matchesToken(raw, "tokyo") || matchesToken(raw, "osaka") || matchesToken(raw, "jp") -> "JP" to "Japan"
+            matchesToken(raw, "korea") || matchesToken(raw, "seoul") || matchesToken(raw, "kr") -> "KR" to "Korea"
+            matchesToken(raw, "saudi") || matchesToken(raw, "riyadh") || matchesToken(raw, "jeddah") || matchesToken(raw, "sa") -> "SA" to "Saudi Arabia"
+            matchesToken(raw, "singapore") || matchesToken(raw, "sg") -> "SG" to "Singapore"
+            matchesToken(raw, "uae") || matchesToken(raw, "dubai") || matchesToken(raw, "abu dhabi") || matchesToken(raw, "ae") -> "AE" to "UAE"
+            matchesToken(raw, "usa") || matchesToken(raw, "united states") || matchesToken(raw, "new york") || matchesToken(raw, "california") || matchesToken(raw, "us") -> "US" to "USA"
+            matchesToken(raw, "australia") || matchesToken(raw, "sydney") || matchesToken(raw, "melbourne") || matchesToken(raw, "au") -> "AU" to "Australia"
+            matchesToken(raw, "malaysia") || matchesToken(raw, "kuala lumpur") || matchesToken(raw, "my") -> "MY" to "Malaysia"
+            matchesToken(raw, "canada") || matchesToken(raw, "toronto") || matchesToken(raw, "vancouver") || matchesToken(raw, "ca") -> "CA" to "Canada"
+            matchesToken(raw, "uk") || matchesToken(raw, "london") || matchesToken(raw, "britain") || matchesToken(raw, "gb") -> "GB" to "UK"
+            matchesToken(raw, "thailand") || matchesToken(raw, "bangkok") || matchesToken(raw, "th") -> "TH" to "Thailand"
+            matchesToken(raw, "new zealand") || matchesToken(raw, "auckland") || matchesToken(raw, "nz") -> "NZ" to "New Zealand"
+            matchesToken(raw, "laos") || matchesToken(raw, "vientiane") || matchesToken(raw, "la") -> "LA" to "Laos"
+            matchesToken(raw, "cambodia") || matchesToken(raw, "phnom penh") || matchesToken(raw, "kh") -> "KH" to "Cambodia"
+            matchesToken(raw, "global") || matchesToken(raw, "all") -> "GLOBAL" to "Global"
             else -> "PH" to "Philippines"
         }
     }

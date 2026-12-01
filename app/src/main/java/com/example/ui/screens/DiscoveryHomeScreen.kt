@@ -42,6 +42,7 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ScrollableTabRow
@@ -49,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,12 +62,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.core.LocationErrorKind
+import com.example.core.LocationHelper
+import com.example.core.PermissionUtils
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiscoveryCategory
 import com.example.data.model.DiscoveryRecommendationItem
@@ -102,6 +111,9 @@ fun DiscoveryHomeScreen(
     activeCategory: DiscoveryCategory,
     selectedCountry: String,
     selectedCity: String,
+    detectedCountryLabel: String = "Philippines",
+    isDetectingLocation: Boolean = false,
+    locationErrorKind: LocationErrorKind? = null,
     liveRooms: List<LiveRoom>,
     members: List<MemberDirectoryProfile>,
     follows: List<FollowRelation>,
@@ -109,7 +121,7 @@ fun DiscoveryHomeScreen(
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onSelectCountry: (String) -> Unit,
     onSelectCity: (String) -> Unit,
-    onDetectGpsLocation: () -> Unit,
+    onDetectGpsLocation: (applyCountryFilter: Boolean, silent: Boolean) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit,
     onOpenEvents: () -> Unit,
@@ -264,19 +276,26 @@ fun DiscoveryHomeScreen(
                         DiscoveryTab.EXPLORE -> ExploreDiscoveryPage(
                             selectedCountry = selectedCountry,
                             selectedCity = selectedCity,
+                            detectedCountryLabel = detectedCountryLabel,
+                            isDetectingLocation = isDetectingLocation,
+                            locationErrorKind = locationErrorKind,
                             liveRooms = sortedRooms,
                             memberByUid = memberByUid,
                             onSelectCountry = onSelectCountry,
+                            onDetectGps = { applyCountry, silent -> onDetectGpsLocation(applyCountry, silent) },
                             onEnterRoom = onEnterRoom,
                             onOpenLiveSetup = onOpenLiveSetup
                         )
 
                         DiscoveryTab.NEARBY -> NearbyDiscoveryPage(
                             selectedCity = selectedCity,
+                            detectedCountryLabel = detectedCountryLabel,
+                            isDetectingLocation = isDetectingLocation,
+                            locationErrorKind = locationErrorKind,
                             liveRooms = sortedRooms,
                             memberByUid = memberByUid,
                             onSelectCity = onSelectCity,
-                            onDetectGps = onDetectGpsLocation,
+                            onDetectGps = { silent -> onDetectGpsLocation(false, silent) },
                             onEnterRoom = onEnterRoom,
                             onOpenLiveSetup = onOpenLiveSetup
                         )
@@ -768,24 +787,75 @@ private fun FeaturedSwipePage(
 private fun ExploreDiscoveryPage(
     selectedCountry: String,
     selectedCity: String,
+    detectedCountryLabel: String,
+    isDetectingLocation: Boolean,
+    locationErrorKind: LocationErrorKind?,
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
     onSelectCountry: (String) -> Unit,
+    onDetectGps: (applyCountryFilter: Boolean, silent: Boolean) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hasLocationPermission by remember { mutableStateOf(PermissionUtils.hasLocationPermission(context)) }
+    var locationServicesOn by remember { mutableStateOf(LocationHelper.isLocationServicesEnabled(context)) }
+    var permissionDeniedExplicitly by remember { mutableStateOf(false) }
+
+    val exploreLocLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        hasLocationPermission = granted
+        locationServicesOn = LocationHelper.isLocationServicesEnabled(context)
+        if (granted) {
+            permissionDeniedExplicitly = false
+            onDetectGps(true, false)
+        } else {
+            permissionDeniedExplicitly = true
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = PermissionUtils.hasLocationPermission(context)
+                val nowServices = LocationHelper.isLocationServicesEnabled(context)
+                if (nowGranted && (!hasLocationPermission || nowServices != locationServicesOn)) {
+                    onDetectGps(false, true)
+                }
+                hasLocationPermission = nowGranted
+                locationServicesOn = nowServices
+                if (nowGranted) permissionDeniedExplicitly = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(hasLocationPermission, locationServicesOn) {
+        if (hasLocationPermission && locationServicesOn) {
+            onDetectGps(false, true)
+        }
+    }
+
     var showAllCountries by remember { mutableStateOf(false) }
     val countryPager = rememberPagerState(pageCount = { 2 })
 
     val filteredRooms = remember(selectedCountry, liveRooms, memberByUid) {
         if (selectedCountry == "ALL") liveRooms
         else {
-            val countryOpt = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }
-            val kws = countryOpt?.keywords ?: listOf(selectedCountry.lowercase())
             liveRooms.filter { room ->
                 val host = memberByUid[room.hostUid]
-                val hay = "${host?.country.orEmpty()} ${host?.city.orEmpty()} ${room.category} ${room.title}".lowercase()
-                kws.any { hay.contains(it) }
+                HirayaExploreCountries.matchesCountry(
+                    selectedCountryId = selectedCountry,
+                    hostCountry = host?.country.orEmpty(),
+                    hostCity = host?.city.orEmpty(),
+                    roomTitle = room.title,
+                    roomCategory = room.category
+                )
             }
         }
     }
@@ -890,7 +960,7 @@ private fun ExploreDiscoveryPage(
             }
         }
 
-        // Trending Header + active location pill
+        // Trending Header + active GPS/Country pills
         item {
             Row(
                 modifier = Modifier
@@ -908,52 +978,91 @@ private fun ExploreDiscoveryPage(
                         fontSize = 11.5.sp
                     )
                 )
-                if (selectedCountry != "ALL") {
-                    val label = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }?.label ?: selectedCountry
-                    Surface(
-                        color = Color.White.copy(alpha = 0.10f),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.clickable { onSelectCountry("ALL") }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (selectedCountry != "ALL") {
+                        val label = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }?.label ?: selectedCountry
+                        Surface(
+                            color = Color.White.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clickable { onSelectCountry("ALL") }
                         ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = HirayaGold,
-                                    fontWeight = FontWeight.Bold
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = HirayaGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 )
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear country filter",
-                                tint = HirayaGold,
-                                modifier = Modifier.size(12.dp)
-                            )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear country filter",
+                                    tint = HirayaGold,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     }
-                } else {
+
+                    val pillLabel = when {
+                        isDetectingLocation -> "Locating..."
+                        !hasLocationPermission -> if (permissionDeniedExplicitly) "Enable GPS" else "Detect Country"
+                        !locationServicesOn || locationErrorKind == LocationErrorKind.SERVICES_DISABLED -> "Turn On GPS"
+                        else -> "${selectedCity.ifBlank { detectedCountryLabel }}, $detectedCountryLabel"
+                    }
                     Surface(
                         color = Color(0xFF142136),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f))
+                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .clickable {
+                                when {
+                                    permissionDeniedExplicitly && !hasLocationPermission ->
+                                        PermissionUtils.openAppSettings(context)
+                                    !hasLocationPermission ->
+                                        exploreLocLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    !LocationHelper.isLocationServicesEnabled(context) ->
+                                        PermissionUtils.openLocationSettings(context)
+                                    else -> onDetectGps(true, false)
+                                }
+                            }
+                            .testTag("explore_gps_pill")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocationOn,
-                                contentDescription = null,
-                                tint = HirayaCyan,
-                                modifier = Modifier.size(12.dp)
-                            )
+                            if (isDetectingLocation) {
+                                CircularProgressIndicator(
+                                    color = HirayaCyan,
+                                    strokeWidth = 1.5.dp,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = "Detect Country via GPS",
+                                    tint = HirayaCyan,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                             Text(
-                                text = selectedCity.ifBlank { "Philippines" },
+                                text = pillLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = HirayaCyan,
                                     fontWeight = FontWeight.Bold,
@@ -969,8 +1078,13 @@ private fun ExploreDiscoveryPage(
         // 3-Column Trending Rooms Grid (Live streams only)
         if (filteredRooms.isEmpty()) {
             item {
+                val regionLabel = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }?.label ?: "this region"
                 EmptyLiveRoomsCard(
-                    message = "No live streams in this region right now.",
+                    message = if (selectedCountry == "ALL") {
+                        "No live streams available right now."
+                    } else {
+                        "No live streams in $regionLabel right now."
+                    },
                     ctaLabel = "Go Live Now",
                     onOpenLiveSetup = onOpenLiveSetup
                 )
@@ -1058,25 +1172,95 @@ private fun CountryFlagGridRow(
 @Composable
 private fun NearbyDiscoveryPage(
     selectedCity: String,
+    detectedCountryLabel: String,
+    isDetectingLocation: Boolean,
+    locationErrorKind: LocationErrorKind?,
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
     onSelectCity: (String) -> Unit,
-    onDetectGps: () -> Unit,
+    onDetectGps: (silent: Boolean) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var cityPickerOpen by remember { mutableStateOf(false) }
+    var showAllWhenLocalEmpty by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember { mutableStateOf(PermissionUtils.hasLocationPermission(context)) }
+    var locationServicesOn by remember { mutableStateOf(LocationHelper.isLocationServicesEnabled(context)) }
+    var askedPermissionOnce by remember { mutableStateOf(false) }
+    var deniedPermission by remember { mutableStateOf(false) }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { grants ->
-        if (grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+        val granted = grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             grants[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        ) {
-            onDetectGps()
+        hasLocationPermission = granted
+        locationServicesOn = LocationHelper.isLocationServicesEnabled(context)
+        if (granted) {
+            deniedPermission = false
+            onDetectGps(false)
+        } else {
+            deniedPermission = true
         }
     }
 
-    val nearbyRows = remember(liveRooms) { liveRooms.chunked(2) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = PermissionUtils.hasLocationPermission(context)
+                val nowServices = LocationHelper.isLocationServicesEnabled(context)
+                if (nowGranted && (!hasLocationPermission || nowServices != locationServicesOn)) {
+                    onDetectGps(true)
+                }
+                hasLocationPermission = nowGranted
+                locationServicesOn = nowServices
+                if (nowGranted) deniedPermission = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(hasLocationPermission, locationServicesOn) {
+        if (hasLocationPermission) {
+            if (locationServicesOn) {
+                onDetectGps(true)
+            }
+        } else if (!askedPermissionOnce) {
+            askedPermissionOnce = true
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                )
+            )
+        }
+    }
+
+    val matchedLocalRooms = remember(liveRooms, memberByUid, selectedCity) {
+        liveRooms
+            .map { room ->
+                val host = memberByUid[room.hostUid]
+                val score = HirayaExploreCountries.cityMatchScore(
+                    selectedCity = selectedCity,
+                    hostCity = host?.city.orEmpty(),
+                    hostCountry = host?.country.orEmpty(),
+                    roomTitle = room.title,
+                    roomCategory = room.category
+                )
+                room to score
+            }
+            .filter { (_, score) -> score > 0 }
+            .sortedByDescending { (_, score) -> score }
+            .map { (room, _) -> room }
+    }
+
+    val displayedRooms = remember(matchedLocalRooms, liveRooms, showAllWhenLocalEmpty) {
+        if (matchedLocalRooms.isNotEmpty() || !showAllWhenLocalEmpty) matchedLocalRooms else liveRooms
+    }
+    val nearbyRows = remember(displayedRooms) { displayedRooms.chunked(2) }
 
     LazyColumn(
         contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 92.dp),
@@ -1124,12 +1308,20 @@ private fun NearbyDiscoveryPage(
                         border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.48f)),
                         modifier = Modifier
                             .clickable {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                                        Manifest.permission.ACCESS_FINE_LOCATION
-                                    )
-                                )
+                                when {
+                                    deniedPermission && !hasLocationPermission ->
+                                        PermissionUtils.openAppSettings(context)
+                                    !hasLocationPermission ->
+                                        locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    !LocationHelper.isLocationServicesEnabled(context) ->
+                                        PermissionUtils.openLocationSettings(context)
+                                    else -> onDetectGps(false)
+                                }
                             }
                             .testTag("nearby_gps_button")
                     ) {
@@ -1138,20 +1330,92 @@ private fun NearbyDiscoveryPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.MyLocation,
-                                contentDescription = null,
-                                tint = HirayaCyan,
-                                modifier = Modifier.size(13.dp)
-                            )
+                            if (isDetectingLocation) {
+                                CircularProgressIndicator(
+                                    color = HirayaCyan,
+                                    strokeWidth = 1.6.dp,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = "Refresh GPS location",
+                                    tint = HirayaCyan,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             Text(
-                                text = "GPS: $selectedCity",
+                                text = when {
+                                    isDetectingLocation -> "Locating..."
+                                    !hasLocationPermission -> "Allow GPS"
+                                    !locationServicesOn -> "GPS Off"
+                                    else -> "GPS: $selectedCity"
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = HirayaCyan,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp
                                 )
                             )
+                        }
+                    }
+                }
+
+                if (!hasLocationPermission || !locationServicesOn || locationErrorKind == LocationErrorKind.SERVICES_DISABLED) {
+                    Surface(
+                        color = Color(0xFF1D1833),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = when {
+                                    !hasLocationPermission -> "Allow Location permission for accurate nearby streams & city."
+                                    else -> "Turn on device Location/GPS to detect your exact city."
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 11.5.sp
+                                ),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            Surface(
+                                color = HirayaCyan,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clickable {
+                                    if (!hasLocationPermission) {
+                                        if (deniedPermission) PermissionUtils.openAppSettings(context)
+                                        else locationPermissionLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                Manifest.permission.ACCESS_FINE_LOCATION
+                                            )
+                                        )
+                                    } else {
+                                        PermissionUtils.openLocationSettings(context)
+                                    }
+                                }
+                            ) {
+                                Text(
+                                    text = if (!hasLocationPermission) {
+                                        if (deniedPermission) "Settings" else "Allow"
+                                    } else {
+                                        "Turn On"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = HirayaVoid,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -1189,15 +1453,64 @@ private fun NearbyDiscoveryPage(
             }
         }
 
-        if (liveRooms.isEmpty()) {
+        if (matchedLocalRooms.isEmpty() && !showAllWhenLocalEmpty) {
             item {
-                EmptyLiveRoomsCard(
-                    message = "No live streams in $selectedCity right now.",
-                    ctaLabel = "Start Solo LIVE",
-                    onOpenLiveSetup = onOpenLiveSetup
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    EmptyLiveRoomsCard(
+                        message = "No live streams in $selectedCity right now.",
+                        ctaLabel = "Start Solo LIVE",
+                        onOpenLiveSetup = onOpenLiveSetup
+                    )
+                    if (liveRooms.isNotEmpty()) {
+                        Surface(
+                            color = Color(0xFF1F1936),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { showAllWhenLocalEmpty = true }
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Show All Active Live Rooms (${liveRooms.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        color = HirayaCyan,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
             }
         } else {
+            if (matchedLocalRooms.isEmpty() && showAllWhenLocalEmpty) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "No streams in $selectedCity · Showing all active ($detectedCountryLabel)",
+                            style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                        )
+                        Text(
+                            text = "Filter $selectedCity",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HirayaCyan,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            modifier = Modifier.clickable { showAllWhenLocalEmpty = false }
+                        )
+                    }
+                }
+            }
             items(nearbyRows, key = { pair -> pair.joinToString("|") { it.id } }) { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1208,7 +1521,7 @@ private fun NearbyDiscoveryPage(
                         LiveStreamCard(
                             room = room,
                             variant = DiscoveryCardVariant.NEARBY,
-                            hostCity = host?.city?.ifBlank { selectedCity } ?: selectedCity,
+                            hostCity = host?.city?.ifBlank { host.country.ifBlank { selectedCity } } ?: selectedCity,
                             hostCountry = host?.country.orEmpty(),
                             onClick = { onEnterRoom(room) },
                             modifier = Modifier.weight(1f)

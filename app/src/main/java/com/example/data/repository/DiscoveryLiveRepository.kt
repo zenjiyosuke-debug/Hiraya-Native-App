@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import com.example.core.FirestoreErrorHandler
+import com.example.core.FirestoreRestClient
+import com.example.core.FirestoreRestWrite
 import com.example.core.OperationType
 import com.example.core.SecretsConfig
 import com.example.core.TimeUtils
@@ -53,7 +55,8 @@ class DiscoveryLiveRepository(
     private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val backendBridge: BackendBridgeClient
+    private val backendBridge: BackendBridgeClient,
+    private val restClient: FirestoreRestClient? = null
 ) {
     private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val androidCertSha1: String? by lazy {
@@ -125,7 +128,8 @@ class DiscoveryLiveRepository(
         accessMode: String,
         category: String,
         coverUrl: String,
-        setupConfig: LiveRoomSetupConfig
+        setupConfig: LiveRoomSetupConfig,
+        knownFollowerUids: List<String> = emptyList()
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanTitle = title.trim().ifBlank { "${account.displayName}'s Live" }.take(100)
@@ -162,14 +166,42 @@ class DiscoveryLiveRepository(
                 put("updatedAt", ts)
             }
             val writeTask = firestore.collection("liveRooms").document(roomId).set(payload)
-            val acked = withTimeoutOrNull(6_000L) {
-                writeTask.await()
-                true
-            } ?: false
+            val acked = try {
+                withTimeoutOrNull(3_500L) {
+                    writeTask.await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
             if (!acked) {
-                Log.w("HirayaLiveRepo", "liveRooms/$roomId write queued locally; server ACK still pending after 6s — entering room while Firestore syncs.")
+                Log.w("HirayaLiveRepo", "liveRooms/$roomId gRPC write did not ACK in 3.5s — committing via Firestore REST API.")
                 backgroundScope.launch {
                     runCatching { firestore.enableNetwork().await() }
+                }
+                val rest = restClient
+                if (rest != null) {
+                    val restRes = rest.commit(
+                        listOf(
+                            FirestoreRestWrite(
+                                documentPath = "liveRooms/$roomId",
+                                fields = payload,
+                                serverTimestampFields = listOf("createdAt", "updatedAt"),
+                                requireExists = false
+                            )
+                        )
+                    )
+                    if (restRes.isFailure) {
+                        return Result.failure(
+                            restRes.exceptionOrNull() ?: IllegalStateException("Unable to publish live room to server.")
+                        )
+                    }
                 }
             }
             backgroundScope.launch {
@@ -177,7 +209,8 @@ class DiscoveryLiveRepository(
                     hostUid = uid,
                     hostName = account.displayName.ifBlank { "Creator" },
                     roomId = roomId,
-                    roomTitle = cleanTitle
+                    roomTitle = cleanTitle,
+                    knownFollowerUids = knownFollowerUids
                 )
             }
             Result.success(roomId)
@@ -192,16 +225,22 @@ class DiscoveryLiveRepository(
         hostUid: String,
         hostName: String,
         roomId: String,
-        roomTitle: String
+        roomTitle: String,
+        knownFollowerUids: List<String> = emptyList()
     ) {
         runCatching {
-            val followerDocs = firestore.collection("follows")
-                .whereEqualTo("targetUid", hostUid)
-                .limit(200)
-                .get()
-                .await()
-            val followerUids = followerDocs.documents
-                .mapNotNull { it.getString("followerUid") }
+            val queriedFollowers = withTimeoutOrNull(4_000L) {
+                runCatching {
+                    firestore.collection("follows")
+                        .whereEqualTo("targetUid", hostUid)
+                        .limit(200)
+                        .get()
+                        .await()
+                        .documents
+                        .mapNotNull { it.getString("followerUid") }
+                }.getOrNull()
+            }.orEmpty()
+            val followerUids = (queriedFollowers + knownFollowerUids)
                 .filter { it.isNotBlank() && it != hostUid }
                 .distinct()
             if (followerUids.isEmpty()) return
@@ -212,40 +251,86 @@ class DiscoveryLiveRepository(
             val alertBody = roomTitle.take(400)
             followerUids.chunked(400).forEach { chunk ->
                 val batch = firestore.batch()
+                val restWrites = mutableListOf<FirestoreRestWrite>()
                 chunk.forEach { recipientUid ->
                     val notifRef = firestore.collection("notifications").document()
-                    batch.set(
-                        notifRef,
-                        mapOf(
-                            "recipientUid" to recipientUid,
-                            "senderUid" to hostUid,
-                            "type" to "live_start",
-                            "title" to alertTitle,
-                            "body" to alertBody,
-                            "linkSection" to "live",
-                            "linkTargetId" to roomId,
-                            "read" to false,
-                            "createdAt" to ts
+                    val payload = mapOf(
+                        "recipientUid" to recipientUid,
+                        "senderUid" to hostUid,
+                        "type" to "live_start",
+                        "title" to alertTitle,
+                        "body" to alertBody,
+                        "linkSection" to "live",
+                        "linkTargetId" to roomId,
+                        "read" to false,
+                        "createdAt" to ts
+                    )
+                    batch.set(notifRef, payload)
+                    restWrites.add(
+                        FirestoreRestWrite(
+                            documentPath = "notifications/${notifRef.id}",
+                            fields = payload,
+                            serverTimestampFields = listOf("createdAt"),
+                            requireExists = false
                         )
                     )
                 }
-                batch.commit().await()
+                val acked = withTimeoutOrNull(4_000L) {
+                    runCatching {
+                        batch.commit().await()
+                        true
+                    }.getOrDefault(false)
+                } == true
+                if (!acked) {
+                    restClient?.commit(restWrites)
+                }
             }
         }
     }
 
-    suspend fun endLiveRoom(roomId: String): Result<Unit> = try {
-        firestore.collection("liveRooms").document(roomId).update(
-            mapOf(
-                "isActive" to false,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
+    suspend fun endLiveRoom(roomId: String): Result<Unit> {
+        return try {
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    firestore.collection("liveRooms").document(roomId).update(
+                        mapOf(
+                            "isActive" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked && restClient != null) {
+                val restRes = restClient.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "liveRooms/$roomId",
+                            fields = mapOf("isActive" to false),
+                            serverTimestampFields = listOf("updatedAt"),
+                            requireExists = true,
+                            updateMaskFields = listOf("isActive", "updatedAt")
+                        )
+                    )
+                )
+                if (restRes.isFailure) {
+                    return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to end room."))
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
+        }
     }
 
     suspend fun toggleSeatLock(room: LiveRoom, seatIndex: Int): Result<Unit> = try {

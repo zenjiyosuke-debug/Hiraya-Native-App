@@ -113,7 +113,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.LiveKitStatus
+import com.example.core.PermissionUtils
 import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.catalog.HirayaDrawables
@@ -460,32 +464,52 @@ fun LiveStageScreen(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.CAMERA))
     }
     var hasAudioPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO))
+    }
+    var deniedCameraInDialog by remember { mutableStateOf(false) }
+    var deniedAudioInDialog by remember { mutableStateOf(false) }
+    var permissionNotice by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val camNow = PermissionUtils.hasPermission(context, Manifest.permission.CAMERA)
+                val micNow = PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+                hasCameraPermission = camNow
+                hasAudioPermission = micNow
+                if (camNow) deniedCameraInDialog = false
+                if (micNow) deniedAudioInDialog = false
+                if (camNow && micNow) permissionNotice = null
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val audioPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasAudioPermission = granted
-        if (granted && pendingMicEnable) {
-            pendingMicEnable = false
-            micEnabled = true
-            if (mySeat != null) {
-                onToggleSeatMedia(room.id, mySeat, cameraEnabled, true)
+        if (granted) {
+            deniedAudioInDialog = false
+            permissionNotice = null
+            if (pendingMicEnable) {
+                pendingMicEnable = false
+                micEnabled = true
+                if (mySeat != null) {
+                    onToggleSeatMedia(room.id, mySeat, cameraEnabled, true)
+                }
             }
         } else {
             pendingMicEnable = false
-            if (!granted) {
-                micEnabled = false
-            }
+            micEnabled = false
+            deniedAudioInDialog = true
+            permissionNotice = "Microphone permission is off. Allow Mic in Settings to speak live."
         }
     }
 
@@ -493,6 +517,13 @@ fun LiveStageScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
+        if (granted) {
+            deniedCameraInDialog = false
+            permissionNotice = null
+        } else {
+            deniedCameraInDialog = true
+            permissionNotice = "Camera permission is off. Allow Camera in Settings to broadcast video."
+        }
         val pendingIdx = pendingSeatJoinIndex
         if (pendingIdx != null) {
             pendingSeatJoinIndex = null
@@ -500,7 +531,7 @@ fun LiveStageScreen(
             if (targetIdx != null) {
                 val enableCam = pendingSeatJoinWithVideo && granted && !room.typeEnum.isVoiceOnly
                 cameraEnabled = enableCam
-                micEnabled = true
+                micEnabled = hasAudioPermission
                 onJoinSeat(room, targetIdx, enableCam)
             }
         } else if (pendingCameraEnable) {
@@ -518,9 +549,19 @@ fun LiveStageScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         hasCameraPermission = results[Manifest.permission.CAMERA]
-            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.CAMERA)
         hasAudioPermission = results[Manifest.permission.RECORD_AUDIO]
-            ?: (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+
+        if (results[Manifest.permission.CAMERA] == false) deniedCameraInDialog = true
+        if (results[Manifest.permission.RECORD_AUDIO] == false) deniedAudioInDialog = true
+        if (!hasAudioPermission) {
+            permissionNotice = "Microphone permission is off. Allow Mic in Settings to speak on stage."
+        } else if (pendingSeatJoinWithVideo && !room.typeEnum.isVoiceOnly && !hasCameraPermission) {
+            permissionNotice = "Camera permission is off. Joined with audio; enable Camera in Settings anytime."
+        } else {
+            permissionNotice = null
+        }
 
         val pendingIdx = pendingSeatJoinIndex
         if (pendingIdx != null) {
@@ -529,7 +570,7 @@ fun LiveStageScreen(
             if (targetIdx != null) {
                 val enableCam = pendingSeatJoinWithVideo && hasCameraPermission && !room.typeEnum.isVoiceOnly
                 cameraEnabled = enableCam
-                micEnabled = true
+                micEnabled = hasAudioPermission
                 onJoinSeat(room, targetIdx, enableCam)
             }
         }
@@ -713,8 +754,12 @@ fun LiveStageScreen(
     val toggleMicAction = {
         val nextMic = !micEnabled
         if (nextMic && !hasAudioPermission) {
-            pendingMicEnable = true
-            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            if (deniedAudioInDialog) {
+                PermissionUtils.openAppSettings(context)
+            } else {
+                pendingMicEnable = true
+                audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         } else {
             micEnabled = nextMic
             if (mySeat != null) {
@@ -725,8 +770,12 @@ fun LiveStageScreen(
 
     val toggleCameraAction = {
         if (!hasCameraPermission) {
-            pendingCameraEnable = true
-            camPermLauncher.launch(Manifest.permission.CAMERA)
+            if (deniedCameraInDialog) {
+                PermissionUtils.openAppSettings(context)
+            } else {
+                pendingCameraEnable = true
+                camPermLauncher.launch(Manifest.permission.CAMERA)
+            }
         } else {
             val nextCam = !cameraEnabled
             cameraEnabled = nextCam
@@ -1024,6 +1073,61 @@ fun LiveStageScreen(
                     onMinimize = onMinimize,
                     onCloseOrExit = { showExitConfirmDialog = true }
                 )
+
+                // Permission Notice Banner when Camera or Mic is denied while publishing
+                AnimatedVisibility(
+                    visible = !permissionNotice.isNullOrBlank() && canPublishLive,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    Surface(
+                        color = Color(0xEB2A142E),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = permissionNotice.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White,
+                                    fontSize = 11.5.sp
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = HirayaCyan,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clickable { PermissionUtils.openAppSettings(context) }
+                            ) {
+                                Text(
+                                    text = "Settings",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = HirayaVoid,
+                                        fontWeight = FontWeight.ExtraBold
+                                    ),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { permissionNotice = null },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Dismiss permission alert",
+                                    tint = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Gift Celebration Pill
                 AnimatedVisibility(

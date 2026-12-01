@@ -65,6 +65,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,7 +77,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,7 +103,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.example.core.PermissionUtils
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoomSetupConfig
@@ -176,6 +184,7 @@ fun LiveSetupStudioScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var selectedType by remember {
         mutableStateOf(
             when (initialRoomType) {
@@ -211,14 +220,69 @@ fun LiveSetupStudioScreen(
     var activeSheet by remember { mutableStateOf<StudioToolSheet?>(null) }
 
     var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        )
+        mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.CAMERA))
+    }
+    var hasAudioPermission by remember {
+        mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO))
+    }
+    var deniedCameraExplicitly by remember { mutableStateOf(false) }
+    var deniedAudioExplicitly by remember { mutableStateOf(false) }
+    var promptedInitialMedia by remember { mutableStateOf(false) }
+    var showMissingMicDialog by remember { mutableStateOf(false) }
+    var showMissingCamDialog by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val camNow = PermissionUtils.hasPermission(context, Manifest.permission.CAMERA)
+                val micNow = PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+                hasCameraPermission = camNow
+                hasAudioPermission = micNow
+                if (camNow) deniedCameraExplicitly = false
+                if (micNow) deniedAudioExplicitly = false
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val camPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPermission = granted }
+    ) { granted ->
+        hasCameraPermission = granted
+        if (granted) {
+            deniedCameraExplicitly = false
+            previewCamOn = true
+        } else {
+            deniedCameraExplicitly = true
+        }
+    }
+
+    val initialMediaPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val camNow = result[Manifest.permission.CAMERA]
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.CAMERA)
+        val micNow = result[Manifest.permission.RECORD_AUDIO]
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+        hasCameraPermission = camNow
+        hasAudioPermission = micNow
+        if (!camNow && result.containsKey(Manifest.permission.CAMERA)) deniedCameraExplicitly = true
+        if (!micNow && result.containsKey(Manifest.permission.RECORD_AUDIO)) deniedAudioExplicitly = true
+    }
+
+    LaunchedEffect(selectedType) {
+        if (!promptedInitialMedia) {
+            promptedInitialMedia = true
+            val missing = buildList {
+                if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
+                if (!selectedType.isVoiceOnly && !hasCameraPermission) add(Manifest.permission.CAMERA)
+            }
+            if (missing.isNotEmpty()) {
+                initialMediaPermLauncher.launch(missing.toTypedArray())
+            }
+        }
+    }
 
     val coverPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -255,9 +319,20 @@ fun LiveSetupStudioScreen(
     val mediaPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
-        hasCameraPermission = result[Manifest.permission.CAMERA] == true ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        launchStart()
+        val camGranted = result[Manifest.permission.CAMERA]
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.CAMERA)
+        val micGranted = result[Manifest.permission.RECORD_AUDIO]
+            ?: PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO)
+        hasCameraPermission = camGranted
+        hasAudioPermission = micGranted
+        if (!camGranted && result.containsKey(Manifest.permission.CAMERA)) deniedCameraExplicitly = true
+        if (!micGranted && result.containsKey(Manifest.permission.RECORD_AUDIO)) deniedAudioExplicitly = true
+
+        when {
+            !micGranted -> showMissingMicDialog = true
+            !selectedType.isVoiceOnly && !camGranted -> showMissingCamDialog = true
+            else -> launchStart()
+        }
     }
 
     val activeEvents = remember(events) {
@@ -715,14 +790,18 @@ fun LiveSetupStudioScreen(
                             effectId = effectId,
                             onToggleCam = {
                                 if (!hasCameraPermission) {
-                                    camPermLauncher.launch(Manifest.permission.CAMERA)
+                                    if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
+                                    else camPermLauncher.launch(Manifest.permission.CAMERA)
                                 } else {
                                     previewCamOn = !previewCamOn
                                 }
                             },
                             onFlipCam = { useFrontCamera = !useFrontCamera },
                             onTapEmptySeat = { activeSheet = StudioToolSheet.SEATS },
-                            onRequestCamPerm = { camPermLauncher.launch(Manifest.permission.CAMERA) }
+                            onRequestCamPerm = {
+                                if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
+                                else camPermLauncher.launch(Manifest.permission.CAMERA)
+                            }
                         )
                     }
                     LiveRoomType.VOICE -> {
@@ -936,6 +1015,68 @@ fun LiveSetupStudioScreen(
                 }
             }
 
+            // Permission status strip if Camera or Mic is still disabled
+            val needsCam = !selectedType.isVoiceOnly && !hasCameraPermission
+            val needsMic = !hasAudioPermission
+            if (needsCam || needsMic) {
+                val permText = when {
+                    needsCam && needsMic -> "Camera & Mic permissions are needed to preview and broadcast live."
+                    needsMic -> "Microphone permission is needed to broadcast your audio."
+                    else -> "Camera permission is off. Tap Allow to preview your camera."
+                }
+                val permBtnText = if ((needsCam && deniedCameraExplicitly) || (needsMic && deniedAudioExplicitly)) {
+                    "Settings"
+                } else {
+                    "Allow"
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.68f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = permText,
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.92f),
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        Surface(
+                            color = HirayaLiveCtaCyan,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.clickable {
+                                if ((needsCam && deniedCameraExplicitly) || (needsMic && deniedAudioExplicitly)) {
+                                    PermissionUtils.openAppSettings(context)
+                                } else {
+                                    val req = buildList {
+                                        if (needsMic) add(Manifest.permission.RECORD_AUDIO)
+                                        if (needsCam) add(Manifest.permission.CAMERA)
+                                    }
+                                    initialMediaPermLauncher.launch(req.toTypedArray())
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = permBtnText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF04131A),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // 4. BOTTOM STUDIO TOOLBAR + CYAN GO LIVE CTA + 4-MODE DOCK
             Column(
                 modifier = Modifier
@@ -1069,6 +1210,93 @@ fun LiveSetupStudioScreen(
                 }
             }
         }
+    }
+
+    if (showMissingMicDialog) {
+        AlertDialog(
+            onDismissRequest = { showMissingMicDialog = false },
+            containerColor = HirayaSurface,
+            title = { Text("Microphone Required", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "HIRAYA needs Microphone access so viewers can hear you when you Go LIVE.",
+                    color = HirayaTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMissingMicDialog = false
+                        PermissionUtils.openAppSettings(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = HirayaLiveCtaCyan)
+                ) {
+                    Text("Open Settings", color = Color(0xFF04131A), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showMissingMicDialog = false
+                        val perms = buildList {
+                            add(Manifest.permission.RECORD_AUDIO)
+                            if (!selectedType.isVoiceOnly && !hasCameraPermission) {
+                                add(Manifest.permission.CAMERA)
+                            }
+                        }
+                        mediaPermLauncher.launch(perms.toTypedArray())
+                    }
+                ) {
+                    Text("Try Again", color = HirayaGold)
+                }
+            }
+        )
+    }
+
+    if (showMissingCamDialog) {
+        AlertDialog(
+            onDismissRequest = { showMissingCamDialog = false },
+            containerColor = HirayaSurface,
+            title = { Text("Camera Permission Off", color = Color.White, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Camera access is turned off. Enable Camera in Settings to stream video, or switch to Audio LIVE.",
+                    color = HirayaTextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showMissingCamDialog = false
+                        PermissionUtils.openAppSettings(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = HirayaLiveCtaCyan)
+                ) {
+                    Text("Open Settings", color = Color(0xFF04131A), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = {
+                            showMissingCamDialog = false
+                            selectedType = LiveRoomType.VOICE
+                            seatCount = 8
+                        }
+                    ) {
+                        Text("Audio LIVE", color = HirayaGold)
+                    }
+                    TextButton(
+                        onClick = {
+                            showMissingCamDialog = false
+                            launchStart()
+                        }
+                    ) {
+                        Text("Cam Off", color = Color.White)
+                    }
+                }
+            }
+        )
     }
 
     // STUDIO TOOL BOTTOM SHEETS

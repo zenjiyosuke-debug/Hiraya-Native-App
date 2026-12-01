@@ -94,7 +94,16 @@ class LiveKitRoomController(
             put("canPublish", canPublish)
         }
 
-        val tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+        var tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+        if (tokenRes.isFailure) {
+            val firstErr = tokenRes.exceptionOrNull()?.localizedMessage.orEmpty()
+            if (firstErr.contains("does not exist", ignoreCase = true) ||
+                firstErr.contains("HTTP 404", ignoreCase = true)
+            ) {
+                kotlinx.coroutines.delay(1_000L)
+                tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+            }
+        }
         if (tokenRes.isFailure) {
             val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
             _status.value = LiveKitStatus.FALLBACK_LOCAL

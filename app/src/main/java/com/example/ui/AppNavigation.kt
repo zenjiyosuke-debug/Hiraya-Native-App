@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,6 +44,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -50,6 +54,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.core.PermissionUtils
 import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.GlobalRankCategory
@@ -237,6 +242,9 @@ private fun AuthenticatedAppShell(
     val discoveryCategory by viewModel.discoveryCategory.collectAsStateWithLifecycle()
     val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
     val selectedCity by viewModel.selectedCity.collectAsStateWithLifecycle()
+    val detectedCountryLabel by viewModel.detectedCountryLabel.collectAsStateWithLifecycle()
+    val isDetectingLocation by viewModel.isDetectingLocation.collectAsStateWithLifecycle()
+    val locationErrorKind by viewModel.locationErrorKind.collectAsStateWithLifecycle()
 
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val members by viewModel.members.collectAsStateWithLifecycle()
@@ -296,6 +304,8 @@ private fun AuthenticatedAppShell(
     val discoveryRecommendations by viewModel.discoveryRecommendations.collectAsStateWithLifecycle()
 
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
+    val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
@@ -311,28 +321,52 @@ private fun AuthenticatedAppShell(
     val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
 
     val pendingRoomNavigationId by viewModel.pendingRoomNavigationId.collectAsStateWithLifecycle()
+    val pendingProfileInspectionUid by viewModel.pendingProfileInspectionUid.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var hadOsNotifPermOnCheck by remember(account.uid) {
+        mutableStateOf(PermissionUtils.hasNotificationPermission(context))
+    }
     val notificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hadOsNotifPermOnCheck = granted
         viewModel.syncFcmTokenOnLaunch(granted)
     }
 
     LaunchedEffect(account.uid) {
         viewModel.refreshWatchMinutes()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            val granted = PermissionUtils.hasNotificationPermission(context)
+            hadOsNotifPermOnCheck = granted
             viewModel.syncFcmTokenOnLaunch(granted)
             if (!granted) {
                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         } else {
+            hadOsNotifPermOnCheck = true
             viewModel.syncFcmTokenOnLaunch(true)
         }
+    }
+
+    DisposableEffect(lifecycleOwner, account.uid) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setAppInForeground(true)
+                Lifecycle.Event.ON_STOP -> viewModel.setAppInForeground(false)
+                Lifecycle.Event.ON_RESUME -> {
+                    val granted = PermissionUtils.hasNotificationPermission(context)
+                    if (granted && !hadOsNotifPermOnCheck) {
+                        viewModel.syncFcmTokenOnLaunch(true)
+                    }
+                    hadOsNotifPermOnCheck = granted
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(pendingRoomNavigationId) {
@@ -349,6 +383,15 @@ private fun AuthenticatedAppShell(
     var giftTarget by remember { mutableStateOf<Pair<String, String>?>(null) } // uid to name
     var reportTarget by remember { mutableStateOf<Triple<String, String, Pair<String, String>>?>(null) }
     // Triple(targetUid, targetLabel, targetType to targetId)
+
+    LaunchedEffect(pendingProfileInspectionUid, members) {
+        val targetUid = pendingProfileInspectionUid ?: return@LaunchedEffect
+        val matched = members.firstOrNull { it.uid == targetUid }
+        if (matched != null) {
+            inspectedMember = matched
+            viewModel.consumePendingProfileInspection()
+        }
+    }
 
     val unreadNotifications = remember(notifications) { notifications.count { !it.read } }
     val unreadChats = remember(conversations, account.uid) {
@@ -418,6 +461,9 @@ private fun AuthenticatedAppShell(
                                         activeCategory = discoveryCategory,
                                         selectedCountry = selectedCountry,
                                         selectedCity = selectedCity,
+                                        detectedCountryLabel = detectedCountryLabel,
+                                        isDetectingLocation = isDetectingLocation,
+                                        locationErrorKind = locationErrorKind,
                                         liveRooms = liveRooms,
                                         members = members,
                                         follows = follows,
@@ -492,7 +538,7 @@ private fun AuthenticatedAppShell(
                                             selectedConversationId = selectedConversationId,
                                             directMessages = directMessages,
                                             members = members,
-                                            isBusy = isBusy,
+                                            isBusy = isSendingChat,
                                             onSendGroupMessage = viewModel::sendGroupMessage,
                                             onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
                                             onSelectConversation = viewModel::selectConversation,
@@ -651,7 +697,7 @@ private fun AuthenticatedAppShell(
                 LiveSetupStudioScreen(
                     account = account,
                     initialRoomType = initialType,
-                    isBusy = isBusy,
+                    isBusy = isStartingLive,
                     events = events,
                     onBack = { navController.popBackStack() },
                     onGoLive = { title, type, maxSeats, access, category, coverUri, setup ->
@@ -933,7 +979,7 @@ private fun AuthenticatedAppShell(
                         }
                     }
                     "feed" -> viewModel.selectTab(HirayaMainTab.FEED)
-                    "profile" -> viewModel.selectTab(HirayaMainTab.ME)
+                    "profile" -> viewModel.handleNotificationIntent("profile", n.linkTargetId)
                 }
             }
         )

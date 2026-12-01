@@ -10,7 +10,10 @@ import com.example.BuildConfig
 import com.example.core.AppContainer
 import com.example.core.ImageUtils
 import com.example.core.LiveKitRoomController
+import com.example.core.LocationDetectionException
+import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
+import com.example.core.PermissionUtils
 import com.example.core.TimeUtils
 import com.example.data.catalog.DebugGuestPreviewData
 import com.example.data.catalog.HirayaCatalogs
@@ -86,6 +89,7 @@ import com.example.data.repository.AuthRepository
 import com.example.data.repository.AuthResult
 import com.example.data.repository.YouTubeSearchResult
 import com.example.service.HirayaFirebaseMessagingService
+import com.example.ui.components.HirayaExploreCountries
 import com.example.ui.components.HirayaMainTab
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +137,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isStartingLive = MutableStateFlow(false)
+    val isStartingLive: StateFlow<Boolean> = _isStartingLive.asStateFlow()
+
+    private val _isSendingChat = MutableStateFlow(false)
+    val isSendingChat: StateFlow<Boolean> = _isSendingChat.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -154,6 +164,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedCity = MutableStateFlow("Metro Manila")
     val selectedCity: StateFlow<String> = _selectedCity.asStateFlow()
 
+    private val _detectedCountryLabel = MutableStateFlow("Philippines")
+    val detectedCountryLabel: StateFlow<String> = _detectedCountryLabel.asStateFlow()
+
+    private val _isDetectingLocation = MutableStateFlow(false)
+    val isDetectingLocation: StateFlow<Boolean> = _isDetectingLocation.asStateFlow()
+
+    private val _locationErrorKind = MutableStateFlow<LocationErrorKind?>(null)
+    val locationErrorKind: StateFlow<LocationErrorKind?> = _locationErrorKind.asStateFlow()
+
     private val _activeRoomId = MutableStateFlow<String?>(null)
     val activeRoomId: StateFlow<String?> = _activeRoomId.asStateFlow()
 
@@ -168,6 +187,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _pendingRoomNavigationId = MutableStateFlow<String?>(null)
     val pendingRoomNavigationId: StateFlow<String?> = _pendingRoomNavigationId.asStateFlow()
+
+    private val _pendingProfileInspectionUid = MutableStateFlow<String?>(null)
+    val pendingProfileInspectionUid: StateFlow<String?> = _pendingProfileInspectionUid.asStateFlow()
+
+    private val _pendingNotificationDeepLink = MutableStateFlow<Pair<String, String>?>(null)
+
+    private val _isAppInForeground = MutableStateFlow(true)
+    private val alertHistoryPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("hiraya_alert_history", Context.MODE_PRIVATE)
+    }
 
     private val _watchMinutesToday = MutableStateFlow(0)
     val watchMinutesToday: StateFlow<Int> = _watchMinutesToday.asStateFlow()
@@ -281,6 +310,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         observeRealtimePhoneAlerts()
+        observeReadyAccountBootstrap()
+    }
+
+    private fun observeReadyAccountBootstrap() {
+        viewModelScope.launch {
+            readyAccountFlow
+                .distinctUntilChangedBy { it?.uid }
+                .collect { acc ->
+                    if (acc == null) return@collect
+                    if (_selectedCity.value == "Metro Manila" && acc.city.isNotBlank()) {
+                        _selectedCity.value = acc.city
+                    }
+                    if (acc.country.isNotBlank()) {
+                        _detectedCountryLabel.value = acc.country
+                    }
+                    val pendingLink = _pendingNotificationDeepLink.value
+                    if (pendingLink != null) {
+                        _pendingNotificationDeepLink.value = null
+                        handleNotificationIntent(pendingLink.first, pendingLink.second)
+                    }
+                    if (PermissionUtils.hasLocationPermission(getApplication())) {
+                        detectCurrentCity(applyCountryFilter = false, silent = true)
+                    }
+                }
+        }
     }
 
     private fun observeRealtimePhoneAlerts() {
@@ -289,6 +343,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChangedBy { it?.uid }
                 .collectLatest { acc ->
                     if (acc == null || isGuestAccount(acc)) return@collectLatest
+                    val prefKey = "last_alert_ms_${acc.uid}"
+                    val savedCutoffMs = alertHistoryPrefs.getLong(prefKey, 0L)
+                    val nowAtLaunch = System.currentTimeMillis()
+                    val startupCutoffMs = maxOf(savedCutoffMs, nowAtLaunch - 120_000L)
+
+                    fun markAlertTimestamp(tsMs: Long) {
+                        val next = maxOf(alertHistoryPrefs.getLong(prefKey, 0L), tsMs)
+                        alertHistoryPrefs.edit().putLong(prefKey, next).apply()
+                    }
+
+                    fun canPopupNow(): Boolean {
+                        val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
+                        return prefs.pushEnabled && PermissionUtils.hasNotificationPermission(getApplication())
+                    }
+
                     val alertedRoomIds = mutableSetOf<String>()
                     coroutineScope {
                         launch {
@@ -307,19 +376,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     .toSet()
 
                                 if (!seededRooms) {
-                                    rooms.forEach { seenRoomIds.add(it.id) }
+                                    var surfacedOnSeed = 0
+                                    rooms.forEach { room ->
+                                        seenRoomIds.add(room.id)
+                                        val createdMs = room.createdAt?.toDate()?.time ?: 0L
+                                        if (surfacedOnSeed < 2 &&
+                                            canPopupNow() &&
+                                            room.hostUid != acc.uid &&
+                                            room.hostUid in followingUids &&
+                                            createdMs > startupCutoffMs &&
+                                            nowAtLaunch - createdMs < 5 * 60_000L
+                                        ) {
+                                            surfacedOnSeed++
+                                            alertedRoomIds.add(room.id)
+                                            markAlertTimestamp(createdMs)
+                                            HirayaFirebaseMessagingService.showLocalNotification(
+                                                context = getApplication(),
+                                                title = "${room.hostName.ifBlank { "Creator" }} is LIVE now!",
+                                                body = room.title,
+                                                linkSection = "live",
+                                                linkTargetId = room.id,
+                                                notificationId = room.id.hashCode()
+                                            )
+                                        }
+                                    }
                                     seededRooms = true
                                     return@collect
                                 }
 
                                 val nowMs = System.currentTimeMillis()
                                 rooms.forEach { room ->
+                                    val createdMs = room.createdAt?.toDate()?.time ?: nowMs
                                     if (seenRoomIds.add(room.id) &&
+                                        canPopupNow() &&
                                         room.hostUid != acc.uid &&
                                         room.hostUid in followingUids &&
-                                        (room.createdAt == null || nowMs - room.createdAt.toDate().time < 5 * 60_000L)
+                                        (room.createdAt == null || nowMs - createdMs < 5 * 60_000L)
                                     ) {
                                         alertedRoomIds.add(room.id)
+                                        markAlertTimestamp(createdMs)
                                         HirayaFirebaseMessagingService.showLocalNotification(
                                             context = getApplication(),
                                             title = "${room.hostName.ifBlank { "Creator" }} is LIVE now!",
@@ -337,17 +432,55 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             var seededNotifs = false
                             val seenNotifIds = mutableSetOf<String>()
                             communityRepo.observeNotifications(acc.uid).collect { list ->
+                                val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
                                 if (!seededNotifs) {
-                                    list.forEach { seenNotifIds.add(it.id) }
+                                    var surfacedOnSeed = 0
+                                    list.forEach { item ->
+                                        seenNotifIds.add(item.id)
+                                        val createdMs = item.createdAt?.toDate()?.time ?: 0L
+                                        val allowed = when (item.type) {
+                                            "direct_message" -> prefs.directMessages
+                                            "group_chat" -> prefs.groupChat
+                                            "announcement" -> prefs.announcements
+                                            else -> true
+                                        }
+                                        if (surfacedOnSeed < 2 &&
+                                            !item.read &&
+                                            allowed &&
+                                            canPopupNow() &&
+                                            createdMs > startupCutoffMs &&
+                                            !(item.type == "live_start" && item.linkTargetId in alertedRoomIds)
+                                        ) {
+                                            surfacedOnSeed++
+                                            if (item.type == "live_start" && item.linkTargetId.isNotBlank()) {
+                                                alertedRoomIds.add(item.linkTargetId)
+                                            }
+                                            markAlertTimestamp(createdMs)
+                                            HirayaFirebaseMessagingService.showLocalNotification(
+                                                context = getApplication(),
+                                                title = item.title.ifBlank { "HIRAYA Alert" },
+                                                body = item.body,
+                                                linkSection = item.linkSection,
+                                                linkTargetId = item.linkTargetId,
+                                                notificationId = item.id.hashCode()
+                                            )
+                                        }
+                                    }
                                     seededNotifs = true
                                     return@collect
                                 }
-                                val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
                                 list.forEach { item ->
                                     if (!seenNotifIds.add(item.id) || item.read) return@forEach
+                                    if (!canPopupNow()) return@forEach
                                     if (item.type == "live_start" && item.linkTargetId in alertedRoomIds) {
                                         return@forEach
                                     }
+                                    val viewingSameDm = item.type == "direct_message" &&
+                                        _isAppInForeground.value &&
+                                        _activeTab.value == HirayaMainTab.CHATS &&
+                                        _selectedConversationId.value == item.linkTargetId
+                                    if (viewingSameDm) return@forEach
+
                                     val allowed = when (item.type) {
                                         "direct_message" -> prefs.directMessages
                                         "group_chat" -> prefs.groupChat
@@ -358,6 +491,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     if (item.type == "live_start" && item.linkTargetId.isNotBlank()) {
                                         alertedRoomIds.add(item.linkTargetId)
                                     }
+                                    markAlertTimestamp(item.createdAt?.toDate()?.time ?: System.currentTimeMillis())
                                     HirayaFirebaseMessagingService.showLocalNotification(
                                         context = getApplication(),
                                         title = item.title.ifBlank { "HIRAYA Alert" },
@@ -365,6 +499,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         linkSection = item.linkSection,
                                         linkTargetId = item.linkTargetId,
                                         notificationId = item.id.hashCode()
+                                    )
+                                }
+                            }
+                        }
+
+                        launch {
+                            var seededGroup = false
+                            val seenGroupIds = mutableSetOf<String>()
+                            communityRepo.observeGroupMessages().collect { messages ->
+                                if (!seededGroup) {
+                                    messages.forEach { seenGroupIds.add(it.id) }
+                                    seededGroup = true
+                                    return@collect
+                                }
+                                val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
+                                messages.forEach { msg ->
+                                    if (!seenGroupIds.add(msg.id) || msg.isDeleted || msg.senderUid == acc.uid) {
+                                        return@forEach
+                                    }
+                                    if (!canPopupNow() || !prefs.groupChat) return@forEach
+                                    val viewingFamilyChat = _isAppInForeground.value &&
+                                        _activeTab.value == HirayaMainTab.CHATS &&
+                                        _selectedConversationId.value.isNullOrBlank()
+                                    if (viewingFamilyChat) return@forEach
+
+                                    val body = msg.text.ifBlank { "Sent a photo in Family Chat" }
+                                    markAlertTimestamp(msg.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                                    HirayaFirebaseMessagingService.showLocalNotification(
+                                        context = getApplication(),
+                                        title = "${msg.senderDisplayName} • Family Chat",
+                                        body = body,
+                                        linkSection = "messages",
+                                        linkTargetId = "",
+                                        notificationId = msg.id.hashCode()
+                                    )
+                                }
+                            }
+                        }
+
+                        launch {
+                            var seededAnn = false
+                            val seenAnnIds = mutableSetOf<String>()
+                            communityRepo.observeAnnouncements().collect { list ->
+                                if (!seededAnn) {
+                                    list.forEach { seenAnnIds.add(it.id) }
+                                    seededAnn = true
+                                    return@collect
+                                }
+                                val prefs = currentAccount.value?.notificationPrefs ?: acc.notificationPrefs
+                                list.forEach { ann ->
+                                    if (!seenAnnIds.add(ann.id) || ann.authorUid == acc.uid) return@forEach
+                                    if (!canPopupNow() || !prefs.announcements) return@forEach
+                                    markAlertTimestamp(ann.createdAt?.toDate()?.time ?: System.currentTimeMillis())
+                                    HirayaFirebaseMessagingService.showLocalNotification(
+                                        context = getApplication(),
+                                        title = "HIRAYA: ${ann.title}",
+                                        body = ann.body,
+                                        linkSection = "feed",
+                                        linkTargetId = ann.id,
+                                        notificationId = ann.id.hashCode()
                                     )
                                 }
                             }
@@ -1049,39 +1243,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile started (username=$username, hasAvatar=${avatarUri != null})")
             _isBusy.value = true
-            val avatarDataUrl = if (avatarUri != null) {
-                mediaUploadRepo.uploadImageOrCompressFallback(
-                    uri = avatarUri,
-                    folder = "hiraya/avatars",
-                    maxWidth = 420,
-                    maxHeight = 420,
-                    maxDataUrlLength = ImageUtils.MAX_AVATAR_LEN
-                ).getOrElse { err ->
-                    Log.e(AuthRepository.DIAG_TAG, "[Stage 7] Avatar upload/compression failed: class=${err.javaClass.name}, msg=${err.message}", err)
-                    _isBusy.value = false
-                    showBanner(err.message ?: "Avatar image invalid (${err.javaClass.simpleName})", isError = true)
-                    return@launch
+            try {
+                val avatarDataUrl = if (avatarUri != null) {
+                    mediaUploadRepo.uploadImageOrCompressFallback(
+                        uri = avatarUri,
+                        folder = "hiraya/avatars",
+                        maxWidth = 420,
+                        maxHeight = 420,
+                        maxDataUrlLength = ImageUtils.MAX_AVATAR_LEN
+                    ).getOrElse { err ->
+                        Log.e(AuthRepository.DIAG_TAG, "[Stage 7] Avatar upload/compression failed: class=${err.javaClass.name}, msg=${err.message}", err)
+                        showBanner(err.message ?: "Avatar image invalid (${err.javaClass.simpleName})", isError = true)
+                        return@launch
+                    }
+                } else {
+                    ""
                 }
-            } else {
-                ""
-            }
 
-            authRepo.completeProfile(
-                displayName = displayName,
-                rawUsername = username,
-                rawBigoId = bigoId,
-                profilePictureDataUrl = avatarDataUrl,
-                bio = bio,
-                country = country,
-                city = city
-            ).onSuccess {
-                Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile succeeded: uid=${it.uid}, username=${it.username}")
-                showBanner("Welcome to HIRAYA, ${it.displayName}!", isError = false)
-            }.onFailure { err ->
-                Log.e(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile failed: class=${err.javaClass.name}, msg=${err.message}", err)
-                showBanner(err.message ?: "Profile creation failed (${err.javaClass.simpleName}).", isError = true)
+                authRepo.completeProfile(
+                    displayName = displayName,
+                    rawUsername = username,
+                    rawBigoId = bigoId,
+                    profilePictureDataUrl = avatarDataUrl,
+                    bio = bio,
+                    country = country,
+                    city = city
+                ).onSuccess {
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile succeeded: uid=${it.uid}, username=${it.username}")
+                    showBanner("Welcome to HIRAYA, ${it.displayName}!", isError = false)
+                }.onFailure { err ->
+                    Log.e(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile failed: class=${err.javaClass.name}, msg=${err.message}", err)
+                    showBanner(err.message ?: "Profile creation failed (${err.javaClass.simpleName}).", isError = true)
+                }
+            } finally {
+                _isBusy.value = false
             }
-            _isBusy.value = false
         }
     }
 
@@ -1182,14 +1378,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAppInForeground(inForeground: Boolean) {
+        _isAppInForeground.value = inForeground
+    }
+
     fun handleNotificationIntent(linkSection: String?, linkTargetId: String?) {
         if (linkSection.isNullOrBlank()) return
+        if (currentAccount.value == null) {
+            _pendingNotificationDeepLink.value = linkSection to linkTargetId.orEmpty()
+            return
+        }
         when (linkSection) {
             "messages" -> {
                 _activeTab.value = HirayaMainTab.CHATS
-                if (!linkTargetId.isNullOrBlank()) {
-                    _selectedConversationId.value = linkTargetId
-                }
+                _selectedConversationId.value = linkTargetId?.takeIf { it.isNotBlank() }
             }
             "live" -> {
                 _activeTab.value = HirayaMainTab.LIVE
@@ -1200,7 +1402,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             "feed" -> _activeTab.value = HirayaMainTab.FEED
-            "profile" -> _activeTab.value = HirayaMainTab.ME
+            "profile" -> {
+                val myUid = currentAccount.value?.uid
+                if (!linkTargetId.isNullOrBlank() && linkTargetId != myUid) {
+                    _pendingProfileInspectionUid.value = linkTargetId
+                } else {
+                    _activeTab.value = HirayaMainTab.ME
+                }
+            }
         }
     }
 
@@ -1208,16 +1417,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _pendingRoomNavigationId.value = null
     }
 
-    fun detectCurrentCity() {
+    fun consumePendingProfileInspection() {
+        _pendingProfileInspectionUid.value = null
+    }
+
+    fun detectCurrentCity(applyCountryFilter: Boolean = false, silent: Boolean = false) {
+        if (_isDetectingLocation.value) return
         viewModelScope.launch {
-            LocationHelper.detectCurrentCity(getApplication())
-                .onSuccess { loc ->
-                    _selectedCity.value = loc.city
-                    showBanner("Location updated: ${loc.city}", isError = false)
-                }
-                .onFailure {
-                    showBanner("Could not detect GPS location. Choose a city below.", isError = true)
-                }
+            _isDetectingLocation.value = true
+            try {
+                LocationHelper.detectCurrentCity(getApplication())
+                    .onSuccess { loc ->
+                        _locationErrorKind.value = null
+                        _selectedCity.value = loc.city
+                        _detectedCountryLabel.value = loc.country
+                        if (applyCountryFilter) {
+                            val matchedId = HirayaExploreCountries.resolveOptionId(loc.countryCode, loc.country)
+                            _selectedCountry.value = matchedId
+                        }
+                        val acc = currentAccount.value
+                        if (acc != null) {
+                            if (isGuestAccount(acc)) {
+                                _debugGuestAccount.update {
+                                    it?.copy(city = loc.city, country = loc.country)
+                                }
+                            } else if (acc.city != loc.city || acc.country != loc.country) {
+                                launch {
+                                    communityRepo.updateUserLocation(loc.city, loc.country)
+                                }
+                            }
+                        }
+                        if (!silent) {
+                            showBanner(
+                                "Location updated: ${loc.city}, ${loc.country}",
+                                isError = false
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        val kind = (err as? LocationDetectionException)?.kind ?: LocationErrorKind.UNAVAILABLE
+                        _locationErrorKind.value = kind
+                        if (!silent) {
+                            showBanner(
+                                err.message ?: "Could not detect GPS location. Choose a city below.",
+                                isError = true
+                            )
+                        }
+                    }
+            } finally {
+                _isDetectingLocation.value = false
+            }
         }
     }
 
@@ -1331,14 +1580,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onRoomCreated: (String) -> Unit
     ) {
         val acc = currentAccount.value ?: return
-        if (_isBusy.value) return
+        if (_isStartingLive.value) return
+        if (PermissionUtils.hasLocationPermission(getApplication())) {
+            detectCurrentCity(applyCountryFilter = false, silent = true)
+        }
         viewModelScope.launch {
-            _isBusy.value = true
+            _isStartingLive.value = true
             try {
                 val coverDataUrl = if (coverUri != null) {
                     mediaUploadRepo.uploadImageOrCompressFallback(
                         uri = coverUri,
-                        folder = "hiraya/covers",
+                        folder = "hiraya/live-covers",
                         maxWidth = 720,
                         maxHeight = 720,
                         maxDataUrlLength = ImageUtils.MAX_COVER_LEN
@@ -1391,6 +1643,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                val knownFollowerUids = follows.value
+                    .asSequence()
+                    .filter { it.targetUid == acc.uid }
+                    .map { it.followerUid }
+                    .distinct()
+                    .toList()
                 liveRepo.createLiveRoom(
                     account = acc,
                     title = title,
@@ -1399,7 +1657,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     accessMode = accessMode,
                     category = category,
                     coverUrl = coverDataUrl,
-                    setupConfig = setupConfig
+                    setupConfig = setupConfig,
+                    knownFollowerUids = knownFollowerUids
                 ).onSuccess { roomId ->
                     enterRoom(roomId)
                     onRoomCreated(roomId)
@@ -1407,7 +1666,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     showBanner(err.message ?: "Unable to start room.", isError = true)
                 }
             } finally {
-                _isBusy.value = false
+                _isStartingLive.value = false
             }
         }
     }
@@ -1811,7 +2070,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
             liveRepo.createPkChallenge(acc, challengerRoomId, opponentRoom)
-                .onSuccess { showBanner("PK Battle challenge sent to ${opponentRoom.hostName}!", isError = false) }
+                .onSuccess {
+                    showBanner("PK Battle challenge sent to ${opponentRoom.hostName}!", isError = false)
+                    launch {
+                        communityRepo.createNotification(
+                            recipientUid = opponentRoom.hostUid,
+                            type = "pk_battle",
+                            title = "PK Battle Challenge",
+                            body = "${acc.displayName} invited your stage to a PK Battle!",
+                            linkSection = "live",
+                            linkTargetId = opponentRoom.id
+                        )
+                    }
+                }
                 .onFailure { showBanner(it.message ?: "Could not send PK challenge.", isError = true) }
         }
     }
@@ -2010,46 +2281,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendGroupMessage(text: String, imageUri: Uri?, replyTo: GroupMessage?, onSent: () -> Unit = {}) {
         val acc = currentAccount.value ?: return
+        if (_isSendingChat.value) return
         viewModelScope.launch {
-            _isBusy.value = true
-            if (isGuestAccount(acc)) {
-                val msg = GroupMessage(
-                    id = "debug_gm_${System.currentTimeMillis()}",
-                    senderUid = acc.uid,
-                    senderUsername = acc.username,
-                    senderDisplayName = acc.displayName,
-                    senderAvatar = acc.profilePicture,
-                    senderRole = acc.familyRole,
-                    text = text.trim(),
-                    replyToId = replyTo?.id.orEmpty(),
-                    replyToSender = replyTo?.senderDisplayName.orEmpty(),
-                    replyToText = replyTo?.text.orEmpty(),
-                    createdAt = Timestamp.now()
-                )
-                _guestGroupMessages.update { it + msg }
-                _isBusy.value = false
-                onSent()
-                return@launch
-            }
-            val dataUrl = if (imageUri != null) {
-                mediaUploadRepo.uploadImageOrCompressFallback(
-                    uri = imageUri,
-                    folder = "hiraya/group_chat",
-                    maxWidth = 720,
-                    maxHeight = 720,
-                    maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
-                ).getOrElse {
-                    _isBusy.value = false
-                    showBanner(it.message ?: "Image invalid.", isError = true)
+            _isSendingChat.value = true
+            try {
+                if (isGuestAccount(acc)) {
+                    val msg = GroupMessage(
+                        id = "debug_gm_${System.currentTimeMillis()}",
+                        senderUid = acc.uid,
+                        senderUsername = acc.username,
+                        senderDisplayName = acc.displayName,
+                        senderAvatar = acc.profilePicture,
+                        senderRole = acc.familyRole,
+                        text = text.trim(),
+                        replyToId = replyTo?.id.orEmpty(),
+                        replyToSender = replyTo?.senderDisplayName.orEmpty(),
+                        replyToText = replyTo?.text.orEmpty(),
+                        createdAt = Timestamp.now()
+                    )
+                    _guestGroupMessages.update { it + msg }
+                    onSent()
                     return@launch
                 }
-            } else {
-                ""
+                val dataUrl = if (imageUri != null) {
+                    mediaUploadRepo.uploadImageOrCompressFallback(
+                        uri = imageUri,
+                        folder = "hiraya/chat",
+                        maxWidth = 720,
+                        maxHeight = 720,
+                        maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
+                    ).getOrElse {
+                        showBanner(it.message ?: "Image invalid.", isError = true)
+                        return@launch
+                    }
+                } else {
+                    ""
+                }
+                communityRepo.sendGroupMessage(acc, text, dataUrl, replyTo)
+                    .onSuccess { onSent() }
+                    .onFailure { showBanner(it.message ?: "Message failed.", isError = true) }
+            } finally {
+                _isSendingChat.value = false
             }
-            communityRepo.sendGroupMessage(acc, text, dataUrl, replyTo)
-                .onSuccess { onSent() }
-                .onFailure { showBanner(it.message ?: "Message failed.", isError = true) }
-            _isBusy.value = false
         }
     }
 
@@ -2114,61 +2387,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onSent: () -> Unit = {}
     ) {
         val acc = currentAccount.value ?: return
+        if (_isSendingChat.value) return
         viewModelScope.launch {
-            _isBusy.value = true
-            if (isGuestAccount(acc)) {
-                val convId = communityRepo.deterministicConversationId(acc.uid, peer.uid)
-                val now = Timestamp.now()
-                val dm = DirectMessage(
-                    id = "debug_dm_${System.currentTimeMillis()}",
-                    participantUids = listOf(acc.uid, peer.uid),
-                    senderUid = acc.uid,
-                    text = text.trim(),
-                    createdAt = now
-                )
-                _guestDirectMessages.update { map ->
-                    map + (convId to (map[convId].orEmpty() + dm))
-                }
-                _guestConversations.update { list ->
-                    val existing = list.firstOrNull { it.id == convId }
-                    val updated = (existing ?: Conversation(
-                        id = convId,
+            _isSendingChat.value = true
+            try {
+                if (isGuestAccount(acc)) {
+                    val convId = communityRepo.deterministicConversationId(acc.uid, peer.uid)
+                    val now = Timestamp.now()
+                    val dm = DirectMessage(
+                        id = "debug_dm_${System.currentTimeMillis()}",
                         participantUids = listOf(acc.uid, peer.uid),
-                        participantProfiles = mapOf(
-                            acc.uid to ConversationParticipantProfile(acc.uid, acc.username, acc.displayName, acc.profilePicture, acc.familyRole),
-                            peer.uid to ConversationParticipantProfile(peer.uid, peer.username, peer.displayName, peer.profilePicture, peer.familyRole)
-                        ),
+                        senderUid = acc.uid,
+                        text = text.trim(),
                         createdAt = now
-                    )).copy(lastMessage = text.trim(), lastSenderUid = acc.uid, updatedAt = now)
-                    listOf(updated) + list.filterNot { it.id == convId }
-                }
-                _selectedConversationId.value = convId
-                _isBusy.value = false
-                onSent()
-                return@launch
-            }
-            val dataUrl = if (imageUri != null) {
-                mediaUploadRepo.uploadImageOrCompressFallback(
-                    uri = imageUri,
-                    folder = "hiraya/direct_messages",
-                    maxWidth = 720,
-                    maxHeight = 720,
-                    maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
-                ).getOrElse {
-                    _isBusy.value = false
-                    showBanner(it.message ?: "Image invalid.", isError = true)
-                    return@launch
-                }
-            } else {
-                ""
-            }
-            communityRepo.sendDirectMessage(acc, peer, text, dataUrl)
-                .onSuccess { convId ->
+                    )
+                    _guestDirectMessages.update { map ->
+                        map + (convId to (map[convId].orEmpty() + dm))
+                    }
+                    _guestConversations.update { list ->
+                        val existing = list.firstOrNull { it.id == convId }
+                        val updated = (existing ?: Conversation(
+                            id = convId,
+                            participantUids = listOf(acc.uid, peer.uid),
+                            participantProfiles = mapOf(
+                                acc.uid to ConversationParticipantProfile(acc.uid, acc.username, acc.displayName, acc.profilePicture, acc.familyRole),
+                                peer.uid to ConversationParticipantProfile(peer.uid, peer.username, peer.displayName, peer.profilePicture, peer.familyRole)
+                            ),
+                            createdAt = now
+                        )).copy(lastMessage = text.trim(), lastSenderUid = acc.uid, updatedAt = now)
+                        listOf(updated) + list.filterNot { it.id == convId }
+                    }
                     _selectedConversationId.value = convId
                     onSent()
+                    return@launch
                 }
-                .onFailure { showBanner(it.message ?: "Failed to send DM.", isError = true) }
-            _isBusy.value = false
+                val dataUrl = if (imageUri != null) {
+                    mediaUploadRepo.uploadImageOrCompressFallback(
+                        uri = imageUri,
+                        folder = "hiraya/chat",
+                        maxWidth = 720,
+                        maxHeight = 720,
+                        maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
+                    ).getOrElse {
+                        showBanner(it.message ?: "Image invalid.", isError = true)
+                        return@launch
+                    }
+                } else {
+                    ""
+                }
+                communityRepo.sendDirectMessage(acc, peer, text, dataUrl)
+                    .onSuccess { convId ->
+                        _selectedConversationId.value = convId
+                        onSent()
+                    }
+                    .onFailure { showBanner(it.message ?: "Failed to send DM.", isError = true) }
+            } finally {
+                _isSendingChat.value = false
+            }
         }
     }
 
@@ -2430,6 +2705,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (roomId.isNotBlank()) {
                             rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.ROOM, activePeriod)
                             rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.POPULARITY, activePeriod)
+                        }
+                    }
+                    if (acc != null && receiverUid != acc.uid) {
+                        launch {
+                            communityRepo.createNotification(
+                                recipientUid = receiverUid,
+                                type = "gift",
+                                title = "Gift from ${acc.displayName}",
+                                body = "Sent ${quantity.coerceAtLeast(1)}x ${gift.name}!",
+                                linkSection = if (roomId.isNotBlank()) "live" else "profile",
+                                linkTargetId = if (roomId.isNotBlank()) roomId else acc.uid
+                            )
                         }
                     }
                     if (roomId.isNotBlank() && res.status.equals("completed", ignoreCase = true) && acc != null) {

@@ -26,6 +26,12 @@ class AppContainer(context: Context) {
     )
 
     val backendBridge = BackendBridgeClient(auth = auth)
+    val firestoreRestClient = FirestoreRestClient(
+        context = appContext,
+        auth = auth,
+        firestore = firestore,
+        httpClient = backendBridge.httpClient
+    )
     val mediaUploadRepository = MediaUploadRepository(
         context = appContext,
         backendBridge = backendBridge
@@ -37,17 +43,20 @@ class AppContainer(context: Context) {
     val authRepository = AuthRepository(
         context = appContext,
         auth = auth,
-        firestore = firestore
+        firestore = firestore,
+        restClient = firestoreRestClient
     )
     val communityRepository = CommunityRepository(
         auth = auth,
-        firestore = firestore
+        firestore = firestore,
+        restClient = firestoreRestClient
     )
     val discoveryLiveRepository = DiscoveryLiveRepository(
         context = appContext,
         auth = auth,
         firestore = firestore,
-        backendBridge = backendBridge
+        backendBridge = backendBridge,
+        restClient = firestoreRestClient
     )
     val economyRepository = EconomyRepository(
         context = appContext,

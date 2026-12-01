@@ -1,6 +1,9 @@
 package com.example.data.repository
 
+import android.util.Log
 import com.example.core.FirestoreErrorHandler
+import com.example.core.FirestoreRestClient
+import com.example.core.FirestoreRestWrite
 import com.example.core.OperationType
 import com.example.data.model.Announcement
 import com.example.data.model.Conversation
@@ -19,6 +22,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -26,10 +30,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CommunityRepository(
     private val auth: FirebaseAuth,
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    private val restClient: FirestoreRestClient? = null
 ) {
     fun observeApprovedMembers(): Flow<List<MemberDirectoryProfile>> = callbackFlow {
         val q = firestore.collection("memberDirectory")
@@ -79,18 +85,71 @@ class CommunityRepository(
         val followId = "${uid}_$targetUid"
         return try {
             val docRef = firestore.collection("follows").document(followId)
-            val snap = docRef.get().await()
-            if (snap.exists()) {
-                docRef.delete().await()
+            val grpcSnap = runCatching {
+                withTimeoutOrNull(4_000L) { docRef.get().await() }
+            }.getOrNull()
+            val exists = if (grpcSnap != null) {
+                grpcSnap.exists()
+            } else {
+                restClient?.getDocument("follows/$followId")?.getOrNull() != null
+            }
+
+            if (exists) {
+                val acked = runCatching {
+                    withTimeoutOrNull(4_000L) {
+                        docRef.delete().await()
+                        true
+                    } ?: false
+                }.getOrDefault(false)
+                if (!acked && restClient != null) {
+                    val restRes = restClient.commit(
+                        listOf(
+                            FirestoreRestWrite(
+                                documentPath = "follows/$followId",
+                                isDelete = true
+                            )
+                        )
+                    )
+                    if (restRes.isFailure) {
+                        return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Unable to unfollow."))
+                    }
+                }
                 Result.success(false)
             } else {
-                docRef.set(
-                    mapOf(
-                        "followerUid" to uid,
-                        "targetUid" to targetUid,
-                        "createdAt" to FieldValue.serverTimestamp()
+                val payload = mapOf(
+                    "followerUid" to uid,
+                    "targetUid" to targetUid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                val acked = try {
+                    withTimeoutOrNull(4_000L) {
+                        docRef.set(payload).await()
+                        true
+                    } ?: false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                    val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                        fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    if (!isTransient) throw e
+                    false
+                }
+                if (!acked && restClient != null) {
+                    val restRes = restClient.commit(
+                        listOf(
+                            FirestoreRestWrite(
+                                documentPath = "follows/$followId",
+                                fields = payload,
+                                serverTimestampFields = listOf("createdAt"),
+                                requireExists = false
+                            )
+                        )
                     )
-                ).await()
+                    if (restRes.isFailure) {
+                        return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Unable to follow."))
+                    }
+                }
                 createNotification(
                     recipientUid = targetUid,
                     type = "follow",
@@ -179,7 +238,37 @@ class CommunityRepository(
                 put("createdAt", ts)
                 put("updatedAt", ts)
             }
-            firestore.collection("mediaPosts").add(payload).await()
+            val postRef = firestore.collection("mediaPosts").document()
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    postRef.set(payload).await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked && restClient != null) {
+                Log.w("HirayaCommunity", "mediaPosts/${postRef.id} gRPC timed out — committing via REST API.")
+                val restRes = restClient.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "mediaPosts/${postRef.id}",
+                            fields = payload,
+                            serverTimestampFields = listOf("createdAt", "updatedAt"),
+                            requireExists = false
+                        )
+                    )
+                )
+                if (restRes.isFailure) {
+                    return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to create post."))
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -342,23 +431,55 @@ class CommunityRepository(
         }
         return try {
             val ts = FieldValue.serverTimestamp()
-            firestore.collection("groupMessages").add(
-                mapOf(
-                    "senderUid" to uid,
-                    "senderUsername" to account.username.take(32),
-                    "senderDisplayName" to account.displayName.take(60),
-                    "senderAvatar" to account.profilePicture.take(65536),
-                    "senderRole" to account.familyRole.take(32),
-                    "text" to cleanText,
-                    "imageUrl" to cleanImage,
-                    "replyToId" to (replyTo?.id ?: "").take(128),
-                    "replyToSender" to (replyTo?.senderDisplayName ?: "").take(60),
-                    "replyToText" to (replyTo?.text ?: "").take(240),
-                    "isDeleted" to false,
-                    "createdAt" to ts,
-                    "updatedAt" to ts
-                )
-            ).await()
+            val payload = mapOf(
+                "senderUid" to uid,
+                "senderUsername" to account.username.take(32),
+                "senderDisplayName" to account.displayName.take(60),
+                "senderAvatar" to account.profilePicture.take(65536),
+                "senderRole" to account.familyRole.take(32),
+                "text" to cleanText,
+                "imageUrl" to cleanImage,
+                "replyToId" to (replyTo?.id ?: "").take(128),
+                "replyToSender" to (replyTo?.senderDisplayName ?: "").take(60),
+                "replyToText" to (replyTo?.text ?: "").take(240),
+                "isDeleted" to false,
+                "createdAt" to ts,
+                "updatedAt" to ts
+            )
+            val docRef = firestore.collection("groupMessages").document()
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    docRef.set(payload).await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked) {
+                Log.w("HirayaCommunity", "groupMessages/${docRef.id} gRPC timed out — committing via REST API.")
+                val rest = restClient
+                if (rest != null) {
+                    val restRes = rest.commit(
+                        listOf(
+                            FirestoreRestWrite(
+                                documentPath = "groupMessages/${docRef.id}",
+                                fields = payload,
+                                serverTimestampFields = listOf("createdAt", "updatedAt"),
+                                requireExists = false
+                            )
+                        )
+                    )
+                    if (restRes.isFailure) {
+                        return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to send message."))
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -468,7 +589,15 @@ class CommunityRepository(
         val convId = "${participants[0]}_${participants[1]}"
         return try {
             val convRef = firestore.collection("conversations").document(convId)
-            val convSnap = convRef.get().await()
+            val convSnap = runCatching {
+                withTimeoutOrNull(4_000L) { convRef.get().await() }
+            }.getOrNull()
+            val restConvData = if (convSnap == null && restClient != null) {
+                restClient.getDocument("conversations/$convId").getOrNull()
+            } else {
+                null
+            }
+            val convExists = convSnap?.exists() ?: (restConvData != null)
             val ts = FieldValue.serverTimestamp()
             val preview = cleanText.ifBlank { "[Photo]" }.take(400)
             val profilesMap = mapOf(
@@ -487,59 +616,104 @@ class CommunityRepository(
                     "role" to peer.familyRole
                 )
             )
-            val existingUnread = (convSnap.get("unreadCounts") as? Map<*, *>)
+            val existingUnreadRaw = (convSnap?.get("unreadCounts") as? Map<*, *>)
+                ?: (restConvData?.get("unreadCounts") as? Map<*, *>)
+            val existingUnread = existingUnreadRaw
                 ?.let { (it[peer.uid] as? Number)?.toInt() ?: 0 } ?: 0
             val unreadMap = mapOf(uid to 0, peer.uid to (existingUnread + 1))
 
+            val msgRef = convRef.collection("messages").document()
+            val msgPayload = mapOf(
+                "participantUids" to participants,
+                "senderUid" to uid,
+                "text" to cleanText,
+                "imageUrl" to cleanImg,
+                "isDeleted" to false,
+                "createdAt" to ts,
+                "updatedAt" to ts
+            )
+            val convCreatePayload = mapOf(
+                "participantUids" to participants,
+                "participantProfiles" to profilesMap,
+                "lastMessage" to preview,
+                "lastSenderUid" to uid,
+                "unreadCounts" to unreadMap,
+                "blockedBy" to emptyList<String>(),
+                "createdAt" to ts,
+                "updatedAt" to ts
+            )
+            val convUpdatePayload = mapOf(
+                "participantProfiles" to profilesMap,
+                "lastMessage" to preview,
+                "lastSenderUid" to uid,
+                "unreadCounts" to unreadMap,
+                "updatedAt" to ts
+            )
+
             val batch = firestore.batch()
-            if (!convSnap.exists()) {
-                batch.set(
-                    convRef,
-                    mapOf(
-                        "participantUids" to participants,
-                        "participantProfiles" to profilesMap,
-                        "lastMessage" to preview,
-                        "lastSenderUid" to uid,
-                        "unreadCounts" to unreadMap,
-                        "blockedBy" to emptyList<String>(),
-                        "createdAt" to ts,
-                        "updatedAt" to ts
-                    )
-                )
+            if (!convExists) {
+                batch.set(convRef, convCreatePayload)
             } else {
-                batch.update(
-                    convRef,
-                    mapOf(
-                        "participantProfiles" to profilesMap,
-                        "lastMessage" to preview,
-                        "lastSenderUid" to uid,
-                        "unreadCounts" to unreadMap,
-                        "updatedAt" to ts
+                batch.update(convRef, convUpdatePayload)
+            }
+            batch.set(msgRef, msgPayload)
+
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    batch.commit().await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked) {
+                Log.w("HirayaCommunity", "conversations/$convId DM gRPC timed out — committing via REST API.")
+                val rest = restClient
+                if (rest != null) {
+                    val convWrite = if (!convExists) {
+                        FirestoreRestWrite(
+                            documentPath = "conversations/$convId",
+                            fields = convCreatePayload,
+                            serverTimestampFields = listOf("createdAt", "updatedAt"),
+                            requireExists = false
+                        )
+                    } else {
+                        FirestoreRestWrite(
+                            documentPath = "conversations/$convId",
+                            fields = convUpdatePayload,
+                            serverTimestampFields = listOf("updatedAt"),
+                            requireExists = true,
+                            updateMaskFields = listOf("participantProfiles", "lastMessage", "lastSenderUid", "unreadCounts", "updatedAt")
+                        )
+                    }
+                    val msgWrite = FirestoreRestWrite(
+                        documentPath = "conversations/$convId/messages/${msgRef.id}",
+                        fields = msgPayload,
+                        serverTimestampFields = listOf("createdAt", "updatedAt"),
+                        requireExists = false
                     )
+                    val restRes = rest.commit(listOf(convWrite, msgWrite))
+                    if (restRes.isFailure) {
+                        return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to send DM."))
+                    }
+                }
+            }
+            withTimeoutOrNull(3_000L) {
+                createNotification(
+                    recipientUid = peer.uid,
+                    type = "direct_message",
+                    title = "Message from ${sender.displayName}",
+                    body = preview.take(120),
+                    linkSection = "messages",
+                    linkTargetId = convId
                 )
             }
-            val msgRef = convRef.collection("messages").document()
-            batch.set(
-                msgRef,
-                mapOf(
-                    "participantUids" to participants,
-                    "senderUid" to uid,
-                    "text" to cleanText,
-                    "imageUrl" to cleanImg,
-                    "isDeleted" to false,
-                    "createdAt" to ts,
-                    "updatedAt" to ts
-                )
-            )
-            batch.commit().await()
-            createNotification(
-                recipientUid = peer.uid,
-                type = "direct_message",
-                title = "Message from ${sender.displayName}",
-                body = preview.take(120),
-                linkSection = "messages",
-                linkTargetId = convId
-            )
             Result.success(convId)
         } catch (e: CancellationException) {
             throw e
@@ -632,10 +806,28 @@ class CommunityRepository(
     }
 
     suspend fun markNotificationRead(notificationId: String) {
+        if (notificationId.isBlank()) return
         runCatching {
-            firestore.collection("notifications").document(notificationId)
-                .update("read", true)
-                .await()
+            val acked = withTimeoutOrNull(4_000L) {
+                runCatching {
+                    firestore.collection("notifications").document(notificationId)
+                        .update("read", true)
+                        .await()
+                    true
+                }.getOrDefault(false)
+            } == true
+            if (!acked) {
+                restClient?.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "notifications/$notificationId",
+                            fields = mapOf("read" to true),
+                            requireExists = true,
+                            updateMaskFields = listOf("read")
+                        )
+                    )
+                )
+            }
         }
     }
 
@@ -650,19 +842,36 @@ class CommunityRepository(
         val senderUid = auth.currentUser?.uid ?: return
         if (recipientUid.isBlank() || recipientUid == senderUid) return
         runCatching {
-            firestore.collection("notifications").add(
-                mapOf(
-                    "recipientUid" to recipientUid,
-                    "senderUid" to senderUid,
-                    "type" to type,
-                    "title" to title.take(140),
-                    "body" to body.take(400),
-                    "linkSection" to linkSection.take(40),
-                    "linkTargetId" to linkTargetId.take(128),
-                    "read" to false,
-                    "createdAt" to FieldValue.serverTimestamp()
+            val docRef = firestore.collection("notifications").document()
+            val payload = mapOf(
+                "recipientUid" to recipientUid,
+                "senderUid" to senderUid,
+                "type" to type,
+                "title" to title.take(140),
+                "body" to body.take(400),
+                "linkSection" to linkSection.take(40),
+                "linkTargetId" to linkTargetId.take(128),
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            val acked = withTimeoutOrNull(4_000L) {
+                runCatching {
+                    docRef.set(payload).await()
+                    true
+                }.getOrDefault(false)
+            } == true
+            if (!acked) {
+                restClient?.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "notifications/${docRef.id}",
+                            fields = payload,
+                            serverTimestampFields = listOf("createdAt"),
+                            requireExists = false
+                        )
+                    )
                 )
-            ).await()
+            }
         }
     }
 
@@ -740,39 +949,140 @@ class CommunityRepository(
                 "allowDmsFromEveryone" to allowDmsFromEveryone,
                 "showGiftsReceived" to showGiftsReceived
             )
+            val userFields = mapOf(
+                "displayName" to cleanDisplayName,
+                "bio" to bio.trim().take(500),
+                "country" to country.trim().ifBlank { "Philippines" }.take(80),
+                "city" to city.trim().take(80),
+                "profilePicture" to profilePicture.take(65536),
+                "coverPhoto" to coverPhoto.take(204800),
+                "socialLinks" to socialMap,
+                "notificationPrefs" to notifMap,
+                "privacyPrefs" to privacyMap,
+                "updatedAt" to ts,
+                "lastActive" to ts
+            )
+            val dirFields = mapOf(
+                "displayName" to cleanDisplayName,
+                "bio" to bio.trim().take(500),
+                "country" to country.trim().ifBlank { "Philippines" }.take(80),
+                "city" to city.trim().take(80),
+                "profilePicture" to profilePicture.take(65536),
+                "coverPhoto" to coverPhoto.take(204800),
+                "socialLinks" to socialMap,
+                "isOnline" to showOnlineStatus,
+                "updatedAt" to ts,
+                "lastActive" to ts
+            )
             val batch = firestore.batch()
-            batch.update(
-                firestore.collection("users").document(uid),
-                mapOf(
-                    "displayName" to cleanDisplayName,
-                    "bio" to bio.trim().take(500),
-                    "country" to country.trim().ifBlank { "Philippines" }.take(80),
-                    "city" to city.trim().take(80),
-                    "profilePicture" to profilePicture.take(65536),
-                    "coverPhoto" to coverPhoto.take(204800),
-                    "socialLinks" to socialMap,
-                    "notificationPrefs" to notifMap,
-                    "privacyPrefs" to privacyMap,
-                    "updatedAt" to ts,
-                    "lastActive" to ts
+            batch.update(firestore.collection("users").document(uid), userFields)
+            batch.update(firestore.collection("memberDirectory").document(uid), dirFields)
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    batch.commit().await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked && restClient != null) {
+                val restRes = restClient.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "users/$uid",
+                            fields = userFields,
+                            serverTimestampFields = listOf("updatedAt", "lastActive"),
+                            requireExists = true,
+                            updateMaskFields = listOf(
+                                "displayName", "bio", "country", "city", "profilePicture",
+                                "coverPhoto", "socialLinks", "notificationPrefs", "privacyPrefs",
+                                "updatedAt", "lastActive"
+                            )
+                        ),
+                        FirestoreRestWrite(
+                            documentPath = "memberDirectory/$uid",
+                            fields = dirFields,
+                            serverTimestampFields = listOf("updatedAt", "lastActive"),
+                            requireExists = true,
+                            updateMaskFields = listOf(
+                                "displayName", "bio", "country", "city", "profilePicture",
+                                "coverPhoto", "socialLinks", "isOnline", "updatedAt", "lastActive"
+                            )
+                        )
+                    )
                 )
+                if (restRes.isFailure) {
+                    return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Profile update failed."))
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "users/$uid"), e))
+        }
+    }
+
+    suspend fun updateUserLocation(city: String, country: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val cleanCity = city.trim().take(80)
+        val cleanCountry = country.trim().ifBlank { "Philippines" }.take(80)
+        if (cleanCity.isEmpty()) return Result.success(Unit)
+        return try {
+            val ts = FieldValue.serverTimestamp()
+            val locFields = mapOf(
+                "city" to cleanCity,
+                "country" to cleanCountry,
+                "updatedAt" to ts,
+                "lastActive" to ts
             )
-            batch.update(
-                firestore.collection("memberDirectory").document(uid),
-                mapOf(
-                    "displayName" to cleanDisplayName,
-                    "bio" to bio.trim().take(500),
-                    "country" to country.trim().ifBlank { "Philippines" }.take(80),
-                    "city" to city.trim().take(80),
-                    "profilePicture" to profilePicture.take(65536),
-                    "coverPhoto" to coverPhoto.take(204800),
-                    "socialLinks" to socialMap,
-                    "isOnline" to showOnlineStatus,
-                    "updatedAt" to ts,
-                    "lastActive" to ts
+            val batch = firestore.batch()
+            batch.update(firestore.collection("users").document(uid), locFields)
+            batch.update(firestore.collection("memberDirectory").document(uid), locFields)
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    batch.commit().await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                false
+            }
+            if (!acked && restClient != null) {
+                val mask = listOf("city", "country", "updatedAt", "lastActive")
+                val restRes = restClient.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "users/$uid",
+                            fields = locFields,
+                            serverTimestampFields = listOf("updatedAt", "lastActive"),
+                            requireExists = true,
+                            updateMaskFields = mask
+                        ),
+                        FirestoreRestWrite(
+                            documentPath = "memberDirectory/$uid",
+                            fields = locFields,
+                            serverTimestampFields = listOf("updatedAt", "lastActive"),
+                            requireExists = true,
+                            updateMaskFields = mask
+                        )
+                    )
                 )
-            )
-            batch.commit().await()
+                if (restRes.isFailure) {
+                    return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Location sync failed."))
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
