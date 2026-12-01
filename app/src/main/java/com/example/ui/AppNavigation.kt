@@ -93,10 +93,10 @@ import com.example.ui.screens.PartyRoomsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WalletScreen
-import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaChampagneGold
+import com.example.ui.theme.HirayaPink
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVoid
 import kotlinx.serialization.Serializable
 
@@ -154,7 +154,7 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             strokeWidth = 2.dp,
-                            color = HirayaViolet
+                            color = HirayaPink
                         )
                     }
                 }
@@ -197,7 +197,7 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.widthIn(max = 420.dp)
                 ) {
-                    Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaGold))
+                    Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
                     Text(
                         text = state.message,
                         style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
@@ -660,7 +660,10 @@ private fun AuthenticatedAppShell(
                                             isFeaturedMode = isFeaturedDiscoveryMode,
                                             useRail = useRail,
                                             activeDiscoveryTab = discoveryTab,
-                                            onSelectDiscoveryTab = viewModel::selectDiscoveryTab
+                                            onSelectDiscoveryTab = viewModel::selectDiscoveryTab,
+                                            onOpenEvents = { navController.navigate(EventsRoute) },
+                                            activeCategory = discoveryCategory,
+                                            onSelectCategory = viewModel::selectDiscoveryCategory
                                         )
                                     }
                                     StatusBanner(

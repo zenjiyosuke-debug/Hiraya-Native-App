@@ -7,6 +7,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
@@ -50,14 +51,29 @@ class FirestoreRestClient(
 
     suspend fun getDocument(documentPath: String): Result<Map<String, Any?>?> = withContext(Dispatchers.IO) {
         val user = auth.currentUser
-            ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
+            ?: return@withContext Result.failure(
+                FirebaseFirestoreException(
+                    "Sign in required.",
+                    FirebaseFirestoreException.Code.UNAUTHENTICATED
+                )
+            )
         val pid = projectId
         if (pid.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Firebase projectId is missing."))
+            return@withContext Result.failure(
+                FirebaseFirestoreException(
+                    "Firebase projectId is missing.",
+                    FirebaseFirestoreException.Code.FAILED_PRECONDITION
+                )
+            )
         }
         try {
             val idToken = user.getIdToken(false).await().token
-                ?: return@withContext Result.failure(IllegalStateException("Unable to obtain auth token."))
+                ?: return@withContext Result.failure(
+                    FirebaseFirestoreException(
+                        "Unable to obtain auth token.",
+                        FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    )
+                )
             val safePath = encodeDocPath(documentPath)
             val url = "https://firestore.googleapis.com/v1/projects/${encodeSeg(pid)}/databases/${encodeSeg(databaseId)}/documents/$safePath"
             val req = Request.Builder()
@@ -71,9 +87,12 @@ class FirestoreRestClient(
                     return@withContext Result.success(null)
                 }
                 if (!resp.isSuccessful) {
-                    return@withContext Result.failure(
-                        IllegalStateException(extractRestError(resp.code, raw, documentPath))
+                    val ex = buildRestFirestoreException(resp.code, raw, documentPath)
+                    Log.w(
+                        TAG,
+                        "REST getDocument failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId path=$documentPath: ${ex.message}"
                     )
+                    return@withContext Result.failure(ex)
                 }
                 val docJson = JSONObject(raw)
                 val fieldsObj = docJson.optJSONObject("fields") ?: return@withContext Result.success(emptyMap())
@@ -96,14 +115,29 @@ class FirestoreRestClient(
     suspend fun commit(writes: List<FirestoreRestWrite>): Result<Unit> = withContext(Dispatchers.IO) {
         if (writes.isEmpty()) return@withContext Result.success(Unit)
         val user = auth.currentUser
-            ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
+            ?: return@withContext Result.failure(
+                FirebaseFirestoreException(
+                    "Sign in required.",
+                    FirebaseFirestoreException.Code.UNAUTHENTICATED
+                )
+            )
         val pid = projectId
         if (pid.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Firebase projectId is missing."))
+            return@withContext Result.failure(
+                FirebaseFirestoreException(
+                    "Firebase projectId is missing.",
+                    FirebaseFirestoreException.Code.FAILED_PRECONDITION
+                )
+            )
         }
         try {
             val idToken = user.getIdToken(false).await().token
-                ?: return@withContext Result.failure(IllegalStateException("Unable to obtain auth token."))
+                ?: return@withContext Result.failure(
+                    FirebaseFirestoreException(
+                        "Unable to obtain auth token.",
+                        FirebaseFirestoreException.Code.UNAUTHENTICATED
+                    )
+                )
 
             val writesArray = JSONArray()
             writes.forEach { write ->
@@ -179,11 +213,14 @@ class FirestoreRestClient(
             httpClient.newCall(req).execute().use { resp ->
                 val raw = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
-                    val msg = extractRestError(resp.code, raw, writes.first().documentPath)
-                    Log.e(TAG, "REST commit failed (${resp.code}) for ${writes.map { it.documentPath }}: $msg")
-                    return@withContext Result.failure(IllegalStateException(msg))
+                    val ex = buildRestFirestoreException(resp.code, raw, writes.first().documentPath)
+                    Log.e(
+                        TAG,
+                        "REST commit failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId paths=${writes.map { it.documentPath }}: ${ex.message}"
+                    )
+                    return@withContext Result.failure(ex)
                 }
-                Log.i(TAG, "REST commit succeeded for ${writes.map { it.documentPath }}")
+                Log.i(TAG, "REST commit succeeded project=$pid db=$databaseId paths=${writes.map { it.documentPath }}")
                 Result.success(Unit)
             }
         } catch (e: CancellationException) {
@@ -257,18 +294,35 @@ class FirestoreRestClient(
         }
     }
 
-    private fun extractRestError(code: Int, raw: String, path: String): String {
+    private fun buildRestFirestoreException(
+        httpCode: Int,
+        raw: String,
+        path: String
+    ): FirebaseFirestoreException {
         val errObj = runCatching { JSONObject(raw).optJSONObject("error") }.getOrNull()
-        val status = errObj?.optString("status").orEmpty()
-        val message = errObj?.optString("message").orEmpty()
-        return when {
-            status.equals("PERMISSION_DENIED", ignoreCase = true) || code == 403 ->
-                "Missing or insufficient permissions for $path${if (message.isNotBlank()) ": $message" else "."}"
-            status.equals("ALREADY_EXISTS", ignoreCase = true) || code == 409 ->
-                "Record already exists for $path."
-            message.isNotBlank() -> "$message [$path]"
-            else -> "Firestore REST request failed (HTTP $code) [$path]"
+        val status = errObj?.optString("status").orEmpty().uppercase(Locale.US)
+        val rawMsg = errObj?.optString("message").orEmpty()
+        val fsCode = when {
+            status == "PERMISSION_DENIED" || httpCode == 403 -> FirebaseFirestoreException.Code.PERMISSION_DENIED
+            status == "UNAUTHENTICATED" || httpCode == 401 -> FirebaseFirestoreException.Code.UNAUTHENTICATED
+            status == "NOT_FOUND" || httpCode == 404 -> FirebaseFirestoreException.Code.NOT_FOUND
+            status == "ALREADY_EXISTS" || httpCode == 409 -> FirebaseFirestoreException.Code.ALREADY_EXISTS
+            status == "INVALID_ARGUMENT" || httpCode == 400 -> FirebaseFirestoreException.Code.INVALID_ARGUMENT
+            status == "FAILED_PRECONDITION" || httpCode == 412 -> FirebaseFirestoreException.Code.FAILED_PRECONDITION
+            status == "DEADLINE_EXCEEDED" || httpCode == 504 -> FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            status == "RESOURCE_EXHAUSTED" || httpCode == 429 -> FirebaseFirestoreException.Code.RESOURCE_EXHAUSTED
+            status == "UNAVAILABLE" || httpCode == 503 -> FirebaseFirestoreException.Code.UNAVAILABLE
+            else -> FirebaseFirestoreException.Code.UNKNOWN
         }
+        val msg = when {
+            fsCode == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                "PERMISSION_DENIED: Missing or insufficient permissions.${if (rawMsg.isNotBlank() && !rawMsg.equals("Missing or insufficient permissions.", ignoreCase = true)) " ($rawMsg)" else ""}"
+            fsCode == FirebaseFirestoreException.Code.ALREADY_EXISTS ->
+                "Record already exists for $path."
+            rawMsg.isNotBlank() -> "$rawMsg [$path]"
+            else -> "Firestore REST request failed (HTTP $httpCode) [$path]"
+        }
+        return FirebaseFirestoreException(msg, fsCode)
     }
 
     private fun encodeSeg(value: String): String = URLEncoder.encode(value, "UTF-8").replace("+", "%20")

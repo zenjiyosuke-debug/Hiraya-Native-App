@@ -77,6 +77,7 @@ import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
+import com.example.ui.theme.HirayaPink
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextSecondary
@@ -311,7 +312,7 @@ fun LiveRankingBottomSheet(
                                     .width(18.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) Color(0xFFC084FC) else Color.Transparent)
+                                    .background(if (active) HirayaPink else Color.Transparent)
                             )
                         }
                     }

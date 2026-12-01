@@ -1050,4 +1050,455 @@ test("Global Rankings: server-authoritative collections block client writes whil
   );
 });
 
+test("liveRooms security: auth, hostUid anti-impersonation, muted/suspended/legacy users, moderator & admin controls", async () => {
+  const NO_PROFILE_UID = "no_profile_001";
+  const SUSPENDED_UID = "suspended_001";
+  const MUTED_UID = "muted_001";
+  const LEGACY_UID = "legacy_user_001";
+
+  await seedApprovedUser(ALICE_UID, "alice", "100111222");
+  await seedApprovedUser(BOB_UID, "bob", "100333444");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = getDb(ctx);
+    const ts = serverTimestamp(db);
+    await db.collection("users").doc(SUSPENDED_UID).set({
+      uid: SUSPENDED_UID,
+      email: "suspended@example.com",
+      username: "suspended_u",
+      usernameLower: "suspended_u",
+      displayName: "Suspended User",
+      bigoId: "100555111",
+      bigoIdLower: "100555111",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "",
+      familyRole: "Member",
+      accountStatus: "suspended",
+      isMuted: false,
+      socialLinks: {},
+      notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+      fcmTokens: [],
+      blockedUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+      lastActive: ts,
+    });
+    await db.collection("users").doc(MUTED_UID).set({
+      uid: MUTED_UID,
+      email: "muted@example.com",
+      username: "muted_u",
+      usernameLower: "muted_u",
+      displayName: "Muted User",
+      bigoId: "100555222",
+      bigoIdLower: "100555222",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "",
+      familyRole: "Member",
+      accountStatus: "approved",
+      isMuted: true,
+      socialLinks: {},
+      notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+      fcmTokens: [],
+      blockedUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+      lastActive: ts,
+    });
+    // Legacy profile without accountStatus field (or pending before instant-activation)
+    await db.collection("users").doc(LEGACY_UID).set({
+      uid: LEGACY_UID,
+      email: "legacy@example.com",
+      username: "legacy_u",
+      usernameLower: "legacy_u",
+      displayName: "Legacy Creator",
+      bigoId: "100555333",
+      bigoIdLower: "100555333",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "",
+      familyRole: "Member",
+      isMuted: false,
+      socialLinks: {},
+      notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+      fcmTokens: [],
+      blockedUids: [],
+      createdAt: ts,
+      updatedAt: ts,
+      lastActive: ts,
+    });
+  });
+
+  const unauthDb = getDb(testEnv.unauthenticatedContext());
+  const noProfileDb = getDb(testEnv.authenticatedContext(NO_PROFILE_UID));
+  const suspendedDb = getDb(testEnv.authenticatedContext(SUSPENDED_UID));
+  const mutedDb = getDb(testEnv.authenticatedContext(MUTED_UID));
+  const legacyDb = getDb(testEnv.authenticatedContext(LEGACY_UID));
+  const aliceDb = getDb(testEnv.authenticatedContext(ALICE_UID));
+  const bobDb = getDb(testEnv.authenticatedContext(BOB_UID));
+  const adminDb = getDb(
+    testEnv.authenticatedContext("admin_hiraya_001", {
+      email: "markanthonydelmundo20@gmail.com",
+      email_verified: true,
+    })
+  );
+
+  const buildRoom = (db, roomId, hostUid, hostName = "Host") => {
+    const ts = serverTimestamp(db);
+    return {
+      id: roomId,
+      title: "Zenji HIRAYA Stage",
+      roomType: "multi_guest",
+      hostUid,
+      hostName,
+      hostAvatar: "",
+      hostBigoId: "100111222",
+      maxSeats: 5,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Chat",
+      setupConfig: {
+        themeId: "hiraya_royal",
+        backgroundId: "home_bg",
+        multiGuestLayout: "asymmetric",
+        audioLayout: "audio_9_standard",
+        micDecorId: "plus",
+        voiceWaveId: "violet_pulse",
+      },
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [],
+      hostNetworkStatus: "stable",
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  };
+
+  // Unauthenticated, no-profile, suspended, and muted users cannot create liveRooms
+  await assertFails(unauthDb.collection("liveRooms").doc("room_unauth_1").set(buildRoom(unauthDb, "room_unauth_1", ALICE_UID)));
+  await assertFails(noProfileDb.collection("liveRooms").doc("room_noprof_1").set(buildRoom(noProfileDb, "room_noprof_1", NO_PROFILE_UID)));
+  await assertFails(suspendedDb.collection("liveRooms").doc("room_susp_1").set(buildRoom(suspendedDb, "room_susp_1", SUSPENDED_UID)));
+  await assertFails(mutedDb.collection("liveRooms").doc("room_muted_1").set(buildRoom(mutedDb, "room_muted_1", MUTED_UID)));
+
+  // Legacy user without accountStatus field CAN create and read liveRooms
+  await assertSucceeds(legacyDb.collection("liveRooms").doc("room_legacy_1").set(buildRoom(legacyDb, "room_legacy_1", LEGACY_UID, "Legacy Creator")));
+  await assertSucceeds(legacyDb.collection("liveRooms").where("isActive", "==", true).get());
+
+  // Cross-user host impersonation blocked
+  await assertFails(bobDb.collection("liveRooms").doc("room_spoof_1").set(buildRoom(bobDb, "room_spoof_1", ALICE_UID, "Bob")));
+
+  // Future timestamp tampering blocked
+  const futurePayload = buildRoom(aliceDb, "room_future_1", ALICE_UID, "Alice");
+  futurePayload.createdAt = new Date(Date.now() + 120000);
+  futurePayload.updatedAt = new Date(Date.now() + 120000);
+  await assertFails(aliceDb.collection("liveRooms").doc("room_future_1").set(futurePayload));
+
+  // Alice creates a room cleanly, then assigns Bob as a room moderator
+  const roomId = "room_CtHH4t8A_1796131536045";
+  await assertSucceeds(aliceDb.collection("liveRooms").doc(roomId).set(buildRoom(aliceDb, roomId, ALICE_UID, "Zenji")));
+
+  // Non-host/non-mod Bob cannot modify or delete Alice's room
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).update({
+      title: "Hijacked Room",
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+  await assertFails(bobDb.collection("liveRooms").doc(roomId).delete());
+
+  // Host adds Bob to adminIds
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).update({
+      adminIds: [BOB_UID],
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Room moderator Bob CAN update maxSeats and lockedSeats, CANNOT change title or isActive
+  await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).update({
+      maxSeats: 8,
+      lockedSeats: [2, 3],
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).update({
+      isActive: false,
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+
+  // Global admin CAN end/restrict and delete any room, and can also create a full-featured room
+  await assertSucceeds(
+    adminDb.collection("liveRooms").doc(roomId).update({
+      isRestricted: true,
+      isActive: false,
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+  await assertSucceeds(adminDb.collection("liveRooms").doc(roomId).delete());
+
+  // Full setupConfig payload (announcement, hashtags, selectedGame, invitation mode, coverUrl) succeeds
+  const fullRoomId = "room_full_setup_001";
+  const fullRoom = buildRoom(aliceDb, fullRoomId, ALICE_UID, "Zenji");
+  fullRoom.coverUrl = "https://res.cloudinary.com/demo/image/upload/sample.jpg";
+  fullRoom.setupConfig = {
+    themeId: "hiraya_royal",
+    backgroundId: "home_bg",
+    multiGuestLayout: "equal",
+    audioLayout: "audio_9_pyramid",
+    micDecorId: "crown",
+    voiceWaveId: "gold_crown_halo",
+    seatJoinMode: "invitation",
+    announcement: "Welcome ka-HIRAYA! Drop a gift & chill.",
+    hashtags: ["#HIRAYA", "#Music"],
+    selectedGame: "Mobile Legends: Bang Bang",
+  };
+  await assertSucceeds(aliceDb.collection("liveRooms").doc(fullRoomId).set(fullRoom));
+});
+
+test("Atomic virtual gift transactions: valid wallet transfer + room score succeeds, tampering fails", async () => {
+  await seedApprovedUser(ALICE_UID, "alice", "100111222");
+  await seedApprovedUser(BOB_UID, "bob", "100333444");
+
+  const aliceDb = getDb(testEnv.authenticatedContext(ALICE_UID));
+  const bobDb = getDb(testEnv.authenticatedContext(BOB_UID));
+  const aliceTs = serverTimestamp(aliceDb);
+
+  // Seed sender Alice wallet with 100 diamonds, receiver Bob wallet with 0, and active room
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = getDb(ctx);
+    await db.collection("wallets").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      diamondBalance: 100,
+      earningsDiamonds: 0,
+      totalRecharged: 100,
+      totalSpent: 0,
+      lastTxId: "",
+      updatedAtIso: "2026-12-01T00:00:00.000Z",
+    });
+    await db.collection("wallets").doc(BOB_UID).set({
+      uid: BOB_UID,
+      diamondBalance: 0,
+      earningsDiamonds: 0,
+      totalRecharged: 0,
+      totalSpent: 0,
+      lastTxId: "",
+      updatedAtIso: "2026-12-01T00:00:00.000Z",
+    });
+    await db.collection("liveRooms").doc("gift_room_01").set({
+      id: "gift_room_01",
+      title: "Gift Test Stage",
+      roomType: "multi_guest",
+      hostUid: BOB_UID,
+      hostName: "Display bob",
+      hostAvatar: "",
+      hostBigoId: "100333444",
+      maxSeats: 5,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Chat",
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [],
+      hostNetworkStatus: "stable",
+      createdAt: aliceTs,
+      updatedAt: aliceTs,
+    });
+  });
+
+  // 1. Valid atomic gift batch from Alice to Bob (25 diamonds cost, 18 creatorShare)
+  const txId = "gift_tx_valid_001";
+  const nowIso = "2026-12-01T01:00:00.000Z";
+  const validBatch = aliceDb.batch();
+  validBatch.update(aliceDb.collection("wallets").doc(ALICE_UID), {
+    diamondBalance: 75,
+    totalSpent: 25,
+    lastTxId: txId,
+    updatedAtIso: nowIso,
+  });
+  validBatch.update(aliceDb.collection("wallets").doc(BOB_UID), {
+    earningsDiamonds: 18,
+    lastTxId: txId,
+    updatedAtIso: nowIso,
+  });
+  validBatch.set(aliceDb.collection("giftTransactions").doc(txId), {
+    id: txId,
+    senderUid: ALICE_UID,
+    senderName: "Display alice",
+    receiverUid: BOB_UID,
+    receiverName: "Display bob",
+    roomId: "gift_room_01",
+    giftId: "gift_heart",
+    giftName: "Kilig Heart",
+    giftIcon: "💜",
+    diamondCost: 25,
+    creatorShare: 18,
+    status: "completed",
+    txType: "gift",
+    createdAtIso: nowIso,
+  });
+  validBatch.set(aliceDb.collection("walletTransactions").doc(`wtx_out_${txId}`), {
+    id: `wtx_out_${txId}`,
+    uid: ALICE_UID,
+    type: "gift_sent",
+    amountDiamonds: -25,
+    title: "Sent Kilig Heart x1 to Display bob",
+    referenceId: txId,
+    createdAtIso: nowIso,
+  });
+  validBatch.set(aliceDb.collection("walletTransactions").doc(`wtx_in_${txId}`), {
+    id: `wtx_in_${txId}`,
+    uid: BOB_UID,
+    type: "gift_received",
+    amountDiamonds: 18,
+    title: "Received Kilig Heart x1 from Display alice",
+    referenceId: txId,
+    createdAtIso: nowIso,
+  });
+  validBatch.update(aliceDb.collection("liveRooms").doc("gift_room_01"), {
+    diamondScore: 25,
+    heat_score: 25,
+    lastGiftTxId: txId,
+    updatedAt: aliceTs,
+  });
+  validBatch.set(aliceDb.collection("liveRooms").doc("gift_room_01").collection("messages").doc(`gmsg_${txId}`), {
+    roomId: "gift_room_01",
+    senderUid: ALICE_UID,
+    senderName: "Display alice",
+    senderAvatar: "",
+    senderRole: "Member",
+    text: "sent 1x Kilig Heart!",
+    type: "gift",
+    giftId: "gift_heart",
+    giftIcon: "💜",
+    createdAt: aliceTs,
+  });
+  await assertSucceeds(validBatch.commit());
+
+  // 2. Legacy receiver without pre-existing wallet doc succeeds on create
+  const LEGACY_RECV = "legacy_recv_001";
+  await seedApprovedUser(LEGACY_RECV, "legacyrecv", "100777888");
+  const txId2 = "gift_tx_valid_002";
+  const legacyBatch = aliceDb.batch();
+  legacyBatch.update(aliceDb.collection("wallets").doc(ALICE_UID), {
+    diamondBalance: 65,
+    totalSpent: 35,
+    lastTxId: txId2,
+    updatedAtIso: nowIso,
+  });
+  legacyBatch.set(aliceDb.collection("wallets").doc(LEGACY_RECV), {
+    uid: LEGACY_RECV,
+    diamondBalance: 0,
+    earningsDiamonds: 7,
+    totalRecharged: 0,
+    totalSpent: 0,
+    lastTxId: txId2,
+    updatedAtIso: nowIso,
+  });
+  legacyBatch.set(aliceDb.collection("giftTransactions").doc(txId2), {
+    id: txId2,
+    senderUid: ALICE_UID,
+    senderName: "Display alice",
+    receiverUid: LEGACY_RECV,
+    receiverName: "Display legacyrecv",
+    roomId: "",
+    giftId: "gift_rose",
+    giftName: "Pinoy Rose",
+    giftIcon: "🌹",
+    diamondCost: 10,
+    creatorShare: 7,
+    status: "completed",
+    txType: "gift",
+    createdAtIso: nowIso,
+  });
+  legacyBatch.set(aliceDb.collection("walletTransactions").doc(`wtx_out_${txId2}`), {
+    id: `wtx_out_${txId2}`,
+    uid: ALICE_UID,
+    type: "gift_sent",
+    amountDiamonds: -10,
+    title: "Sent Pinoy Rose x1 to Display legacyrecv",
+    referenceId: txId2,
+    createdAtIso: nowIso,
+  });
+  legacyBatch.set(aliceDb.collection("walletTransactions").doc(`wtx_in_${txId2}`), {
+    id: `wtx_in_${txId2}`,
+    uid: LEGACY_RECV,
+    type: "gift_received",
+    amountDiamonds: 7,
+    title: "Received Pinoy Rose x1 from Display alice",
+    referenceId: txId2,
+    createdAtIso: nowIso,
+  });
+  await assertSucceeds(legacyBatch.commit());
+
+  // 3. Forged giftTransaction without wallet debit MUST fail
+  await assertFails(
+    bobDb.collection("giftTransactions").doc("gift_forged_001").set({
+      id: "gift_forged_001",
+      senderUid: BOB_UID,
+      senderName: "Display bob",
+      receiverUid: ALICE_UID,
+      receiverName: "Display alice",
+      roomId: "gift_room_01",
+      giftId: "gift_crown",
+      giftName: "HIRAYA Crown",
+      giftIcon: "👑",
+      diamondCost: 700,
+      creatorShare: 500,
+      status: "completed",
+      txType: "gift",
+      createdAtIso: nowIso,
+    })
+  );
+
+  // 4. Sender trying to inflate own diamondBalance or skip debit MUST fail
+  const cheatBatch = aliceDb.batch();
+  cheatBatch.update(aliceDb.collection("wallets").doc(ALICE_UID), {
+    diamondBalance: 5000,
+    totalSpent: 35,
+    lastTxId: "gift_cheat_001",
+    updatedAtIso: nowIso,
+  });
+  cheatBatch.update(aliceDb.collection("wallets").doc(BOB_UID), {
+    earningsDiamonds: 25,
+    lastTxId: "gift_cheat_001",
+    updatedAtIso: nowIso,
+  });
+  cheatBatch.set(aliceDb.collection("giftTransactions").doc("gift_cheat_001"), {
+    id: "gift_cheat_001",
+    senderUid: ALICE_UID,
+    senderName: "Display alice",
+    receiverUid: BOB_UID,
+    receiverName: "Display bob",
+    roomId: "",
+    giftId: "gift_rose",
+    giftName: "Pinoy Rose",
+    giftIcon: "🌹",
+    diamondCost: 10,
+    creatorShare: 7,
+    status: "completed",
+    txType: "gift",
+    createdAtIso: nowIso,
+  });
+  await assertFails(cheatBatch.commit());
+
+  // 5. Bob cannot read Alice's wallet
+  await assertFails(bobDb.collection("wallets").doc(ALICE_UID).get());
+});
+
+
+
 

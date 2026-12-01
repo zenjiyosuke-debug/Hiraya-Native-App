@@ -141,7 +141,40 @@ class DiscoveryLiveRepository(
         setupConfig: LiveRoomSetupConfig,
         knownFollowerUids: List<String> = emptyList()
     ): Result<String> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        val firebaseUser = auth.currentUser
+        if (firebaseUser == null) {
+            Log.e(DIAG_TAG, "[createLiveRoom] Aborted: FirebaseAuth.currentUser is null (accountUid=${account.uid})")
+            return Result.failure(IllegalStateException("Sign in with Google before starting a live room."))
+        }
+        val uid = firebaseUser.uid
+        if (account.uid.isNotBlank() && account.uid != uid) {
+            Log.e(
+                DIAG_TAG,
+                "[createLiveRoom] Aborted: account.uid (${account.uid}) != FirebaseAuth.currentUser.uid ($uid)"
+            )
+            return Result.failure(IllegalStateException("Active account session mismatch. Please sign in again."))
+        }
+
+        val tokenPresent = runCatching {
+            withTimeoutOrNull(4_000L) { firebaseUser.getIdToken(false).await() }?.token?.isNotBlank() == true
+        }.getOrDefault(false) || runCatching {
+            withTimeoutOrNull(4_000L) { firebaseUser.getIdToken(true).await() }?.token?.isNotBlank() == true
+        }.getOrDefault(false)
+        if (!tokenPresent) {
+            Log.e(DIAG_TAG, "[createLiveRoom] Aborted: Firebase ID token unavailable for uid=$uid")
+            return Result.failure(IllegalStateException("Your Google sign-in token expired. Please sign in again."))
+        }
+
+        val normalizedAccountStatus = account.accountStatus.trim().lowercase().ifBlank { "approved" }
+        if (normalizedAccountStatus in setOf("suspended", "rejected")) {
+            Log.w(DIAG_TAG, "[createLiveRoom] Blocked locally: uid=$uid accountStatus=$normalizedAccountStatus")
+            return Result.failure(IllegalStateException("Your account status ($normalizedAccountStatus) does not permit going live."))
+        }
+        if (account.isMuted) {
+            Log.w(DIAG_TAG, "[createLiveRoom] Blocked locally: uid=$uid isMuted=true")
+            return Result.failure(IllegalStateException("Your account is currently muted from starting a live room."))
+        }
+
         val cleanTitle = title.trim().ifBlank { "${account.displayName.ifBlank { "Creator" }}'s Live" }.take(100)
         if (cleanTitle.length < 2) {
             return Result.failure(IllegalArgumentException("Room title must be at least 2 characters."))
@@ -153,6 +186,19 @@ class DiscoveryLiveRepository(
             .take(60)
         val cleanHostAvatar = sanitizeRuleImage(account.profilePicture, 65536)
         val cleanCoverUrl = sanitizeRuleImage(coverUrl, 131072)
+        val normalizedAccessMode = if (accessMode == "private") "private" else "public"
+        val cleanCategory = category.trim().ifBlank { "Chat" }.take(64)
+        val cleanHostBigoId = account.bigoId.trim().take(64)
+
+        val projectId = firestore.app.options.projectId.orEmpty()
+        val databaseId = runCatching {
+            context.getString(com.example.R.string.firestore_database_id)
+        }.getOrDefault("(default)")
+
+        // Ensure Firestore network is enabled prior to room creation.
+        runCatching { firestore.enableNetwork().await() }
+
+        var lastWritePath = "gRPC"
 
         suspend fun writeRoom(configMap: Map<String, Any>) {
             val ts = FieldValue.serverTimestamp()
@@ -163,14 +209,14 @@ class DiscoveryLiveRepository(
                 put("hostUid", uid)
                 put("hostName", cleanHostName)
                 put("hostAvatar", cleanHostAvatar)
-                put("hostBigoId", account.bigoId.take(64))
+                put("hostBigoId", cleanHostBigoId)
                 put("maxSeats", effectiveSeats)
                 put("lockedSeats", emptyList<Int>())
-                put("accessMode", if (accessMode == "private") "private" else "public")
+                put("accessMode", normalizedAccessMode)
                 put("isRestricted", false)
                 put("isActive", true)
                 put("coverUrl", cleanCoverUrl)
-                put("category", category.take(64))
+                put("category", cleanCategory)
                 put("setupConfig", configMap)
                 put("diamondScore", 0)
                 put("heat_score", 0)
@@ -181,6 +227,11 @@ class DiscoveryLiveRepository(
                 put("createdAt", ts)
                 put("updatedAt", ts)
             }
+            Log.i(
+                DIAG_TAG,
+                "[createLiveRoom] CREATE liveRooms/$roomId | projectId=$projectId | databaseId=$databaseId | authUid=$uid | emailVerified=${firebaseUser.isEmailVerified} | status=$normalizedAccountStatus | isMuted=${account.isMuted} | roomType=${roomType.value} | maxSeats=$effectiveSeats | accessMode=$normalizedAccessMode | setupKeys=${configMap.keys.sorted()} | payloadKeys=${payload.keys.sorted()}"
+            )
+            lastWritePath = "gRPC"
             val writeTask = firestore.collection("liveRooms").document(roomId).set(payload)
             val acked = try {
                 withTimeoutOrNull(3_500L) {
@@ -191,13 +242,18 @@ class DiscoveryLiveRepository(
                 throw e
             } catch (e: Exception) {
                 val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                Log.w(
+                    DIAG_TAG,
+                    "[createLiveRoom] gRPC write failed for liveRooms/$roomId: code=${fs?.code?.name ?: e.javaClass.simpleName}, msg=${e.message}"
+                )
                 val isTransient = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.UNAVAILABLE ||
                     fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
                 if (!isTransient) throw e
                 false
             }
             if (!acked) {
-                Log.w("HirayaLiveRepo", "liveRooms/$roomId gRPC write did not ACK in 3.5s — committing via Firestore REST API.")
+                lastWritePath = "REST"
+                Log.w(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId gRPC write did not ACK in 3.5s — committing via Firestore REST API (databaseId=$databaseId).")
                 backgroundScope.launch {
                     runCatching { firestore.enableNetwork().await() }
                 }
@@ -216,6 +272,11 @@ class DiscoveryLiveRepository(
                     if (restRes.isFailure) {
                         throw (restRes.exceptionOrNull() ?: IllegalStateException("Unable to publish live room to server."))
                     }
+                } else {
+                    throw com.google.firebase.firestore.FirebaseFirestoreException(
+                        "Timed out creating liveRooms/$roomId over gRPC.",
+                        com.google.firebase.firestore.FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    )
                 }
             }
         }
@@ -232,12 +293,13 @@ class DiscoveryLiveRepository(
                 val isPermissionDenied = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED ||
                     e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
                 if (isPermissionDenied && fullConfig.size > coreConfig.size) {
-                    Log.w("HirayaLiveRepo", "liveRooms/$roomId create denied with extended setupConfig; retrying with core setupConfig.")
+                    Log.w(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId denied with extended setupConfig; retrying with core setupConfig.")
                     writeRoom(coreConfig)
                 } else {
                     throw e
                 }
             }
+            Log.i(DIAG_TAG, "[createLiveRoom] SUCCESS liveRooms/$roomId created via $lastWritePath (hostUid=$uid)")
             backgroundScope.launch {
                 notifyFollowersLiveStarted(
                     hostUid = uid,
@@ -251,7 +313,40 @@ class DiscoveryLiveRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.CREATE, "liveRooms/$roomId"), e))
+            val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            val userDocDiag = runCatching {
+                val snap = withTimeoutOrNull(2_000L) {
+                    firestore.collection("users").document(uid).get().await()
+                }
+                if (snap != null) {
+                    "exists=${snap.exists()},status=${snap.getString("accountStatus") ?: "<missing>"},muted=${snap.getBoolean("isMuted")},role=${snap.getString("familyRole") ?: "<missing>"}"
+                } else {
+                    "lookupTimedOut"
+                }
+            }.getOrElse { "lookupError=${it.javaClass.simpleName}" }
+            Log.e(
+                DIAG_TAG,
+                "[createLiveRoom] FAILED CREATE liveRooms/$roomId | code=${fs?.code?.name ?: e.javaClass.simpleName} | transport=$lastWritePath | projectId=$projectId | databaseId=$databaseId | authUid=$uid | userDoc=($userDocDiag)"
+            )
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(
+                        error = e,
+                        operation = OperationType.CREATE,
+                        path = "liveRooms/$roomId",
+                        extraContext = mapOf(
+                            "projectId" to projectId,
+                            "databaseId" to databaseId,
+                            "transport" to lastWritePath,
+                            "roomType" to roomType.value,
+                            "maxSeats" to effectiveSeats,
+                            "accessMode" to normalizedAccessMode,
+                            "userDoc" to userDocDiag
+                        )
+                    ),
+                    e
+                )
+            )
         }
     }
 
@@ -1158,5 +1253,9 @@ class DiscoveryLiveRepository(
             createdAt = d.getTimestamp("createdAt"),
             updatedAt = d.getTimestamp("updatedAt")
         )
+    }
+
+    companion object {
+        private const val DIAG_TAG = "HirayaLiveRepo"
     }
 }

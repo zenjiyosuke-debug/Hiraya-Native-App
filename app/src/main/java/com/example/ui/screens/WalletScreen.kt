@@ -86,7 +86,9 @@ import com.example.ui.theme.HirayaGoldDeep
 import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaPink
 import com.example.ui.theme.HirayaSurface
+import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
@@ -405,11 +407,11 @@ fun WalletScreen(
                                     val selected = pkg.id == selectedPkg?.id
                                     Surface(
                                         onClick = { selectedPkgId = pkg.id },
-                                        color = if (selected) Color(0xFF2B2444) else HirayaSurface,
+                                        color = if (selected) HirayaSurfaceElevated else HirayaSurface,
                                         shape = RoundedCornerShape(16.dp),
                                         border = BorderStroke(
                                             if (selected) 2.dp else 1.dp,
-                                            if (selected) HirayaVioletMid else Color.White.copy(alpha = 0.10f)
+                                            if (selected) HirayaPink else Color.White.copy(alpha = 0.10f)
                                         ),
                                         modifier = Modifier.weight(1f)
                                     ) {

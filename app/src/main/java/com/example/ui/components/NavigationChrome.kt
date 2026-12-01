@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -28,7 +29,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LiveTv
@@ -37,6 +40,8 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,7 +62,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -77,29 +81,27 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.TimeUtils
+import com.example.data.model.DiscoveryCategory
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.NotificationItem
-import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaBorder
-import com.example.ui.theme.HirayaCyan
+import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaFeaturedNavBackground
-import com.example.ui.theme.HirayaGold
-import com.example.ui.theme.HirayaGoldLight
-import com.example.ui.theme.HirayaGoldPale
-import com.example.ui.theme.HirayaLiveRed
-import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaNavBackground
 import com.example.ui.theme.HirayaObsidian
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaPinkSoft
 import com.example.ui.theme.HirayaRose
+import com.example.ui.theme.HirayaSkyBlue
+import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaViolet
-import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 
 enum class HirayaMainTab(val label: String, val icon: ImageVector) {
@@ -122,167 +124,437 @@ fun HirayaTopBar(
     isFeaturedMode: Boolean = false,
     useRail: Boolean = false,
     activeDiscoveryTab: DiscoveryTab = DiscoveryTab.POPULAR,
-    onSelectDiscoveryTab: (DiscoveryTab) -> Unit = {}
+    onSelectDiscoveryTab: (DiscoveryTab) -> Unit = {},
+    onOpenEvents: () -> Unit = {},
+    activeCategory: DiscoveryCategory = DiscoveryCategory.ALL,
+    onSelectCategory: (DiscoveryCategory) -> Unit = {}
 ) {
-    val headerModifier = modifier
-        .fillMaxWidth()
-        .then(
-            if (isFeaturedMode) {
-                Modifier.background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.Black.copy(alpha = 0.78f),
-                            Color.Black.copy(alpha = 0.40f),
-                            Color.Transparent
-                        )
-                    )
-                )
-            } else {
-                Modifier.background(HirayaVoid)
-            }
-        )
+    var featuredMenuOpen by remember { mutableStateOf(false) }
 
-    Column(modifier = headerModifier) {
-        Row(
-            modifier = Modifier
+    if (isDiscoveryHome && !isFeaturedMode && !useRail) {
+        Box(
+            modifier = modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .height(48.dp)
-                .padding(start = 12.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .background(Color.Transparent)
         ) {
-            if (isDiscoveryHome && !useRail) {
-                // Single-row Mobile Discovery Tabs matching original website header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                // Top-right Search / Notification glass circles letting img_discover_bg HIRAYA art shine
                 Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(end = 6.dp),
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 8.dp, top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    DiscoveryTab.entries.forEach { tab ->
-                        val active = tab == activeDiscoveryTab
-                        val isFeaturedTab = tab == DiscoveryTab.FEATURED
-                        val textColor = if (active) Color.White else Color.White.copy(alpha = 0.68f)
-                        Column(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Tab) { onSelectDiscoveryTab(tab) }
-                                .padding(horizontal = 3.dp)
-                                .testTag("discovery_tab_${tab.name.lowercase()}"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        HeaderCircleActionButton(
+                            onClick = onOpenSearch,
+                            modifier = Modifier.testTag("topbar_search_button")
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = tab.label,
-                                    fontSize = if (active) 16.sp else 14.5.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = textColor,
-                                    maxLines = 1
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search creators and rooms",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        HeaderCircleActionButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("topbar_notifications_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(19.dp)
                                 )
-                                if (isFeaturedTab) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                                        contentDescription = null,
-                                        tint = textColor,
-                                        modifier = Modifier.size(15.dp)
+                                if (unreadNotifications > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 3.dp, y = (-3).dp)
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(HirayaPink)
+                                            .border(1.dp, HirayaVoid, CircleShape)
                                     )
                                 }
                             }
-                            Spacer(Modifier.height(3.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(if (active) 20.dp else 0.dp)
-                                    .height(2.5.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (active) {
-                                            Brush.horizontalGradient(listOf(HirayaCyan, Color.White))
-                                        } else {
-                                            Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
-                                        }
-                                    )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(64.dp))
+
+                // Translucent smoky band: Follow | Popular | Featured v | PK | Trophy
+                DiscoveryNavTabBar(
+                    activeDiscoveryTab = activeDiscoveryTab,
+                    featuredMenuOpen = featuredMenuOpen,
+                    activeCategory = activeCategory,
+                    onToggleFeaturedMenu = { featuredMenuOpen = !featuredMenuOpen },
+                    onDismissFeaturedMenu = { featuredMenuOpen = false },
+                    onSelectDiscoveryTab = onSelectDiscoveryTab,
+                    onSelectCategory = onSelectCategory,
+                    onOpenEvents = onOpenEvents,
+                    modifier = Modifier.background(Color(0x6E18191E))
+                )
+            }
+        }
+    } else {
+        val headerModifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isFeaturedMode) {
+                    Modifier.background(
+                        Brush.verticalGradient(
+                            listOf(
+                                HirayaFeaturedNavBackground.copy(alpha = 0.85f),
+                                HirayaFeaturedNavBackground.copy(alpha = 0.42f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+                } else {
+                    Modifier.background(HirayaVoid)
+                }
+            )
+
+        Column(modifier = headerModifier) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(50.dp)
+                    .padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (isDiscoveryHome && !useRail) {
+                    DiscoveryNavTabBar(
+                        activeDiscoveryTab = activeDiscoveryTab,
+                        featuredMenuOpen = featuredMenuOpen,
+                        activeCategory = activeCategory,
+                        onToggleFeaturedMenu = { featuredMenuOpen = !featuredMenuOpen },
+                        onDismissFeaturedMenu = { featuredMenuOpen = false },
+                        onSelectDiscoveryTab = onSelectDiscoveryTab,
+                        onSelectCategory = onSelectCategory,
+                        onOpenEvents = onOpenEvents,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    HirayaLogoWordmark(
+                        fontSizeSp = 22,
+                        vibrantCompact = true
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (useRail) {
+                        DiamondPill(
+                            amount = diamonds,
+                            onClick = onOpenWallet,
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .testTag("topbar_wallet_pill")
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSearch,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("topbar_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search creators and rooms",
+                            tint = HirayaTextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("topbar_notifications_button")
+                    ) {
+                        BadgedBox(
+                            badge = {
+                                if (unreadNotifications > 0) {
+                                    Badge(containerColor = HirayaPink) {
+                                        Text(
+                                            text = if (unreadNotifications > 99) "99+" else unreadNotifications.toString(),
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Notifications,
+                                contentDescription = "Notifications",
+                                tint = HirayaTextPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
                 }
-            } else {
-                HirayaLogoWordmark(
-                    fontSizeSp = 22,
-                    vibrantCompact = true
-                )
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (useRail) {
-                    DiamondPill(
-                        amount = diamonds,
-                        onClick = onOpenWallet,
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("topbar_wallet_pill")
-                    )
-                }
-                IconButton(
-                    onClick = onOpenSearch,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("topbar_search_button")
+            if (!isFeaturedMode) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = HirayaBorder
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderCircleActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(37.dp)
+                .clip(CircleShape)
+                .background(Color(0x6B22293E))
+                .border(0.75.dp, Color.White.copy(alpha = 0.20f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryNavTabBar(
+    activeDiscoveryTab: DiscoveryTab,
+    featuredMenuOpen: Boolean,
+    activeCategory: DiscoveryCategory,
+    onToggleFeaturedMenu: () -> Unit,
+    onDismissFeaturedMenu: () -> Unit,
+    onSelectDiscoveryTab: (DiscoveryTab) -> Unit,
+    onSelectCategory: (DiscoveryCategory) -> Unit,
+    onOpenEvents: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isFeaturedGroupActive = activeDiscoveryTab == DiscoveryTab.FEATURED ||
+        activeDiscoveryTab == DiscoveryTab.EXPLORE ||
+        activeDiscoveryTab == DiscoveryTab.NEARBY
+    val featuredLabel = when (activeDiscoveryTab) {
+        DiscoveryTab.EXPLORE -> "Explore"
+        DiscoveryTab.NEARBY -> "Nearby"
+        else -> "Featured"
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .padding(start = 12.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            DiscoveryTabPill(
+                label = "Follow",
+                active = activeDiscoveryTab == DiscoveryTab.FOLLOW,
+                onClick = { onSelectDiscoveryTab(DiscoveryTab.FOLLOW) },
+                modifier = Modifier.testTag("discovery_tab_follow")
+            )
+            DiscoveryTabPill(
+                label = "Popular",
+                active = activeDiscoveryTab == DiscoveryTab.POPULAR,
+                onClick = { onSelectDiscoveryTab(DiscoveryTab.POPULAR) },
+                modifier = Modifier.testTag("discovery_tab_popular")
+            )
+
+            Box {
+                DiscoveryTabPill(
+                    label = featuredLabel,
+                    active = isFeaturedGroupActive,
+                    showChevron = true,
+                    onClick = {
+                        if (isFeaturedGroupActive) {
+                            onToggleFeaturedMenu()
+                        } else {
+                            onSelectDiscoveryTab(DiscoveryTab.FEATURED)
+                        }
+                    },
+                    modifier = Modifier.testTag("discovery_tab_featured")
+                )
+                DropdownMenu(
+                    expanded = featuredMenuOpen,
+                    onDismissRequest = onDismissFeaturedMenu,
+                    containerColor = HirayaSurface
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = "Search creators and rooms",
-                        tint = Color.White,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onOpenNotifications,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("topbar_notifications_button")
-                ) {
-                    BadgedBox(
-                        badge = {
-                            if (unreadNotifications > 0) {
-                                Badge(containerColor = HirayaRose) {
-                                    Text(
-                                        text = if (unreadNotifications > 99) "99+" else unreadNotifications.toString(),
-                                        color = Color.White,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
+                    listOf(
+                        DiscoveryTab.FEATURED to "Featured (Swipe Live)",
+                        DiscoveryTab.EXPLORE to "Explore (Countries)",
+                        DiscoveryTab.NEARBY to "Nearby (Your City)"
+                    ).forEach { (tab, title) ->
+                        val selected = activeDiscoveryTab == tab
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = title,
+                                    color = if (selected) HirayaPink else HirayaTextPrimary,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            trailingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = HirayaPink,
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Notifications,
-                            contentDescription = "Notifications",
-                            tint = Color.White,
-                            modifier = Modifier.size(21.dp)
+                            } else null,
+                            onClick = {
+                                onDismissFeaturedMenu()
+                                onSelectDiscoveryTab(tab)
+                            },
+                            modifier = Modifier.testTag("discovery_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                    HorizontalDivider(color = HirayaBorder, thickness = 0.5.dp)
+                    DiscoveryCategory.entries.forEach { cat ->
+                        val catSelected = activeCategory == cat
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (cat == DiscoveryCategory.ALL) "Category: All" else "Filter: ${cat.label}",
+                                    color = if (catSelected) HirayaSkyBlue else HirayaTextSecondary,
+                                    fontWeight = if (catSelected) FontWeight.Bold else FontWeight.Normal,
+                                    fontSize = 12.5.sp
+                                )
+                            },
+                            onClick = {
+                                onDismissFeaturedMenu()
+                                onSelectCategory(cat)
+                                if (activeDiscoveryTab == DiscoveryTab.EXPLORE || activeDiscoveryTab == DiscoveryTab.NEARBY) {
+                                    onSelectDiscoveryTab(DiscoveryTab.POPULAR)
+                                }
+                            },
+                            modifier = Modifier.testTag("category_chip_${cat.name.lowercase()}")
                         )
                     }
                 }
             }
-        }
 
-        if (!isFeaturedMode) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = Color.White.copy(alpha = 0.08f)
+            DiscoveryTabPill(
+                label = "PK",
+                active = activeDiscoveryTab == DiscoveryTab.PK,
+                onClick = { onSelectDiscoveryTab(DiscoveryTab.PK) },
+                modifier = Modifier.testTag("discovery_tab_pk")
             )
         }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(Color.White.copy(alpha = 0.14f))
+            )
+            IconButton(
+                onClick = onOpenEvents,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("topbar_rankings_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.EmojiEvents,
+                    contentDescription = "Rankings and Events",
+                    tint = HirayaChampagneGold,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryTabPill(
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showChevron: Boolean = false
+) {
+    val textColor = if (active) HirayaTextPrimary else HirayaTextSecondary
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = if (active) 16.sp else 14.5.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                color = textColor,
+                maxLines = 1
+            )
+            if (showChevron) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "More discovery modes",
+                    tint = textColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(3.dp))
+        Box(
+            modifier = Modifier
+                .width(if (active) 22.dp else 0.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (active) HirayaPink else Color.Transparent)
+        )
     }
 }
 
@@ -296,11 +568,10 @@ fun HirayaBottomNavBar(
     hasActiveLiveRoom: Boolean = false
 ) {
     val barColor = if (isFeaturedMode) {
-        HirayaFeaturedNavBackground.copy(alpha = 0.92f)
+        HirayaFeaturedNavBackground.copy(alpha = 0.94f)
     } else {
-        HirayaNavBackground.copy(alpha = 0.96f)
+        Color(0xEB18191D)
     }
-    val barBgSolid = if (isFeaturedMode) HirayaFeaturedNavBackground else HirayaNavBackground
 
     Column(
         modifier = modifier
@@ -309,13 +580,13 @@ fun HirayaBottomNavBar(
     ) {
         HorizontalDivider(
             thickness = 0.75.dp,
-            color = Color.White.copy(alpha = 0.10f)
+            color = HirayaBorder
         )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .height(60.dp)
+                .height(62.dp)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
@@ -324,11 +595,8 @@ fun HirayaBottomNavBar(
             BottomNavTabItem(
                 label = "Live",
                 selected = activeTab == HirayaMainTab.LIVE,
-                labelColor = when {
-                    activeTab == HirayaMainTab.LIVE && isFeaturedMode -> Color.White
-                    activeTab == HirayaMainTab.LIVE -> HirayaGold
-                    else -> HirayaTextMuted
-                },
+                showUnderline = activeTab == HirayaMainTab.LIVE,
+                labelColor = if (activeTab == HirayaMainTab.LIVE) HirayaPink else HirayaTextMuted,
                 onClick = { onSelectTab(HirayaMainTab.LIVE) },
                 modifier = Modifier
                     .weight(1f)
@@ -336,12 +604,7 @@ fun HirayaBottomNavBar(
             ) {
                 LiveHouseVectorIcon(
                     isActive = activeTab == HirayaMainTab.LIVE,
-                    isFeaturedMode = isFeaturedMode,
-                    cutoutFill = when {
-                        activeTab == HirayaMainTab.LIVE && isFeaturedMode -> barBgSolid
-                        activeTab == HirayaMainTab.LIVE -> Color(0xFF78350F)
-                        else -> barBgSolid
-                    }
+                    cutoutFill = barColor
                 )
             }
 
@@ -349,7 +612,8 @@ fun HirayaBottomNavBar(
             BottomNavTabItem(
                 label = "Party",
                 selected = activeTab == HirayaMainTab.PARTY,
-                labelColor = if (activeTab == HirayaMainTab.PARTY) Color.White else HirayaTextMuted,
+                showUnderline = activeTab == HirayaMainTab.PARTY,
+                labelColor = if (activeTab == HirayaMainTab.PARTY) HirayaPink else HirayaTextMuted,
                 onClick = { onSelectTab(HirayaMainTab.PARTY) },
                 modifier = Modifier
                     .weight(1f)
@@ -362,19 +626,19 @@ fun HirayaBottomNavBar(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .offset(x = 3.dp, y = (-1).dp)
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
-                                .background(HirayaMagenta)
+                                .background(HirayaPink)
                         )
                     }
                 }
             }
 
-            // 3. Center Emblem -> Media Feed (no text label)
+            // 3. Center Emblem -> Media Feed (Raised Gift/Feed center emblem)
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(54.dp)
+                    .height(58.dp)
                     .clickable(
                         role = Role.Tab,
                         onClickLabel = "Media Feed"
@@ -385,15 +649,16 @@ fun HirayaBottomNavBar(
                 CenterMediaEmblem(
                     isActive = activeTab == HirayaMainTab.FEED,
                     isFeaturedMode = isFeaturedMode,
-                    modifier = Modifier.offset(y = (-4).dp)
+                    modifier = Modifier.offset(y = (-5).dp)
                 )
             }
 
-            // 4. Chats (Gold speech bubble + unread rose pill)
+            // 4. Chats (Speech bubble + unread soft pink pill)
             BottomNavTabItem(
                 label = "Chats",
                 selected = activeTab == HirayaMainTab.CHATS,
-                labelColor = if (activeTab == HirayaMainTab.CHATS) Color.White else HirayaTextMuted,
+                showUnderline = activeTab == HirayaMainTab.CHATS,
+                labelColor = if (activeTab == HirayaMainTab.CHATS) HirayaPink else HirayaTextMuted,
                 onClick = { onSelectTab(HirayaMainTab.CHATS) },
                 modifier = Modifier
                     .weight(1f)
@@ -402,7 +667,7 @@ fun HirayaBottomNavBar(
                 Box(contentAlignment = Alignment.Center) {
                     ChatsBubbleVectorIcon(
                         isActive = activeTab == HirayaMainTab.CHATS,
-                        dotColor = HirayaNavBackground
+                        dotColor = barColor
                     )
                     if (unreadChatsCount > 0) {
                         Box(
@@ -412,14 +677,14 @@ fun HirayaBottomNavBar(
                                 .defaultMinSize(minWidth = 17.dp)
                                 .height(15.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Brush.horizontalGradient(listOf(HirayaMagenta, HirayaRose)))
+                                .background(HirayaPinkDeep)
                                 .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = if (unreadChatsCount > 99) "99+" else unreadChatsCount.toString(),
                                 fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.Bold,
                                 color = Color.White,
                                 lineHeight = 10.sp
                             )
@@ -428,25 +693,26 @@ fun HirayaBottomNavBar(
                 }
             }
 
-            // 5. Me (Gold Crown)
+            // 5. Me (Clean Person Silhouette)
             BottomNavTabItem(
                 label = "Me",
                 selected = activeTab == HirayaMainTab.ME,
-                labelColor = if (activeTab == HirayaMainTab.ME) Color.White else HirayaTextMuted,
+                showUnderline = activeTab == HirayaMainTab.ME,
+                labelColor = if (activeTab == HirayaMainTab.ME) HirayaPink else HirayaTextMuted,
                 onClick = { onSelectTab(HirayaMainTab.ME) },
                 modifier = Modifier
                     .weight(1f)
                     .testTag("bottom_nav_me")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    MeCrownVectorIcon(isActive = activeTab == HirayaMainTab.ME)
+                    MeProfileVectorIcon(isActive = activeTab == HirayaMainTab.ME)
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 3.dp, y = (-1).dp)
-                            .size(7.dp)
+                            .size(6.dp)
                             .clip(CircleShape)
-                            .background(HirayaMagenta)
+                            .background(HirayaPink)
                     )
                 }
             }
@@ -461,6 +727,7 @@ private fun BottomNavTabItem(
     labelColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    showUnderline: Boolean = false,
     icon: @Composable () -> Unit
 ) {
     Column(
@@ -477,43 +744,45 @@ private fun BottomNavTabItem(
         Text(
             text = label,
             fontSize = 10.5.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = labelColor,
             lineHeight = 12.sp,
             maxLines = 1
         )
+        if (showUnderline) {
+            Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(16.dp)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(HirayaPink)
+            )
+        }
     }
 }
 
 @Composable
 private fun LiveHouseVectorIcon(
     isActive: Boolean,
-    isFeaturedMode: Boolean,
     cutoutFill: Color
 ) {
-    Canvas(modifier = Modifier.size(24.dp)) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
-        val topColor = when {
-            isActive && isFeaturedMode -> Color.White
-            isActive -> HirayaGoldPale
-            else -> Color(0xFFC4BECE)
+        val brush = if (isActive) {
+            Brush.linearGradient(
+                colors = listOf(HirayaPinkSoft, HirayaPink),
+                start = Offset(4f * sx, 3f * sy),
+                end = Offset(24f * sx, 25f * sy)
+            )
+        } else {
+            Brush.linearGradient(
+                colors = listOf(HirayaTextSecondary, HirayaTextMuted),
+                start = Offset(4f * sx, 3f * sy),
+                end = Offset(24f * sx, 25f * sy)
+            )
         }
-        val midColor = when {
-            isActive && isFeaturedMode -> Color(0xFFE2E8F0)
-            isActive -> HirayaGold
-            else -> Color(0xFF908AA3)
-        }
-        val botColor = when {
-            isActive && isFeaturedMode -> Color(0xFF94A3B8)
-            isActive -> Color(0xFFD97706)
-            else -> Color(0xFF65607A)
-        }
-        val brush = Brush.linearGradient(
-            colors = listOf(topColor, midColor, botColor),
-            start = Offset(4f * sx, 3f * sy),
-            end = Offset(24f * sx, 25f * sy)
-        )
         val housePath = Path().apply {
             moveTo(14f * sx, 3.2f * sy)
             lineTo(3.5f * sx, 12f * sy)
@@ -540,11 +809,11 @@ private fun LiveHouseVectorIcon(
 
 @Composable
 private fun PartyPopperVectorIcon(isActive: Boolean) {
-    Canvas(modifier = Modifier.size(24.dp)) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
         val coneBrush = Brush.linearGradient(
-            colors = if (isActive) listOf(HirayaAmber, HirayaGoldLight) else listOf(Color(0xFFB49A67), Color(0xFFE2D2A8)),
+            colors = if (isActive) listOf(HirayaPinkSoft, HirayaPink) else listOf(HirayaTextSecondary, HirayaTextMuted),
             start = Offset(4f * sx, 22f * sy),
             end = Offset(20f * sx, 8f * sy)
         )
@@ -562,23 +831,23 @@ private fun PartyPopperVectorIcon(isActive: Boolean) {
         }
         drawPath(
             pinkRibbon,
-            color = HirayaMagenta,
+            color = if (isActive) HirayaPink else HirayaSkyBlue,
             style = Stroke(width = 2f * sx, cap = StrokeCap.Round)
         )
 
-        val goldRibbon = Path().apply {
+        val blueRibbon = Path().apply {
             moveTo(19.5f * sx, 11.5f * sy)
             quadraticTo(22f * sx, 10.8f * sy, 23.5f * sx, 14f * sy)
         }
         drawPath(
-            goldRibbon,
-            color = HirayaGoldLight,
+            blueRibbon,
+            color = HirayaSkyBlue,
             style = Stroke(width = 2f * sx, cap = StrokeCap.Round)
         )
 
         drawCircle(
-            color = Color(0xFFC084FC),
-            radius = 1.6f * sx,
+            color = HirayaPinkSoft,
+            radius = 1.5f * sx,
             center = Offset(21f * sx, 7f * sy)
         )
     }
@@ -593,15 +862,14 @@ private fun CenterMediaEmblem(
     if (isFeaturedMode) {
         Box(
             modifier = modifier
-                .size(if (isActive) 46.dp else 44.dp)
-                .shadow(10.dp, CircleShape, ambientColor = HirayaCyan, spotColor = HirayaCyan)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(
-                    Brush.verticalGradient(listOf(HirayaCyan, Color(0xFF06B6D4), Color(0xFF0284C7)))
+                    Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
                 )
-                .padding(3.dp)
+                .padding(2.dp)
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(HirayaSurface),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(18.dp)) {
@@ -613,59 +881,56 @@ private fun CenterMediaEmblem(
                     lineTo(8f * sx, 18.2f * sy)
                     close()
                 }
-                drawPath(playPath, color = Color(0xFF0EA5E9))
+                drawPath(playPath, color = HirayaPinkSoft)
             }
         }
     } else {
         Box(
             modifier = modifier
-                .size(if (isActive) 48.dp else 46.dp)
-                .shadow(10.dp, CircleShape, ambientColor = HirayaAmber, spotColor = HirayaAmber)
+                .size(if (isActive) 52.dp else 50.dp)
                 .clip(CircleShape)
                 .background(
-                    Brush.verticalGradient(listOf(HirayaGoldPale, HirayaAmber, Color(0xFF92400E)))
+                    Brush.linearGradient(listOf(Color(0xFF81B9FF), Color(0xFFBAACFF), HirayaPinkSoft))
                 )
-                .padding(2.5.dp)
+                .padding(2.2.dp)
                 .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(listOf(Color(0xFF3B2667), Color(0xFF27184A), Color(0xFF170D30)))
-                ),
+                .background(Color(0xFF282D56)),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(22.dp)) {
+            Canvas(modifier = Modifier.size(23.dp)) {
                 val sx = size.width / 24f
                 val sy = size.height / 24f
                 val boxBrush = Brush.linearGradient(
-                    colors = listOf(Color(0xFFF5D0FE), Color(0xFFC084FC), HirayaViolet),
-                    start = Offset(4f * sx, 4f * sy),
+                    colors = listOf(Color(0xFFFFA5D5), HirayaPink),
+                    start = Offset(4f * sx, 8f * sy),
                     end = Offset(20f * sx, 20f * sy)
                 )
                 drawRoundRect(
                     brush = boxBrush,
-                    topLeft = Offset(4f * sx, 10f * sy),
-                    size = Size(16f * sx, 10f * sy),
-                    cornerRadius = CornerRadius(2f * sx, 2f * sy)
+                    topLeft = Offset(4f * sx, 10.2f * sy),
+                    size = Size(16f * sx, 10.2f * sy),
+                    cornerRadius = CornerRadius(2.4f * sx, 2.4f * sy)
                 )
                 drawRoundRect(
-                    color = Color(0xFFE879F9),
-                    topLeft = Offset(3f * sx, 7f * sy),
-                    size = Size(18f * sx, 3.5f * sy),
-                    cornerRadius = CornerRadius(1.2f * sx, 1.2f * sy)
+                    color = Color(0xFFFFCBE5),
+                    topLeft = Offset(2.8f * sx, 6.8f * sy),
+                    size = Size(18.4f * sx, 3.6f * sy),
+                    cornerRadius = CornerRadius(1.4f * sx, 1.4f * sy)
                 )
                 drawRect(
-                    color = HirayaGoldLight,
-                    topLeft = Offset(10.8f * sx, 7f * sy),
-                    size = Size(2.4f * sx, 13f * sy)
+                    color = Color(0xFFFFE5F2),
+                    topLeft = Offset(10.7f * sx, 6.8f * sy),
+                    size = Size(2.6f * sx, 13.6f * sy)
                 )
                 val bowPath = Path().apply {
-                    moveTo(12f * sx, 7f * sy)
-                    cubicTo(9.5f * sx, 4.2f * sy, 7f * sx, 5.2f * sy, 8.2f * sx, 7f * sy)
+                    moveTo(12f * sx, 6.8f * sy)
+                    cubicTo(9.2f * sx, 3.6f * sy, 6.5f * sx, 4.8f * sy, 8.0f * sx, 6.8f * sy)
                     close()
-                    moveTo(12f * sx, 7f * sy)
-                    cubicTo(14.5f * sx, 4.2f * sy, 17f * sx, 5.2f * sy, 15.8f * sx, 7f * sy)
+                    moveTo(12f * sx, 6.8f * sy)
+                    cubicTo(14.8f * sx, 3.6f * sy, 17.5f * sx, 4.8f * sy, 16.0f * sx, 6.8f * sy)
                     close()
                 }
-                drawPath(bowPath, color = HirayaGoldLight)
+                drawPath(bowPath, color = Color(0xFFFFD8EC))
             }
         }
     }
@@ -676,11 +941,15 @@ private fun ChatsBubbleVectorIcon(
     isActive: Boolean,
     dotColor: Color
 ) {
-    Canvas(modifier = Modifier.size(24.dp)) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
         val brush = Brush.linearGradient(
-            colors = if (isActive) listOf(HirayaGoldPale, HirayaAmber) else listOf(Color(0xFFE5D3A3), Color(0xFFA99260)),
+            colors = if (isActive) {
+                listOf(HirayaPinkSoft, HirayaPink)
+            } else {
+                listOf(HirayaTextSecondary, HirayaTextMuted)
+            },
             start = Offset(4f * sx, 4f * sy),
             end = Offset(24f * sx, 22f * sy)
         )
@@ -707,36 +976,25 @@ private fun ChatsBubbleVectorIcon(
 }
 
 @Composable
-private fun MeCrownVectorIcon(isActive: Boolean) {
-    Canvas(modifier = Modifier.size(24.dp)) {
+private fun MeProfileVectorIcon(isActive: Boolean) {
+    Canvas(modifier = Modifier.size(22.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
-        val crownBrush = Brush.linearGradient(
-            colors = if (isActive) listOf(Color(0xFFFFF7D6), HirayaAmber) else listOf(Color(0xFFE5D3A3), Color(0xFFA99260)),
-            start = Offset(4f * sx, 6f * sy),
-            end = Offset(24f * sx, 22f * sy)
+        val strokeColor = if (isActive) HirayaPink else HirayaTextSecondary
+        drawCircle(
+            color = strokeColor,
+            radius = 4.5f * sx,
+            center = Offset(14f * sx, 9f * sy),
+            style = Stroke(width = 2.1f * sx)
         )
-        val crownPath = Path().apply {
-            moveTo(4f * sx, 9.5f * sy)
-            lineTo(9.5f * sx, 14f * sy)
-            lineTo(14f * sx, 7f * sy)
-            lineTo(18.5f * sx, 14f * sy)
-            lineTo(24f * sx, 9.5f * sy)
-            lineTo(21.5f * sx, 20.5f * sy)
-            lineTo(6.5f * sx, 20.5f * sy)
-            close()
+        val shoulderPath = Path().apply {
+            moveTo(5.5f * sx, 22.5f * sy)
+            cubicTo(6f * sx, 16.8f * sy, 22f * sx, 16.8f * sy, 22.5f * sx, 22.5f * sy)
         }
-        drawPath(crownPath, brush = crownBrush)
         drawPath(
-            crownPath,
-            color = if (isActive) HirayaGoldLight else Color(0xFFCBB684),
-            style = Stroke(width = 1f * sx, join = StrokeJoin.Round)
-        )
-        drawRoundRect(
-            brush = crownBrush,
-            topLeft = Offset(6.5f * sx, 21.5f * sy),
-            size = Size(15f * sx, 2.2f * sy),
-            cornerRadius = CornerRadius(1.1f * sx, 1.1f * sy)
+            shoulderPath,
+            color = strokeColor,
+            style = Stroke(width = 2.1f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -759,9 +1017,9 @@ fun HirayaNavRail(
                 selected = tab == activeTab,
                 onClick = { onSelectTab(tab) },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = HirayaGold,
-                    selectedTextColor = HirayaGold,
-                    indicatorColor = Color(0xFF2B2444),
+                    selectedIconColor = HirayaPink,
+                    selectedTextColor = HirayaPink,
+                    indicatorColor = HirayaSurfaceElevated,
                     unselectedIconColor = HirayaTextMuted,
                     unselectedTextColor = HirayaTextMuted
                 ),
@@ -797,10 +1055,10 @@ fun MinimizedRoomPipBar(
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .clickable(onClick = onRestore)
             .testTag("minimized_room_pip"),
-        color = Color(0xFF23173D),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.7f)),
-        shadowElevation = 8.dp
+        color = HirayaSurfaceElevated,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.48f)),
+        shadowElevation = 4.dp
     ) {
         Row(
             modifier = Modifier
@@ -918,7 +1176,7 @@ fun SearchOverlayDialog(
                         item {
                             Text(
                                 text = "Live & Party Rooms",
-                                style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold)
+                                style = MaterialTheme.typography.labelMedium.copy(color = HirayaChampagneGold)
                             )
                         }
                         items(matchedRooms, key = { "room_${it.id}" }) { room ->
@@ -956,7 +1214,7 @@ fun SearchOverlayDialog(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = "HIRAYA Members",
-                                style = MaterialTheme.typography.labelMedium.copy(color = HirayaVioletSoft)
+                                style = MaterialTheme.typography.labelMedium.copy(color = HirayaSkyBlue)
                             )
                         }
                         items(matchedMembers, key = { "mem_${it.uid}" }) { m ->
@@ -1040,7 +1298,7 @@ fun NotificationCenterSheet(
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (item.read) HirayaBorder else HirayaViolet.copy(alpha = 0.6f)
+                                if (item.read) HirayaBorder else HirayaPink.copy(alpha = 0.55f)
                             )
                         ) {
                             Column(

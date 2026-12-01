@@ -220,6 +220,7 @@ enum class DiscoveryTab(val label: String) {
     FOLLOW("Follow"),
     POPULAR("Popular"),
     FEATURED("Featured"),
+    PK("PK"),
     EXPLORE("Explore"),
     NEARBY("Nearby")
 }

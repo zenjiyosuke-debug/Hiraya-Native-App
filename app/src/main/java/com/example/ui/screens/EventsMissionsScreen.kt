@@ -94,7 +94,11 @@ import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldDeep
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaSkyBlue
+import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
+import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
@@ -646,7 +650,7 @@ fun EventsMissionsScreen(
                     items((1..10).toList()) { tier ->
                         val unlocked = account.vipLevel >= tier
                         Surface(
-                            color = if (unlocked) Color(0xFF281C48) else HirayaSurface,
+                            color = if (unlocked) HirayaSurfaceElevated else HirayaSurface,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 1.dp,
@@ -720,7 +724,7 @@ fun EventsMissionsScreen(
                                             .then(
                                                 if (selected) {
                                                     Modifier.background(
-                                                        Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                                        Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep))
                                                     )
                                                 } else {
                                                     Modifier.background(HirayaSurface)
@@ -938,9 +942,9 @@ fun EventsMissionsScreen(
                         // Current User Standing Card
                         item {
                             Surface(
-                                color = Color(0xFF21173C),
+                                color = HirayaSurfaceElevated,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, HirayaVioletSoft.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.45f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("events_rank_my_standing")

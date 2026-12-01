@@ -7,11 +7,11 @@ object HirayaDrawables {
     fun resolveLocalDrawable(urlOrKey: String): Int? {
         val key = urlOrKey.lowercase()
         return when {
-            "hero-banner-v2" in key || "hero_banner_1" in key -> R.drawable.hiraya_hero_banner_1
-            "slide2" in key || "hero_banner_2" in key -> R.drawable.hiraya_hero_banner_2
-            "slide3" in key || "hero_banner_3" in key -> R.drawable.hiraya_hero_banner_3
-            "slide4" in key || "hero_banner_4" in key -> R.drawable.hiraya_hero_banner_4
-            "login-hero" in key || "login_hero" in key -> R.drawable.hiraya_login_hero
+            "hero-banner-v2" in key || "hero_banner_1" in key -> R.drawable.img_live_cover_1_1796155464852
+            "slide2" in key || "hero_banner_2" in key -> R.drawable.img_live_cover_2_1796155464963
+            "slide3" in key || "hero_banner_3" in key -> R.drawable.img_live_cover_3_1796155465182
+            "slide4" in key || "hero_banner_4" in key -> R.drawable.img_live_cover_4_1796155466033
+            "login-hero" in key || "login_hero" in key -> R.drawable.img_header_art_1796155524328
             "home-bg" in key ||
                 "home_bg" in key ||
                 "hiraya_royal" in key ||

@@ -24,8 +24,8 @@ service cloud.firestore {
 
     function isBootstrappedAdmin() {
       return isSignedIn()
-        && request.auth.token.email_verified == true
-        && request.auth.token.email == 'markanthonydelmundo20@gmail.com';
+        && request.auth.token.get('email_verified', false) == true
+        && request.auth.token.get('email', '') == 'markanthonydelmundo20@gmail.com';
     }
 
     function isValidId(id) {
@@ -105,13 +105,31 @@ service cloud.firestore {
     function isApprovedMember() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', '') == 'approved';
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('accountStatus', 'approved') in ['approved', 'pending'];
     }
 
     function isNotMuted() {
       return isSignedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isMuted', false) == false;
+    }
+
+    function isEligibleMemberOrAdminDoc(userData) {
+      return (
+        userData.get('accountStatus', 'approved') in ['approved', 'pending']
+        && userData.get('isMuted', false) == false
+      ) || (
+        userData.get('accountStatus', '') == 'approved'
+        && userData.get('familyRole', '') in ['Owner', 'Head Founder', 'Founder', 'Manager']
+      );
+    }
+
+    function canCreateLiveRoomUser() {
+      return isBootstrappedAdmin() || (
+        isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && isEligibleMemberOrAdminDoc(get(/databases/$(database)/documents/users/$(request.auth.uid)).data)
+      );
     }
 
     // -------------------------------------------------------------------------
@@ -952,7 +970,8 @@ service cloud.firestore {
         && isSignedIn()
         && isValidNotification(incoming())
         && incoming().read == false
-        && incoming().createdAt == request.time
+        && incoming().createdAt is timestamp
+        && incoming().createdAt <= request.time
         && (
           isAdmin()
           || (
@@ -1146,7 +1165,7 @@ service cloud.firestore {
           'id', 'title', 'roomType', 'hostUid', 'hostName',
           'hostAvatar', 'hostBigoId', 'maxSeats', 'lockedSeats', 'accessMode',
           'isRestricted', 'isActive', 'coverUrl', 'category', 'activeEventTitle',
-          'setupConfig', 'pkBattleId', 'diamondScore', 'heat_score', 'heartCount', 'peakViewers',
+          'setupConfig', 'pkBattleId', 'diamondScore', 'heat_score', 'lastGiftTxId', 'heartCount', 'peakViewers',
           'adminIds', 'hostNetworkStatus', 'youtubeVideo',
           'createdAt', 'updatedAt'
         ])
@@ -1169,6 +1188,7 @@ service cloud.firestore {
         && (!('pkBattleId' in data) || (data.pkBattleId is string && data.pkBattleId.size() <= 128))
         && (!('diamondScore' in data) || (data.diamondScore is int && data.diamondScore >= 0))
         && (!('heat_score' in data) || (data.heat_score is int && data.heat_score >= 0))
+        && (!('lastGiftTxId' in data) || (data.lastGiftTxId is string && data.lastGiftTxId.size() <= 128))
         && (!('heartCount' in data) || (data.heartCount is int && data.heartCount >= 0))
         && (!('peakViewers' in data) || (data.peakViewers is int && data.peakViewers >= 0 && data.peakViewers <= 50000))
         && (!('adminIds' in data) || (data.adminIds is list && data.adminIds.size() <= 20 && (data.adminIds.size() == 0 || isValidId(data.adminIds[0]))))
@@ -1259,50 +1279,81 @@ service cloud.firestore {
         && checkSeatRoomJoin(roomId, seatData);
     }
 
-    match /liveRooms/{roomId} {
-      allow get, list: if isApprovedMember() || isAdmin();
-      allow create: if isValidId(roomId)
+    function isValidRoomGiftScoreUpdate(roomId, data, prev) {
+      let gtxPath = /databases/$(database)/documents/giftTransactions/$(data.lastGiftTxId);
+      let gtx = getAfter(gtxPath).data;
+      return data.diff(prev).affectedKeys().hasOnly(['diamondScore', 'heat_score', 'lastGiftTxId', 'updatedAt'])
+        && data.lastGiftTxId is string
+        && isValidId(data.lastGiftTxId)
         && (isApprovedMember() || isAdmin())
         && (isNotMuted() || isAdmin())
+        && !exists(gtxPath)
+        && existsAfter(gtxPath)
+        && gtx.senderUid == request.auth.uid
+        && gtx.roomId == roomId
+        && data.get('diamondScore', 0) == prev.get('diamondScore', 0) + gtx.diamondCost
+        && data.get('heat_score', 0) == prev.get('heat_score', 0) + gtx.diamondCost;
+    }
+
+    match /liveRooms/{roomId} {
+      allow get, list: if isApprovedMember() || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(roomId)
         && isValidLiveRoom(incoming(), roomId)
         && incoming().hostUid == request.auth.uid
         && incoming().isActive == true
         && (!('diamondScore' in incoming()) || incoming().diamondScore == 0)
         && (!('heat_score' in incoming()) || incoming().heat_score == 0)
         && (!('heartCount' in incoming()) || incoming().heartCount == 0)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isValidId(roomId)
+        && incoming().createdAt is timestamp
+        && incoming().createdAt <= request.time
+        && incoming().updatedAt is timestamp
+        && incoming().updatedAt <= request.time
+        && canCreateLiveRoomUser();
+      allow update: if isSignedIn()
+        && isValidId(roomId)
         && isValidLiveRoom(incoming(), roomId)
         && incoming().hostUid == existing().hostUid
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
-        && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
+        && incoming().updatedAt is timestamp
+        && incoming().updatedAt <= request.time
         && incoming().get('heartCount', 0) == existing().get('heartCount', 0)
         && (
           (
-            isApprovedMember()
-            && existing().hostUid == request.auth.uid
+            existing().hostUid == request.auth.uid
+            && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
+            && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'maxSeats', 'lockedSeats', 'accessMode', 'isActive', 'isRestricted', 'coverUrl', 'category', 'activeEventTitle', 'setupConfig', 'pkBattleId', 'peakViewers', 'adminIds', 'hostNetworkStatus', 'youtubeVideo', 'updatedAt'])
+            && isApprovedMember()
           )
           || (
-            isApprovedMember()
-            && request.auth.uid in existing().get('adminIds', [])
-            && incoming().diff(existing()).affectedKeys().hasOnly(['lockedSeats', 'setupConfig', 'isRestricted', 'youtubeVideo', 'updatedAt'])
+            request.auth.uid in existing().get('adminIds', [])
+            && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
+            && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['maxSeats', 'lockedSeats', 'setupConfig', 'isRestricted', 'youtubeVideo', 'updatedAt'])
+            && isApprovedMember()
           )
           || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'isRestricted', 'updatedAt'])
-          )
-          || (
-            isApprovedMember()
+            incoming().get('heat_score', 0) == existing().get('heat_score', 0)
+            && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
             && incoming().diff(existing()).affectedKeys().hasOnly(['peakViewers', 'updatedAt'])
             && incoming().peakViewers > existing().get('peakViewers', 0)
+            && isApprovedMember()
           )
+          || (
+            incoming().get('heat_score', 0) == existing().get('heat_score', 0)
+            && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'isRestricted', 'updatedAt'])
+            && isAdmin()
+          )
+          || isValidRoomGiftScoreUpdate(roomId, incoming(), existing())
         );
-      allow delete: if isValidId(roomId)
-        && (isAdmin() || (isApprovedMember() && existing().hostUid == request.auth.uid));
+      allow delete: if isSignedIn()
+        && isValidId(roomId)
+        && (
+          (existing().hostUid == request.auth.uid && isApprovedMember())
+          || isAdmin()
+        );
 
       match /seats/{seatId} {
         allow get, list: if isValidId(roomId) && (isApprovedMember() || isAdmin());
@@ -1311,8 +1362,10 @@ service cloud.firestore {
           && (isApprovedMember() || isAdmin())
           && (isNotMuted() || isAdmin())
           && isValidLiveRoomSeat(incoming(), roomId, seatId)
-          && incoming().joinedAt == request.time
-          && incoming().updatedAt == request.time
+          && incoming().joinedAt is timestamp
+          && incoming().joinedAt <= request.time
+          && incoming().updatedAt is timestamp
+          && incoming().updatedAt <= request.time
           && isValidSeatRoomJoin(roomId, incoming());
         allow update: if isValidId(roomId)
           && isValidSeatId(seatId)
@@ -1329,7 +1382,8 @@ service cloud.firestore {
           )
           && incoming().uid == existing().uid
           && incoming().joinedAt == existing().joinedAt
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
+          && incoming().updatedAt <= request.time
           && incoming().diff(existing()).affectedKeys().hasOnly(['isCameraOn', 'isMicOn', 'networkStatus', 'updatedAt']);
         allow delete: if isValidId(roomId)
           && isValidSeatId(seatId)
@@ -1351,15 +1405,18 @@ service cloud.firestore {
           && viewerUid == request.auth.uid
           && isValidLiveRoomViewer(incoming(), roomId, viewerUid)
           && exists(/databases/$(database)/documents/liveRooms/$(roomId))
-          && incoming().joinedAt == request.time
-          && incoming().lastSeenAt == request.time;
+          && incoming().joinedAt is timestamp
+          && incoming().joinedAt <= request.time
+          && incoming().lastSeenAt is timestamp
+          && incoming().lastSeenAt <= request.time;
         allow update: if isValidId(roomId)
           && isValidId(viewerUid)
           && (isApprovedMember() || isAdmin())
           && viewerUid == request.auth.uid
           && isValidLiveRoomViewer(incoming(), roomId, viewerUid)
           && incoming().joinedAt == existing().joinedAt
-          && incoming().lastSeenAt == request.time;
+          && incoming().lastSeenAt is timestamp
+          && incoming().lastSeenAt <= request.time;
         allow delete: if isValidId(roomId)
           && isValidId(viewerUid)
           && (
@@ -1382,7 +1439,8 @@ service cloud.firestore {
           && incoming().senderUid == request.auth.uid
           && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 400
           && incoming().type in ['chat', 'gift', 'system']
-          && incoming().createdAt == request.time;
+          && incoming().createdAt is timestamp
+          && incoming().createdAt <= request.time;
         allow delete: if isValidId(roomId)
           && (isAdmin() || (exists(/databases/$(database)/documents/liveRooms/$(roomId)) && isRoomHostOrRoomAdmin(roomId)));
       }
@@ -1398,7 +1456,8 @@ service cloud.firestore {
           && incoming().roomId == roomId
           && incoming().status == 'pending'
           && (!('requestMode' in incoming()) || incoming().requestMode in ['video', 'voice'])
-          && incoming().createdAt == request.time;
+          && incoming().createdAt is timestamp
+          && incoming().createdAt <= request.time;
         allow update, delete: if isValidId(roomId)
           && isValidId(reqUid)
           && (
@@ -1440,12 +1499,14 @@ service cloud.firestore {
           && incoming().unique_guests_count is int && incoming().unique_guests_count >= 0
           && incoming().heart_count is int && incoming().heart_count >= 0
           && incoming().get('isDisabledByPunishment', false) == false
-          && incoming().updatedAt == request.time;
+          && incoming().updatedAt is timestamp
+          && incoming().updatedAt <= request.time;
         allow update: if isValidId(roomId)
           && isValidTaskDateKey(dateKey)
           && incoming().roomId == roomId
           && incoming().dateKey == dateKey
-          && incoming().updatedAt == request.time
+          && incoming().updatedAt is timestamp
+          && incoming().updatedAt <= request.time
           && (
             isAdmin()
             || (
@@ -1488,14 +1549,16 @@ service cloud.firestore {
             && incoming().micPoints is int && incoming().micPoints >= 0
             && incoming().giverPoints is int && incoming().giverPoints >= 0
             && incoming().totalPoints == incoming().beansPoints + incoming().micPoints + incoming().giverPoints
-            && incoming().updatedAt == request.time;
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time;
           allow update: if isValidId(roomId)
             && isValidTaskDateKey(dateKey)
             && isValidId(uid)
             && incoming().uid == uid
             && incoming().roomId == roomId
             && incoming().dateKey == dateKey
-            && incoming().updatedAt == request.time
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time
             && (
               isAdmin()
               || (
@@ -1518,7 +1581,8 @@ service cloud.firestore {
             && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/givers/$(uid))
             && incoming().uid == uid
             && incoming().dateKey == dateKey
-            && incoming().updatedAt == request.time;
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time;
           allow update, delete: if false;
         }
 
@@ -1535,7 +1599,8 @@ service cloud.firestore {
             && incoming().micActivated == true
             && exists(/databases/$(database)/documents/liveRooms/$(roomId))
             && get(/databases/$(database)/documents/liveRooms/$(roomId)).data.hostUid != uid
-            && incoming().updatedAt == request.time;
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time;
           allow update, delete: if false;
         }
 
@@ -1547,7 +1612,8 @@ service cloud.firestore {
             && (isApprovedMember() || isAdmin())
             && !exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)/eventMarkers/$(eventKey))
             && incoming().actorUid == request.auth.uid
-            && incoming().updatedAt == request.time;
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time;
           allow update, delete: if false;
         }
 
@@ -1565,7 +1631,8 @@ service cloud.firestore {
             && incoming().roomId == roomId
             && incoming().dateKey == dateKey
             && incoming().claimedAtMs is int
-            && incoming().updatedAt == request.time
+            && incoming().updatedAt is timestamp
+            && incoming().updatedAt <= request.time
             && exists(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey))
             && get(/databases/$(database)/documents/liveRooms/$(roomId)/daily_tasks/$(dateKey)).data.get('isDisabledByPunishment', false) == false
             && (
@@ -1630,7 +1697,28 @@ service cloud.firestore {
         && data.diamondBalance is int && data.diamondBalance >= 0
         && data.earningsDiamonds is int && data.earningsDiamonds >= 0
         && data.totalRecharged is int && data.totalRecharged >= 0
-        && data.totalSpent is int && data.totalSpent >= 0;
+        && data.totalSpent is int && data.totalSpent >= 0
+        && (!('lastTxId' in data) || (data.lastTxId is string && data.lastTxId.size() <= 128))
+        && (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40));
+    }
+
+    function isGiftTxLinkedForSender(txId, senderUid, spentDelta) {
+      let gtx = getAfter(/databases/$(database)/documents/giftTransactions/$(txId)).data;
+      return isValidId(txId)
+        && !exists(/databases/$(database)/documents/giftTransactions/$(txId))
+        && existsAfter(/databases/$(database)/documents/giftTransactions/$(txId))
+        && gtx.senderUid == senderUid
+        && gtx.diamondCost == spentDelta;
+    }
+
+    function isGiftTxLinkedForReceiver(txId, receiverUid, earnedDelta) {
+      let gtx = getAfter(/databases/$(database)/documents/giftTransactions/$(txId)).data;
+      return isValidId(txId)
+        && !exists(/databases/$(database)/documents/giftTransactions/$(txId))
+        && existsAfter(/databases/$(database)/documents/giftTransactions/$(txId))
+        && gtx.senderUid == request.auth.uid
+        && gtx.receiverUid == receiverUid
+        && gtx.creatorShare == earnedDelta;
     }
 
     match /wallets/{uid} {
@@ -1638,18 +1726,82 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(uid)
         && isValidWallet(incoming(), uid)
-        && isOwner(uid)
-        && incoming().diamondBalance == 0
-        && incoming().earningsDiamonds == 0
-        && incoming().totalRecharged == 0
-        && incoming().totalSpent == 0;
-      allow update, delete: if false;
+        && (
+          (
+            isOwner(uid)
+            && incoming().diamondBalance == 0
+            && incoming().earningsDiamonds == 0
+            && incoming().totalRecharged == 0
+            && incoming().totalSpent == 0
+          )
+          || (
+            (isApprovedMember() || isAdmin())
+            && (isNotMuted() || isAdmin())
+            && uid != request.auth.uid
+            && incoming().diamondBalance == 0
+            && incoming().totalRecharged == 0
+            && incoming().totalSpent == 0
+            && ('lastTxId' in incoming())
+            && isGiftTxLinkedForReceiver(incoming().lastTxId, uid, incoming().earningsDiamonds)
+          )
+        );
+      allow update: if isValidId(uid)
+        && isValidWallet(incoming(), uid)
+        && (isApprovedMember() || isAdmin())
+        && (isNotMuted() || isAdmin())
+        && incoming().uid == existing().uid
+        && ('lastTxId' in incoming())
+        && (
+          (
+            isOwner(uid)
+            && incoming().earningsDiamonds == existing().earningsDiamonds
+            && incoming().totalRecharged == existing().totalRecharged
+            && incoming().diamondBalance < existing().diamondBalance
+            && incoming().totalSpent == existing().totalSpent + (existing().diamondBalance - incoming().diamondBalance)
+            && isGiftTxLinkedForSender(incoming().lastTxId, uid, existing().diamondBalance - incoming().diamondBalance)
+          )
+          || (
+            uid != request.auth.uid
+            && incoming().diamondBalance == existing().diamondBalance
+            && incoming().totalRecharged == existing().totalRecharged
+            && incoming().totalSpent == existing().totalSpent
+            && incoming().earningsDiamonds >= existing().earningsDiamonds
+            && isGiftTxLinkedForReceiver(incoming().lastTxId, uid, incoming().earningsDiamonds - existing().earningsDiamonds)
+          )
+        );
+      allow delete: if false;
     }
 
     match /walletTransactions/{txId} {
       allow get: if isValidId(txId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
       allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
-      allow create, update, delete: if false;
+      allow create: if isValidId(txId)
+        && (isApprovedMember() || isAdmin())
+        && (isNotMuted() || isAdmin())
+        && !exists(/databases/$(database)/documents/walletTransactions/$(txId))
+        && incoming().keys().hasAll(['id', 'uid', 'type', 'amountDiamonds', 'title', 'referenceId', 'createdAtIso'])
+        && incoming().keys().hasOnly(['id', 'uid', 'type', 'amountDiamonds', 'title', 'referenceId', 'createdAtIso'])
+        && incoming().id == txId
+        && isValidId(incoming().uid)
+        && incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160
+        && incoming().createdAtIso is string && incoming().createdAtIso.size() >= 10 && incoming().createdAtIso.size() <= 40
+        && isValidId(incoming().referenceId)
+        && !exists(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId))
+        && existsAfter(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId))
+        && getAfter(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId)).data.senderUid == request.auth.uid
+        && (
+          (
+            incoming().uid == request.auth.uid
+            && incoming().type == 'gift_sent'
+            && incoming().amountDiamonds == -getAfter(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId)).data.diamondCost
+          )
+          || (
+            incoming().uid == getAfter(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId)).data.receiverUid
+            && incoming().type == 'gift_received'
+            && incoming().amountDiamonds == getAfter(/databases/$(database)/documents/giftTransactions/$(incoming().referenceId)).data.creatorShare
+          )
+        );
+      allow update, delete: if false;
     }
 
     match /rechargeOrders/{orderId} {
@@ -1660,7 +1812,43 @@ service cloud.firestore {
 
     match /giftTransactions/{txId} {
       allow get, list: if isApprovedMember() || isAdmin();
-      allow create, update, delete: if false;
+      allow create: if isValidId(txId)
+        && (isApprovedMember() || isAdmin())
+        && (isNotMuted() || isAdmin())
+        && !exists(/databases/$(database)/documents/giftTransactions/$(txId))
+        && incoming().keys().hasAll([
+          'id', 'senderUid', 'senderName', 'receiverUid', 'receiverName',
+          'roomId', 'giftId', 'giftName', 'giftIcon', 'diamondCost',
+          'creatorShare', 'status', 'txType', 'createdAtIso'
+        ])
+        && incoming().keys().hasOnly([
+          'id', 'senderUid', 'senderName', 'receiverUid', 'receiverName',
+          'roomId', 'giftId', 'giftName', 'giftIcon', 'diamondCost',
+          'creatorShare', 'status', 'txType', 'createdAtIso'
+        ])
+        && incoming().id == txId
+        && incoming().senderUid == request.auth.uid
+        && incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 60
+        && isValidId(incoming().receiverUid)
+        && incoming().receiverUid != request.auth.uid
+        && incoming().receiverName is string && incoming().receiverName.size() >= 1 && incoming().receiverName.size() <= 60
+        && incoming().roomId is string && incoming().roomId.size() <= 128
+        && incoming().giftId is string && incoming().giftId.size() >= 1 && incoming().giftId.size() <= 64
+        && incoming().giftName is string && incoming().giftName.size() >= 1 && incoming().giftName.size() <= 64
+        && incoming().giftIcon is string && incoming().giftIcon.size() <= 16
+        && incoming().diamondCost is int && incoming().diamondCost >= 1 && incoming().diamondCost <= 2500000
+        && incoming().creatorShare is int && incoming().creatorShare >= 0 && incoming().creatorShare <= incoming().diamondCost
+        && incoming().status == 'completed'
+        && incoming().txType == 'gift'
+        && incoming().createdAtIso is string && incoming().createdAtIso.size() >= 10 && incoming().createdAtIso.size() <= 40
+        && exists(/databases/$(database)/documents/wallets/$(request.auth.uid))
+        && get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.diamondBalance >= incoming().diamondCost
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.lastTxId == txId
+        && getAfter(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.diamondBalance
+          == get(/databases/$(database)/documents/wallets/$(request.auth.uid)).data.diamondBalance - incoming().diamondCost
+        && existsAfter(/databases/$(database)/documents/wallets/$(incoming().receiverUid))
+        && getAfter(/databases/$(database)/documents/wallets/$(incoming().receiverUid)).data.lastTxId == txId;
+      allow update, delete: if false;
     }
 
     match /withdrawalRequests/{reqId} {

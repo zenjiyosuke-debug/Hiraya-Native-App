@@ -17,7 +17,9 @@ import com.example.data.model.WalletAccount
 import com.example.data.model.WalletTransaction
 import com.example.data.model.WithdrawalRequest
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -421,32 +423,262 @@ class EconomyRepository(
             put("roomId", roomId)
             put("pkBattleId", pkBattleId)
         }
-        return backendBridge.postJson("/api/economy/send-gift", payload).map { json ->
-            val txObj = json.optJSONObject("transaction")
-            val txId = json.optString("txId")
-                .ifBlank { json.optString("transactionId") }
-                .ifBlank { txObj?.optString("id").orEmpty() }
-            val fallbackCost = gift.diamonds * safeQty
-            val fallbackShare = gift.creatorShare * safeQty
-            val diamondCost = when {
-                json.has("diamondCost") -> json.optInt("diamondCost", fallbackCost)
-                txObj?.has("diamondCost") == true -> txObj.optInt("diamondCost", fallbackCost)
-                else -> fallbackCost
+        if (backendBridge.isConfigured) {
+            val remote = backendBridge.postJson("/api/economy/send-gift", payload)
+            if (remote.isSuccess) {
+                val json = remote.getOrThrow()
+                val txObj = json.optJSONObject("transaction")
+                val txId = json.optString("txId")
+                    .ifBlank { json.optString("transactionId") }
+                    .ifBlank { txObj?.optString("id").orEmpty() }
+                val fallbackCost = gift.diamonds * safeQty
+                val fallbackShare = gift.creatorShare * safeQty
+                val diamondCost = when {
+                    json.has("diamondCost") -> json.optInt("diamondCost", fallbackCost)
+                    txObj?.has("diamondCost") == true -> txObj.optInt("diamondCost", fallbackCost)
+                    else -> fallbackCost
+                }
+                val creatorShare = when {
+                    json.has("creatorShare") -> json.optInt("creatorShare", fallbackShare)
+                    txObj?.has("creatorShare") == true -> txObj.optInt("creatorShare", fallbackShare)
+                    else -> fallbackShare
+                }
+                val status = json.optString("status")
+                    .ifBlank { txObj?.optString("status").orEmpty() }
+                    .ifBlank { "completed" }
+                return Result.success(
+                    GiftSendResult(
+                        message = "${gift.icon} Sent ${gift.name} x$safeQty!",
+                        txId = txId,
+                        diamondCost = diamondCost,
+                        creatorShare = creatorShare,
+                        status = status
+                    )
+                )
             }
-            val creatorShare = when {
-                json.has("creatorShare") -> json.optInt("creatorShare", fallbackShare)
-                txObj?.has("creatorShare") == true -> txObj.optInt("creatorShare", fallbackShare)
-                else -> fallbackShare
+            val err = remote.exceptionOrNull()
+            val isMissingRoute = err?.message?.contains("HTTP 404") == true
+            if (!isMissingRoute) {
+                return Result.failure(err ?: IllegalStateException("Gift could not be sent."))
             }
-            val status = json.optString("status")
-                .ifBlank { txObj?.optString("status").orEmpty() }
-                .ifBlank { "completed" }
-            GiftSendResult(
-                message = "${gift.icon} Sent ${gift.name} x$safeQty!",
-                txId = txId,
-                diamondCost = diamondCost,
-                creatorShare = creatorShare,
-                status = status
+        }
+        return sendVirtualGiftViaFirestoreTransaction(
+            senderUid = uid,
+            receiverUid = receiverUid,
+            gift = gift,
+            quantity = safeQty,
+            roomId = roomId
+        )
+    }
+
+    private suspend fun sendVirtualGiftViaFirestoreTransaction(
+        senderUid: String,
+        receiverUid: String,
+        gift: VirtualGiftItem,
+        quantity: Int,
+        roomId: String
+    ): Result<GiftSendResult> {
+        val totalCost = (gift.diamonds * quantity).coerceAtLeast(1)
+        val totalShare = (gift.creatorShare * quantity).coerceIn(0, totalCost)
+        val cleanRoomId = roomId.trim().take(128)
+        return try {
+            val senderSnap = runCatching {
+                firestore.collection("users").document(senderUid).get().await()
+            }.getOrNull()
+            if (senderSnap?.getBoolean("isMuted") == true) {
+                return Result.failure(IllegalStateException("Your account is muted and cannot send gifts."))
+            }
+            val receiverDirSnap = runCatching {
+                firestore.collection("memberDirectory").document(receiverUid).get().await()
+            }.getOrNull()
+
+            val senderName = (senderSnap?.getString("displayName")
+                ?: senderSnap?.getString("username")
+                ?: auth.currentUser?.displayName
+                ?: "Sender")
+                .trim()
+                .ifBlank { "Sender" }
+                .take(60)
+            val senderAvatar = (senderSnap?.getString("profilePicture") ?: "").take(65536)
+            val senderRole = (senderSnap?.getString("familyRole") ?: "Member")
+                .trim()
+                .ifBlank { "Member" }
+                .take(32)
+            val receiverName = (receiverDirSnap?.getString("displayName")
+                ?: receiverDirSnap?.getString("username")
+                ?: "Creator")
+                .trim()
+                .ifBlank { "Creator" }
+                .take(60)
+
+            val txId = "gift_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+            val nowIso = TimeUtils.nowIso()
+
+            suspend fun runAtomicTransfer(createReceiverWallet: Boolean) {
+                val senderWalletRef = firestore.collection("wallets").document(senderUid)
+                val receiverWalletRef = firestore.collection("wallets").document(receiverUid)
+                val giftTxRef = firestore.collection("giftTransactions").document(txId)
+                val debitTxId = "wtx_out_$txId"
+                val creditTxId = "wtx_in_$txId"
+                val debitWalletTxRef = firestore.collection("walletTransactions").document(debitTxId)
+                val creditWalletTxRef = firestore.collection("walletTransactions").document(creditTxId)
+                val roomRef = if (cleanRoomId.isNotBlank()) firestore.collection("liveRooms").document(cleanRoomId) else null
+                val roomMsgRef = roomRef?.collection("messages")?.document("gmsg_$txId")
+
+                firestore.runTransaction { tx ->
+                    val senderWalletSnap = tx.get(senderWalletRef)
+                    val roomSnap = if (roomRef != null) tx.get(roomRef) else null
+
+                    val senderBalance = if (senderWalletSnap.exists()) {
+                        (senderWalletSnap.get("diamondBalance") as? Number)?.toInt() ?: 0
+                    } else 0
+                    if (!senderWalletSnap.exists() || senderBalance < totalCost) {
+                        throw IllegalArgumentException(
+                            "Insufficient diamonds. Balance: $senderBalance, required: $totalCost."
+                        )
+                    }
+                    val prevTotalSpent = (senderWalletSnap.get("totalSpent") as? Number)?.toInt() ?: 0
+
+                    tx.update(
+                        senderWalletRef,
+                        mapOf(
+                            "diamondBalance" to (senderBalance - totalCost),
+                            "totalSpent" to (prevTotalSpent + totalCost),
+                            "lastTxId" to txId,
+                            "updatedAtIso" to nowIso
+                        )
+                    )
+
+                    if (createReceiverWallet) {
+                        tx.set(
+                            receiverWalletRef,
+                            mapOf(
+                                "uid" to receiverUid,
+                                "diamondBalance" to 0,
+                                "earningsDiamonds" to totalShare,
+                                "totalRecharged" to 0,
+                                "totalSpent" to 0,
+                                "lastTxId" to txId,
+                                "updatedAtIso" to nowIso
+                            )
+                        )
+                    } else {
+                        tx.update(
+                            receiverWalletRef,
+                            mapOf(
+                                "earningsDiamonds" to FieldValue.increment(totalShare.toLong()),
+                                "lastTxId" to txId,
+                                "updatedAtIso" to nowIso
+                            )
+                        )
+                    }
+
+                    tx.set(
+                        giftTxRef,
+                        mapOf(
+                            "id" to txId,
+                            "senderUid" to senderUid,
+                            "senderName" to senderName,
+                            "receiverUid" to receiverUid,
+                            "receiverName" to receiverName,
+                            "roomId" to cleanRoomId,
+                            "giftId" to gift.id.take(64),
+                            "giftName" to gift.name.take(64),
+                            "giftIcon" to gift.icon.take(16),
+                            "diamondCost" to totalCost,
+                            "creatorShare" to totalShare,
+                            "status" to "completed",
+                            "txType" to "gift",
+                            "createdAtIso" to nowIso
+                        )
+                    )
+
+                    tx.set(
+                        debitWalletTxRef,
+                        mapOf(
+                            "id" to debitTxId,
+                            "uid" to senderUid,
+                            "type" to "gift_sent",
+                            "amountDiamonds" to -totalCost,
+                            "title" to "Sent ${gift.name} x$quantity to $receiverName".take(160),
+                            "referenceId" to txId,
+                            "createdAtIso" to nowIso
+                        )
+                    )
+
+                    tx.set(
+                        creditWalletTxRef,
+                        mapOf(
+                            "id" to creditTxId,
+                            "uid" to receiverUid,
+                            "type" to "gift_received",
+                            "amountDiamonds" to totalShare,
+                            "title" to "Received ${gift.name} x$quantity from $senderName".take(160),
+                            "referenceId" to txId,
+                            "createdAtIso" to nowIso
+                        )
+                    )
+
+                    if (roomRef != null && roomMsgRef != null && roomSnap != null && roomSnap.exists()) {
+                        val prevDiamondScore = (roomSnap.get("diamondScore") as? Number)?.toInt() ?: 0
+                        val prevHeatScore = (roomSnap.get("heat_score") as? Number)?.toInt() ?: 0
+                        tx.update(
+                            roomRef,
+                            mapOf(
+                                "diamondScore" to (prevDiamondScore + totalCost),
+                                "heat_score" to (prevHeatScore + totalCost),
+                                "lastGiftTxId" to txId,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                        tx.set(
+                            roomMsgRef,
+                            mapOf(
+                                "roomId" to cleanRoomId,
+                                "senderUid" to senderUid,
+                                "senderName" to senderName,
+                                "senderAvatar" to senderAvatar,
+                                "senderRole" to senderRole,
+                                "text" to "sent ${quantity}x ${gift.name}!".take(400),
+                                "type" to "gift",
+                                "giftId" to gift.id.take(64),
+                                "giftIcon" to gift.icon.take(16),
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }.await()
+            }
+
+            try {
+                runAtomicTransfer(createReceiverWallet = false)
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    runAtomicTransfer(createReceiverWallet = true)
+                } else {
+                    throw e
+                }
+            }
+
+            Result.success(
+                GiftSendResult(
+                    message = "${gift.icon} Sent ${gift.name} x$quantity!",
+                    txId = txId,
+                    diamondCost = totalCost,
+                    creatorShare = totalShare,
+                    status = "completed"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IllegalArgumentException) {
+            Result.failure(e)
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(e, OperationType.WRITE, "giftTransactions"),
+                    e
+                )
             )
         }
     }

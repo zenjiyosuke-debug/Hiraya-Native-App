@@ -24,7 +24,8 @@ object FirestoreErrorHandler {
     fun handle(
         error: Throwable,
         operation: OperationType,
-        path: String
+        path: String,
+        extraContext: Map<String, Any?> = emptyMap()
     ): String {
         val currentUser = FirebaseAuth.getInstance().currentUser
         val fsException = unwrapFirestoreException(error)
@@ -60,6 +61,13 @@ object FirestoreErrorHandler {
             put("operationType", operation.value)
             put("path", path)
             put("authInfo", authInfoJson)
+            if (extraContext.isNotEmpty()) {
+                val ctxJson = JSONObject()
+                extraContext.forEach { (k, v) ->
+                    if (v != null) ctxJson.put(k, v)
+                }
+                put("context", ctxJson)
+            }
         }
 
         Log.e(TAG, "Firestore Error: $errorInfoJson", error)

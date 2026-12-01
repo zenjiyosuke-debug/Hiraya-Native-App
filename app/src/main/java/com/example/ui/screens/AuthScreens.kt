@@ -13,7 +13,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,7 +30,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -69,7 +67,6 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -86,13 +83,21 @@ import com.example.R
 import com.example.data.repository.AuthRepository
 import com.example.ui.components.NeonCorners
 import com.example.ui.components.StatusBanner
+import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
+import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaGoldDeep
 import com.example.ui.theme.HirayaGoldLight
+import com.example.ui.theme.HirayaInnerPanel
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaSkyBlue
+import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
+import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.PlayfairDisplayFamily
 import com.google.firebase.auth.FirebaseUser
@@ -138,49 +143,31 @@ fun AuthScreen(
                 .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Cropped upper creator artwork (status bar clipped clean) with cosmic #161423 dissolve
-            BoxWithConstraints(
+            // Upper HIRAYA princess & pink-blue aurora hero seamlessly blending into #171B2B
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 440.dp)
-                    .aspectRatio(853f / 535f)
+                    .widthIn(max = 460.dp)
+                    .aspectRatio(16f / 9.2f)
                     .clipToBounds()
             ) {
-                val topCropShiftPx = maxWidth * 0.068f
                 Image(
-                    painter = painterResource(id = R.drawable.hiraya_login_hero),
+                    painter = painterResource(id = R.drawable.img_header_art_1796155524328),
                     contentDescription = "HIRAYA — Live Connect Shine",
-                    contentScale = ContentScale.FillWidth,
+                    contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .wrapContentHeight(align = Alignment.Top, unbounded = true)
-                        .graphicsLayer {
-                            translationY = -topCropShiftPx.toPx()
-                        }
+                    modifier = Modifier.fillMaxSize()
                 )
 
-                // Top corner vignettes blending smoothly into #161423
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(HirayaVoid, Color.Transparent),
-                                center = Offset(0f, 0f),
-                                radius = 260f
-                            )
-                        )
-                )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 0.0f to HirayaVoid.copy(alpha = 0.25f),
-                                0.16f to Color.Transparent,
-                                0.62f to Color.Transparent,
-                                0.84f to HirayaVoid.copy(alpha = 0.72f),
+                                0.20f to Color.Transparent,
+                                0.65f to Color.Transparent,
+                                0.88f to HirayaVoid.copy(alpha = 0.78f),
                                 1.0f to HirayaVoid
                             )
                         )
@@ -250,10 +237,10 @@ fun AuthScreen(
                     color = HirayaSurface.copy(alpha = 0.94f),
                     shape = RoundedCornerShape(24.dp),
                     border = BorderStroke(
-                        width = 1.5.dp,
-                        color = Color(0xFFA855F7).copy(alpha = 0.65f)
+                        width = 1.dp,
+                        color = HirayaBorder
                     ),
-                    shadowElevation = 14.dp,
+                    shadowElevation = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -313,16 +300,15 @@ fun AuthScreen(
                                     .background(
                                         brush = Brush.horizontalGradient(
                                             listOf(
-                                                Color(0xFFA855F7),
-                                                Color(0xFF8B5CF6),
-                                                Color(0xFF6D28D9)
+                                                HirayaPinkDeep,
+                                                HirayaSkyBlueDeep
                                             )
                                         ),
                                         shape = RoundedCornerShape(999.dp)
                                     )
                                     .border(
                                         width = 1.dp,
-                                        color = HirayaChampagneGold.copy(alpha = 0.55f),
+                                        color = Color.White.copy(alpha = 0.25f),
                                         shape = RoundedCornerShape(999.dp)
                                     )
                                     .padding(horizontal = 20.dp),
@@ -479,14 +465,14 @@ fun AuthScreen(
 @Composable
 private fun AuthAmbientBackground() {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Subtle ambient radial glows matching Web #161423 stage
+        // Subtle ambient radial glows on dark navy stage
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to HirayaVoid,
-                        0.48f to Color(0xFF1C182D),
+                        0.48f to HirayaSurface,
                         1.0f to HirayaVoid
                     )
                 )
@@ -496,14 +482,14 @@ private fun AuthAmbientBackground() {
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color(0xFF8B5CF6).copy(alpha = 0.18f), Color.Transparent),
+                        colors = listOf(HirayaPink.copy(alpha = 0.10f), Color.Transparent),
                         center = Offset(540f, 360f),
                         radius = 780f
                     )
                 )
         )
 
-        // Bottom Flowing Purple Energy Waves matching Web authWaveGlow1 & authWaveGlow2
+        // Bottom soft pink & muted sky blue decorative waves
         Canvas(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -523,7 +509,7 @@ private fun AuthAmbientBackground() {
             }
             drawPath(
                 path = fillWave,
-                color = Color(0xFF6D28D9).copy(alpha = 0.20f)
+                color = HirayaSkyBlue.copy(alpha = 0.12f)
             )
 
             val strokeWave1 = Path().apply {
@@ -535,9 +521,9 @@ private fun AuthAmbientBackground() {
                 path = strokeWave1,
                 brush = Brush.horizontalGradient(
                     listOf(
-                        Color(0xFF6D28D9).copy(alpha = 0f),
-                        Color(0xFFE879F9).copy(alpha = 0.55f),
-                        Color(0xFF7C3AED).copy(alpha = 0f)
+                        HirayaPink.copy(alpha = 0f),
+                        HirayaPink.copy(alpha = 0.45f),
+                        HirayaSkyBlue.copy(alpha = 0f)
                     )
                 ),
                 style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
@@ -552,9 +538,9 @@ private fun AuthAmbientBackground() {
                 path = strokeWave2,
                 brush = Brush.horizontalGradient(
                     listOf(
-                        Color(0xFF9333EA).copy(alpha = 0f),
-                        Color(0xFFA855F7).copy(alpha = 0.42f),
-                        Color(0xFFC026D3).copy(alpha = 0f)
+                        HirayaSkyBlue.copy(alpha = 0f),
+                        HirayaSkyBlue.copy(alpha = 0.38f),
+                        HirayaPink.copy(alpha = 0f)
                     )
                 ),
                 style = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
@@ -572,14 +558,14 @@ private fun HirayaCrownBadge() {
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xFF2B0C59).copy(alpha = 0.96f),
-                        Color(0xFF12042A).copy(alpha = 0.96f)
+                        HirayaSurfaceElevated.copy(alpha = 0.96f),
+                        HirayaVoid.copy(alpha = 0.96f)
                     )
                 )
             )
             .border(
-                width = 1.5.dp,
-                color = Color(0xFFF0ABFC).copy(alpha = 0.80f),
+                width = 1.25.dp,
+                color = HirayaPinkSoft.copy(alpha = 0.65f),
                 shape = RoundedCornerShape(16.dp)
             ),
         contentAlignment = Alignment.Center
@@ -661,12 +647,12 @@ fun CompleteProfileScreen(
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = Color(0xFF0D0521),
-        unfocusedContainerColor = Color(0xFF0D0521),
-        focusedBorderColor = Color(0xFF8B5CF6),
-        unfocusedBorderColor = Color(0xFF7C3AED).copy(alpha = 0.45f),
-        focusedTextColor = Color(0xFFF8F5FF),
-        unfocusedTextColor = Color(0xFFF8F5FF),
+        focusedContainerColor = HirayaInnerPanel,
+        unfocusedContainerColor = HirayaInnerPanel,
+        focusedBorderColor = HirayaPink,
+        unfocusedBorderColor = HirayaBorder,
+        focusedTextColor = HirayaTextPrimary,
+        unfocusedTextColor = HirayaTextPrimary,
         cursorColor = HirayaChampagneGold,
         focusedPlaceholderColor = HirayaTextSecondary.copy(alpha = 0.6f),
         unfocusedPlaceholderColor = HirayaTextSecondary.copy(alpha = 0.6f)
@@ -719,7 +705,7 @@ fun CompleteProfileScreen(
                             Text(
                                 text = "HIRAYA · COMPLETE PROFILE",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = HirayaVioletSoft,
+                                    color = HirayaSkyBlue,
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = 1.8.sp
@@ -741,7 +727,7 @@ fun CompleteProfileScreen(
                             Text(
                                 text = firebaseUser.email ?: "Google User",
                                 style = MaterialTheme.typography.bodySmall.copy(
-                                    color = Color(0xFFB9A9DA),
+                                    color = HirayaTextSecondary,
                                     fontSize = 12.sp
                                 ),
                                 maxLines = 1,
@@ -751,9 +737,9 @@ fun CompleteProfileScreen(
 
                         Surface(
                             onClick = onSignOut,
-                            color = Color(0xFF1C0A3D),
+                            color = HirayaSurfaceElevated,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
                                 .testTag("onboarding_sign_out_button")
@@ -785,9 +771,9 @@ fun CompleteProfileScreen(
 
                     // Compact Avatar Picker Row
                     Surface(
-                        color = Color(0xFF100626),
+                        color = HirayaInnerPanel,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color(0xFF3B1E6E)),
+                        border = BorderStroke(1.dp, HirayaBorder),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
@@ -806,8 +792,8 @@ fun CompleteProfileScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF1A0B3B))
-                                    .border(1.dp, Color(0xFFD4AF37).copy(alpha = 0.50f), CircleShape),
+                                    .background(HirayaSurfaceElevated)
+                                    .border(1.dp, HirayaChampagneGold.copy(alpha = 0.50f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (avatarUri != null) {
@@ -846,7 +832,7 @@ fun CompleteProfileScreen(
                         Text(
                             text = "Display Name *",
                             style = MaterialTheme.typography.labelMedium.copy(
-                                color = Color(0xFFDDD3F3),
+                                color = HirayaTextPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
@@ -858,7 +844,7 @@ fun CompleteProfileScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Person,
                                     contentDescription = null,
-                                    tint = Color(0xFFD4AF37),
+                                    tint = HirayaChampagneGold,
                                     modifier = Modifier.size(18.dp)
                                 )
                             },
@@ -876,7 +862,7 @@ fun CompleteProfileScreen(
                         Text(
                             text = "Custom Username *",
                             style = MaterialTheme.typography.labelMedium.copy(
-                                color = Color(0xFFDDD3F3),
+                                color = HirayaTextPrimary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
@@ -898,7 +884,7 @@ fun CompleteProfileScreen(
                         Text(
                             text = "Your unique User ID will be generated automatically (numbers only).",
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = HirayaVioletSoft,
+                                color = HirayaTextSecondary,
                                 fontSize = 11.sp
                             )
                         )
@@ -934,18 +920,17 @@ fun CompleteProfileScreen(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .background(
-                                    brush = Brush.linearGradient(
+                                    brush = Brush.horizontalGradient(
                                         listOf(
-                                            Color(0xFF8B5CF6),
-                                            Color(0xFF6D28D9),
-                                            Color(0xFF5B21B6)
+                                            HirayaPinkDeep,
+                                            HirayaSkyBlueDeep
                                         )
                                     ),
                                     shape = RoundedCornerShape(999.dp)
                                 )
                                 .border(
                                     width = 1.dp,
-                                    color = HirayaChampagneGold.copy(alpha = 0.42f),
+                                    color = Color.White.copy(alpha = 0.25f),
                                     shape = RoundedCornerShape(999.dp)
                                 )
                                 .padding(horizontal = 20.dp),

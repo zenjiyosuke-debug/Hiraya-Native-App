@@ -24,14 +24,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,16 +53,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
+import com.example.ui.theme.HirayaBorder
+import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaSkyBlue
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import java.util.Locale
+import kotlin.math.abs
 
 enum class DiscoveryCardVariant {
     POPULAR,
@@ -122,6 +131,13 @@ fun LiveStreamCard(
     )
     val locationLabel = hostCity.trim().ifBlank { countryLabel }
 
+    val fallbackCoverRes = when (abs(room.id.hashCode()) % 4) {
+        0 -> com.example.R.drawable.img_live_cover_1_1796155464852
+        1 -> com.example.R.drawable.img_live_cover_2_1796155464963
+        2 -> com.example.R.drawable.img_live_cover_3_1796155465182
+        else -> com.example.R.drawable.img_live_cover_4_1796155466033
+    }
+
     if (variant == DiscoveryCardVariant.EXPLORE) {
         Surface(
             modifier = modifier
@@ -130,13 +146,14 @@ fun LiveStreamCard(
                 .clickable(onClick = onClick)
                 .testTag("live_room_card_${room.id}"),
             color = HirayaSurface,
-            shape = RoundedCornerShape(10.dp),
-            shadowElevation = 4.dp
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 HirayaImage(
                     urlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
                     contentDescription = room.title.ifBlank { room.hostName },
+                    fallbackDrawableRes = fallbackCoverRes,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -202,86 +219,120 @@ fun LiveStreamCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1f / 1.06f)
+            .aspectRatio(1f / 1.09f)
             .clickable(onClick = onClick)
             .testTag("live_room_card_${room.id}"),
         color = HirayaSurface,
-        shape = RoundedCornerShape(12.dp),
-        shadowElevation = 6.dp
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             HirayaImage(
                 urlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
                 contentDescription = room.title.ifBlank { room.hostName },
+                fallbackDrawableRes = fallbackCoverRes,
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Top contrast scrim
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(44.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Black.copy(alpha = 0.62f),
-                            0.55f to Color.Black.copy(alpha = 0.22f),
-                            1.0f to Color.Transparent
-                        )
-                    )
-            )
-            // Bottom contrast scrim
+            // Subtle bottom contrast scrim for text readability
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .fillMaxHeight(0.46f)
+                    .fillMaxHeight(0.42f)
                     .background(
                         Brush.verticalGradient(
                             0.0f to Color.Transparent,
-                            0.45f to Color.Black.copy(alpha = 0.38f),
-                            1.0f to Color.Black.copy(alpha = 0.86f)
+                            0.48f to Color.Black.copy(alpha = 0.30f),
+                            1.0f to Color(0xCC0D101B)
                         )
                     )
             )
 
-            // Top row: Equalizer + room type OR Channel badge | Viewer count
+            // Top row: Mockup Dual-Layer Frosted Capsule + Circular Colored Icon Disc (Left) | Viewer Pill (Right)
+            val usePinkTheme: Boolean
+            val badgeText: String
+            val badgeIcon: androidx.compose.ui.graphics.vector.ImageVector?
+
+            when {
+                isInPk -> {
+                    usePinkTheme = true
+                    badgeText = "PK"
+                    badgeIcon = Icons.Rounded.Bolt
+                }
+                showRankBadge && rankNumber != null -> {
+                    usePinkTheme = true
+                    badgeText = if (rankNumber == 1) "Hour Top10" else "Top $rankNumber"
+                    badgeIcon = Icons.Rounded.Schedule
+                }
+                room.typeEnum == LiveRoomType.VIDEO -> {
+                    usePinkTheme = false
+                    badgeText = "Video Room"
+                    badgeIcon = Icons.Rounded.Videocam
+                }
+                isChannel && variant == DiscoveryCardVariant.POPULAR -> {
+                    usePinkTheme = false
+                    badgeText = "Channel"
+                    badgeIcon = null
+                }
+                room.typeEnum == LiveRoomType.MULTI_GUEST || room.typeEnum == LiveRoomType.VOICE -> {
+                    usePinkTheme = true
+                    badgeText = roomLabel
+                    badgeIcon = null
+                }
+                else -> {
+                    usePinkTheme = abs(room.id.hashCode()) % 2 != 0
+                    badgeText = if (room.typeEnum == LiveRoomType.GAME_LIVE) "Game LIVE" else "Live Room"
+                    badgeIcon = null
+                }
+            }
+
+            val badgeCapsuleColor = if (usePinkTheme) Color(0xAD68224A) else Color(0xAD213D6A)
+            val badgeCapsuleBorder = if (usePinkTheme) Color(0x4AF472B6) else Color(0x4A60A5FA)
+            val badgeDiscColor = if (usePinkTheme) Color(0xFFEC4899) else Color(0xFF3B92F6)
+
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 7.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (isChannel && variant == DiscoveryCardVariant.POPULAR) {
-                    Surface(
-                        color = Color(0xFF2563EB).copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "Channel",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                    }
-                } else {
+                Surface(
+                    color = badgeCapsuleColor,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.5.dp, badgeCapsuleBorder)
+                ) {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.padding(start = 2.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        MiniEqualizerBadge()
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(badgeDiscColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (badgeIcon != null) {
+                                Icon(
+                                    imageVector = badgeIcon,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            } else {
+                                MiniEqualizerBars()
+                            }
+                        }
                         Text(
-                            text = roomLabel,
+                            text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -289,25 +340,31 @@ fun LiveStreamCard(
                     }
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                Surface(
+                    color = Color(0x7A0E121E),
+                    shape = RoundedCornerShape(999.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.95f),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = formatCompactCount(viewerCount),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.94f),
+                            modifier = Modifier.size(11.dp)
                         )
-                    )
+                        Text(
+                            text = formatCompactCount(viewerCount),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = Color.White,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                    }
                 }
             }
 
@@ -317,7 +374,7 @@ fun LiveStreamCard(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
@@ -361,11 +418,7 @@ fun LiveStreamCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFF2DD4BF), Color(0xFF0EA5E9))
-                                )
-                            )
+                            .background(HirayaSkyBlue.copy(alpha = 0.90f))
                             .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
@@ -379,152 +432,59 @@ fun LiveStreamCard(
                     }
                 }
             } else {
+                val isPrivate = room.accessMode.equals("private", true) || room.isRestricted
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 9.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (showRankBadge || showTrendingPill || showRisingPill || isInPk || showCategoryPill) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                    if (isPrivate || showTrendingPill || showRisingPill || showCategoryPill) {
+                        val pillIcon = when {
+                            isPrivate -> Icons.Rounded.WorkspacePremium
+                            showTrendingPill -> Icons.Rounded.TrendingUp
+                            showRisingPill -> Icons.Rounded.Favorite
+                            normCategory == "gaming" -> Icons.Rounded.SportsEsports
+                            normCategory == "music" -> Icons.Rounded.MusicNote
+                            else -> Icons.Rounded.Favorite
+                        }
+                        val pillTint = when {
+                            isPrivate -> HirayaChampagneGold
+                            showRisingPill -> HirayaSkyBlue
+                            else -> HirayaPink
+                        }
+                        val pillText = when {
+                            isPrivate -> "Private party"
+                            showTrendingPill -> "Trending"
+                            showRisingPill -> "Rising"
+                            rawCategory.equals("Music", true) -> "Singing"
+                            else -> rawCategory
+                        }
+                        Surface(
+                            color = Color(0x8F121624),
+                            shape = RoundedCornerShape(999.dp)
                         ) {
-                            if (showTrendingPill) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFFE11D48).copy(alpha = 0.92f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.TrendingUp,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                        Text(
-                                            text = "Trending",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color.White,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        )
-                                    }
-                                }
-                            } else if (showRisingPill) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(HirayaCyan.copy(alpha = 0.88f))
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Rising",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = HirayaVoid,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    )
-                                }
-                            }
-                            if (showRankBadge && rankNumber != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color(0xFFFDE047), Color(0xFFF59E0B))
-                                            )
-                                        )
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Top $rankNumber",
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = HirayaVoid,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    )
-                                }
-                            }
-                            if (isInPk) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(HirayaViolet)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Bolt,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                        Text(
-                                            text = "PK",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color.White,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                            if (showCategoryPill) {
-                                val catIcon = if (normCategory == "gaming") {
-                                    Icons.Rounded.SportsEsports
-                                } else {
-                                    Icons.Rounded.MusicNote
-                                }
-                                val catLabel = if (rawCategory.equals("Music", true)) {
-                                    "Singing"
-                                } else {
-                                    rawCategory
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(HirayaMagenta, Color(0xFFE11D48))
-                                            )
-                                        )
-                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = catIcon,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(10.dp)
-                                        )
-                                        Text(
-                                            text = catLabel,
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = Color.White,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        )
-                                    }
-                                }
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = pillIcon,
+                                    contentDescription = null,
+                                    tint = pillTint,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = pillText,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = Color.White.copy(alpha = 0.94f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -546,41 +506,33 @@ fun LiveStreamCard(
 }
 
 @Composable
-private fun MiniEqualizerBadge() {
-    Box(
-        modifier = Modifier
-            .size(18.dp)
-            .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.40f)),
-        contentAlignment = Alignment.BottomCenter
+private fun MiniEqualizerBars() {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(1.5.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.height(10.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            Box(
-                Modifier
-                    .width(2.dp)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(HirayaCyan)
-            )
-            Box(
-                Modifier
-                    .width(2.dp)
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(Color(0xFF2DD4BF))
-            )
-            Box(
-                Modifier
-                    .width(2.dp)
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(99.dp))
-                    .background(HirayaCyan)
-            )
-        }
+        Box(
+            Modifier
+                .width(1.8.dp)
+                .height(5.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White)
+        )
+        Box(
+            Modifier
+                .width(1.8.dp)
+                .height(9.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White)
+        )
+        Box(
+            Modifier
+                .width(1.8.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(99.dp))
+                .background(Color.White)
+        )
     }
 }
 
@@ -598,16 +550,15 @@ fun VoiceRoomCard(
             .clickable(onClick = onClick)
             .testTag("party_room_${room.id}"),
         color = HirayaSurface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-        shadowElevation = 6.dp
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, HirayaBorder)
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Left circular avatar with gold ring, top crown, and seat count badge
+            // Left circular avatar with subtle champagne gold ring and seat badge
             Box(
                 modifier = Modifier.size(56.dp),
                 contentAlignment = Alignment.Center
@@ -616,7 +567,7 @@ fun VoiceRoomCard(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .border(2.dp, Color(0xFFF59E0B), CircleShape)
+                        .border(1.5.dp, HirayaChampagneGold, CircleShape)
                         .background(HirayaVoid),
                     contentAlignment = Alignment.Center
                 ) {
@@ -630,7 +581,7 @@ fun VoiceRoomCard(
                 Icon(
                     imageVector = Icons.Rounded.WorkspacePremium,
                     contentDescription = null,
-                    tint = Color(0xFFF59E0B),
+                    tint = HirayaChampagneGold,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .offset(y = (-2).dp)
@@ -641,7 +592,7 @@ fun VoiceRoomCard(
                         .align(Alignment.BottomEnd)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta)))
+                        .background(if (isGoldVariant) HirayaSkyBlue else HirayaPink)
                         .border(1.5.dp, HirayaSurface, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -650,7 +601,7 @@ fun VoiceRoomCard(
                         style = MaterialTheme.typography.labelSmall.copy(
                             color = Color.White,
                             fontSize = 9.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.Bold
                         )
                     )
                 }
@@ -677,7 +628,7 @@ fun VoiceRoomCard(
                     Icon(
                         imageVector = if (isGoldVariant) Icons.Rounded.GraphicEq else Icons.Rounded.WorkspacePremium,
                         contentDescription = null,
-                        tint = if (isGoldVariant) HirayaVioletSoft else HirayaGold,
+                        tint = if (isGoldVariant) HirayaSkyBlue else HirayaChampagneGold,
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -704,15 +655,15 @@ fun VoiceRoomCard(
                         Icon(
                             imageVector = Icons.Rounded.Group,
                             contentDescription = null,
-                            tint = HirayaVioletSoft,
+                            tint = HirayaTextSecondary,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = "${room.maxSeats} seats",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = HirayaVioletSoft,
+                                color = HirayaTextSecondary,
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Medium
                             )
                         )
                     }
@@ -720,15 +671,12 @@ fun VoiceRoomCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(
-                                if (isGoldVariant) {
-                                    Brush.horizontalGradient(
-                                        listOf(Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706))
-                                    )
-                                } else {
-                                    Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
-                                }
+                                Brush.horizontalGradient(
+                                    if (isGoldVariant) listOf(HirayaPink, HirayaSkyBlue)
+                                    else listOf(HirayaSkyBlue, HirayaPink)
+                                )
                             )
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 11.dp, vertical = 4.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -737,15 +685,15 @@ fun VoiceRoomCard(
                             Text(
                                 text = "Join Room",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (isGoldVariant) HirayaVoid else Color.White,
+                                    color = Color.White,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold
                                 )
                             )
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = if (isGoldVariant) HirayaVoid else Color.White,
+                                tint = Color.White,
                                 modifier = Modifier.size(11.dp)
                             )
                         }

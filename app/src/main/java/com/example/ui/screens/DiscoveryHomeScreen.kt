@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,16 +33,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
-import androidx.compose.material.icons.rounded.PhotoCamera
-import androidx.compose.material.icons.rounded.PlayCircleFilled
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +60,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.R
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
 import com.example.core.PermissionUtils
@@ -87,21 +88,25 @@ import com.example.data.model.UserAccount
 import com.example.ui.components.CountryFlagBadge
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.ExploreCountryOption
-import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaExploreCountries
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.LiveStreamCard
 import com.example.ui.components.formatCompactCount
+import com.example.ui.theme.HirayaBorder
+import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
-import com.example.ui.theme.HirayaGold
-import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaFeaturedNavBackground
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaSkyBlue
+import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
+import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -196,11 +201,15 @@ fun DiscoveryHomeScreen(
     }
 
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(HirayaVoid)
+        modifier = Modifier.fillMaxSize()
     ) {
-        HirayaAppBackdrop()
+        Image(
+            painter = painterResource(id = R.drawable.img_discover_bg),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.TopCenter,
+            modifier = Modifier.fillMaxSize()
+        )
         Column(modifier = Modifier.fillMaxSize()) {
             if (showInlineTabs) {
                 ScrollableTabRow(
@@ -222,7 +231,7 @@ fun DiscoveryHomeScreen(
                                     text = tab.label,
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) HirayaGold else HirayaTextSecondary
+                                        color = if (selected) HirayaPink else HirayaTextSecondary
                                     )
                                 )
                             }
@@ -273,6 +282,15 @@ fun DiscoveryHomeScreen(
                             onOpenLiveSetup = onOpenLiveSetup
                         )
 
+                        DiscoveryTab.PK -> PkDiscoveryPage(
+                            pkRooms = sortedRooms.filter {
+                                it.pkBattleId.isNotBlank() || it.category.equals("PK", true)
+                            },
+                            memberByUid = memberByUid,
+                            onEnterRoom = onEnterRoom,
+                            onOpenLiveSetup = onOpenLiveSetup
+                        )
+
                         DiscoveryTab.EXPLORE -> ExploreDiscoveryPage(
                             selectedCountry = selectedCountry,
                             selectedCity = selectedCity,
@@ -304,54 +322,36 @@ fun DiscoveryHomeScreen(
             }
         }
 
-        // Single Floating Go Live Camera CTA (hidden during Featured immersive mode)
+        // Circular Pastel Pink-to-Sky-Blue Floating Go Live CTA (matches mockup bottom-right circle)
         if (activeTab != DiscoveryTab.FEATURED) {
-            Surface(
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 14.dp, bottom = 14.dp)
-                    .clickable(onClick = onOpenLiveSetup)
-                    .testTag("go_live_fab"),
-                shape = RoundedCornerShape(999.dp),
-                color = Color.Transparent,
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.60f)),
-                shadowElevation = 10.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(HirayaViolet, HirayaMagenta, Color(0xFFF59E0B))
-                            )
-                        )
-                        .padding(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.22f))
-                            .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PhotoCamera,
-                            contentDescription = "Go Live",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Text(
-                        text = "Go Live",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.5.sp
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFF7CB9FF), Color(0xFFBAACFF), Color(0xFFFF86C2))
                         )
                     )
-                }
+                    .padding(2.5.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFFF6CBE5), Color(0xFFCBD9FF), Color(0xFF8EC2FF))
+                        )
+                    )
+                    .clickable(onClick = onOpenLiveSetup)
+                    .testTag("go_live_fab"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CardGiftcard,
+                    contentDescription = "Go Live",
+                    tint = Color(0xFFD93F8E),
+                    modifier = Modifier.size(25.dp)
+                )
             }
         }
     }
@@ -368,95 +368,48 @@ private fun PopularDiscoveryPage(
     onOpenEvents: () -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
-    val bannerKeys = remember {
-        listOf(
-            "drawable://hiraya_hero_banner_1",
-            "drawable://hiraya_hero_banner_2",
-            "drawable://hiraya_hero_banner_3",
-            "drawable://hiraya_hero_banner_4"
-        )
-    }
-    val bannerPager = rememberPagerState(pageCount = { bannerKeys.size })
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(4800L)
-            val next = (bannerPager.currentPage + 1) % bannerKeys.size
-            bannerPager.animateScrollToPage(next)
-        }
-    }
-
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
         val rows = remember(liveRooms, gridCols) { liveRooms.chunked(gridCols) }
+        val topRows = remember(rows) { rows.take(3) }
+        val remainingRows = remember(rows) { if (rows.size > 3) rows.drop(3) else emptyList() }
 
         LazyColumn(
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Clean Auto-Sliding Hero Banner Ribbon (no overlay text)
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(94.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpenEvents)
-                ) {
-                    HorizontalPager(state = bannerPager, modifier = Modifier.fillMaxSize()) { idx ->
-                        HirayaImage(
-                            urlOrKey = bannerKeys[idx],
-                            contentDescription = "HIRAYA Spotlight Banner ${idx + 1}",
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    // Tiny Center Bottom Slide Indicator Dots
+            // Optional active category filter pill (appears only when user filters from Featured menu)
+            if (activeCategory != DiscoveryCategory.ALL) {
+                item {
                     Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        bannerKeys.indices.forEach { idx ->
-                            val selected = bannerPager.currentPage == idx
-                            Box(
-                                modifier = Modifier
-                                    .height(5.dp)
-                                    .width(if (selected) 14.dp else 5.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) Color.White else Color.White.copy(alpha = 0.45f))
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Category Filter Pills
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    items(DiscoveryCategory.entries) { cat ->
-                        val selected = cat == activeCategory
                         Surface(
-                            modifier = Modifier
-                                .height(32.dp)
-                                .clickable { onSelectCategory(cat) }
-                                .testTag("category_chip_${cat.name.lowercase()}"),
-                            color = if (selected) Color.White else HirayaSurface,
+                            color = HirayaSurface,
                             shape = RoundedCornerShape(999.dp),
-                            border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
+                            border = BorderStroke(0.75.dp, HirayaPink.copy(alpha = 0.55f)),
+                            modifier = Modifier.clickable { onSelectCategory(DiscoveryCategory.ALL) }
                         ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = 14.dp),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = if (cat == DiscoveryCategory.PK) "\u2694 PK" else cat.label,
+                                    text = "Category: ${activeCategory.label}",
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        color = if (selected) HirayaVoid else HirayaTextSecondary,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 12.sp
+                                        color = HirayaPinkSoft,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp
                                     )
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Clear category filter",
+                                    tint = HirayaPinkSoft,
+                                    modifier = Modifier.size(13.dp)
                                 )
                             }
                         }
@@ -464,7 +417,7 @@ private fun PopularDiscoveryPage(
                 }
             }
 
-            // Rank-Ordered Live Streams Grid
+            // Rank-Ordered Live Streams Grid (thumbnails lead immediately)
             if (liveRooms.isEmpty()) {
                 item {
                     EmptyLiveRoomsCard(
@@ -474,7 +427,7 @@ private fun PopularDiscoveryPage(
                     )
                 }
             } else {
-                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                items(topRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -490,6 +443,145 @@ private fun PopularDiscoveryPage(
                                 hostCountry = hostProfile?.country.orEmpty(),
                                 isTrending = rec?.isTrending == true,
                                 reasonTag = rec?.reasonTag.orEmpty(),
+                                onClick = { onEnterRoom(room) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(gridCols - rowRooms.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Sleek Soft-Pink-to-Sky-Blue Real-time Hot List entry strip
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.50f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        Color(0xFFF6A5CE),
+                                        Color(0xFFB3C7FA),
+                                        Color(0xFF5FA8FA)
+                                    )
+                                )
+                            )
+                            .clickable(onClick = onOpenEvents)
+                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                            .testTag("realtime_hot_list_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Real-time",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = HirayaVoid,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 15.sp
+                                    )
+                                )
+                                Text(
+                                    text = "Hot List",
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        color = HirayaVoid,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 13.5.sp,
+                                        lineHeight = 15.sp
+                                    )
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = "Open Hot List",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (remainingRows.isNotEmpty()) {
+                items(remainingRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowRooms.forEach { room ->
+                            val hostProfile = memberByUid[room.hostUid]
+                            val rec = recommendationByRoomId[room.id]
+                            LiveStreamCard(
+                                room = room,
+                                variant = DiscoveryCardVariant.POPULAR,
+                                rankNumber = rec?.rankPosition?.takeIf { it in 1..3 && rec.popularityScore > 0 },
+                                hostCity = hostProfile?.city.orEmpty(),
+                                hostCountry = hostProfile?.country.orEmpty(),
+                                isTrending = rec?.isTrending == true,
+                                reasonTag = rec?.reasonTag.orEmpty(),
+                                onClick = { onEnterRoom(room) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(gridCols - rowRooms.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PkDiscoveryPage(
+    pkRooms: List<LiveRoom>,
+    memberByUid: Map<String, MemberDirectoryProfile>,
+    onEnterRoom: (LiveRoom) -> Unit,
+    onOpenLiveSetup: () -> Unit
+) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+        val rows = remember(pkRooms, gridCols) { pkRooms.chunked(gridCols) }
+
+        LazyColumn(
+            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 92.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (pkRooms.isEmpty()) {
+                item {
+                    EmptyLiveRoomsCard(
+                        message = "No live PK battles active right now.",
+                        ctaLabel = "Start a PK LIVE",
+                        onOpenLiveSetup = onOpenLiveSetup
+                    )
+                }
+            } else {
+                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowRooms.forEach { room ->
+                            val hostProfile = memberByUid[room.hostUid]
+                            LiveStreamCard(
+                                room = room,
+                                variant = DiscoveryCardVariant.POPULAR,
+                                hostCity = hostProfile?.city.orEmpty(),
+                                hostCountry = hostProfile?.country.orEmpty(),
                                 onClick = { onEnterRoom(room) },
                                 modifier = Modifier.weight(1f)
                             )
@@ -566,7 +658,7 @@ private fun FeaturedSwipePage(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E0D16))
+            .background(HirayaFeaturedNavBackground)
     ) {
         if (rooms.isEmpty()) {
             Box(
@@ -687,7 +779,7 @@ private fun FeaturedSwipePage(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Surface(
-                                    color = Color(0xFFF59E0B),
+                                    color = HirayaChampagneGold,
                                     shape = RoundedCornerShape(4.dp)
                                 ) {
                                     Text(
@@ -997,14 +1089,14 @@ private fun ExploreDiscoveryPage(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaGold,
+                                        color = HirayaChampagneGold,
                                         fontWeight = FontWeight.Bold
                                     )
                                 )
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Clear country filter",
-                                    tint = HirayaGold,
+                                    tint = HirayaChampagneGold,
                                     modifier = Modifier.size(12.dp)
                                 )
                             }
@@ -1139,7 +1231,7 @@ private fun CountryFlagGridRow(
                         .then(
                             if (selected) {
                                 Modifier
-                                    .border(2.dp, HirayaGold, RoundedCornerShape(7.dp))
+                                    .border(2.dp, HirayaPink, RoundedCornerShape(7.dp))
                                     .padding(2.dp)
                             } else {
                                 Modifier
@@ -1154,7 +1246,7 @@ private fun CountryFlagGridRow(
                 Text(
                     text = country.label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (selected) HirayaGold else Color.White.copy(alpha = 0.85f),
+                        color = if (selected) HirayaPink else Color.White.copy(alpha = 0.85f),
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 11.sp
                     ),
@@ -1363,9 +1455,9 @@ private fun NearbyDiscoveryPage(
 
                 if (!hasLocationPermission || !locationServicesOn || locationErrorKind == LocationErrorKind.SERVICES_DISABLED) {
                     Surface(
-                        color = Color(0xFF1D1833),
+                        color = HirayaSurface,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1431,7 +1523,7 @@ private fun NearbyDiscoveryPage(
                                         onSelectCity(c)
                                         cityPickerOpen = false
                                     },
-                                color = if (selected) HirayaGold else Color(0xFF282438),
+                                color = if (selected) HirayaPink else HirayaSurfaceElevated,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Box(
@@ -1441,7 +1533,7 @@ private fun NearbyDiscoveryPage(
                                     Text(
                                         text = c,
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            color = if (selected) HirayaVoid else Color.White,
+                                            color = if (selected) Color.White else HirayaTextPrimary,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
                                     )
@@ -1463,9 +1555,9 @@ private fun NearbyDiscoveryPage(
                     )
                     if (liveRooms.isNotEmpty()) {
                         Surface(
-                            color = Color(0xFF1F1936),
+                            color = HirayaSurface,
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.35f)),
+                            border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.35f)),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { showAllWhenLocalEmpty = true }
@@ -1541,9 +1633,9 @@ fun EmptyLiveRoomsCard(
     ctaLabel: String = "Go Live Now"
 ) {
     Surface(
-        color = Color(0xFF1C182B),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        color = HirayaSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.75.dp, HirayaBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1564,7 +1656,7 @@ fun EmptyLiveRoomsCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta)))
+                    .background(Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep)))
                     .clickable(onClick = onOpenLiveSetup)
                     .heightIn(min = 40.dp)
                     .padding(horizontal = 20.dp, vertical = 9.dp)

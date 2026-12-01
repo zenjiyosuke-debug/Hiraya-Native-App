@@ -523,6 +523,7 @@
         "pkBattleId": { "type": "string", "maxLength": 128 },
         "diamondScore": { "type": "integer" },
         "heat_score": { "type": "integer" },
+        "lastGiftTxId": { "type": "string", "maxLength": 128 },
         "heartCount": { "type": "integer" },
         "peakViewers": { "type": "integer" },
         "adminIds": {

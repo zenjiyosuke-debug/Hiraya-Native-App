@@ -6,18 +6,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val HirayaDarkColorScheme = darkColorScheme(
-    primary = HirayaViolet,
+    primary = HirayaPink,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF2B2444),
-    onPrimaryContainer = HirayaVioletSoft,
-    secondary = HirayaGold,
-    onSecondary = Color(0xFF161423),
-    secondaryContainer = Color(0xFF382912),
-    onSecondaryContainer = HirayaGoldLight,
-    tertiary = HirayaMagenta,
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFF4B1535),
-    onTertiaryContainer = Color(0xFFFBCFE8),
+    primaryContainer = Color(0xFF2D2540),
+    onPrimaryContainer = HirayaPinkSoft,
+    secondary = HirayaSkyBlue,
+    onSecondary = Color(0xFF0E1422),
+    secondaryContainer = Color(0xFF1F2D45),
+    onSecondaryContainer = Color(0xFFBFDBFE),
+    tertiary = HirayaChampagneGold,
+    onTertiary = Color(0xFF19140A),
+    tertiaryContainer = Color(0xFF332B1D),
+    onTertiaryContainer = HirayaGoldPale,
     background = HirayaVoid,
     onBackground = HirayaTextPrimary,
     surface = HirayaSurface,
@@ -25,7 +25,7 @@ private val HirayaDarkColorScheme = darkColorScheme(
     surfaceVariant = HirayaSurfaceElevated,
     onSurfaceVariant = HirayaTextSecondary,
     outline = HirayaBorder,
-    outlineVariant = Color(0xFF29243D),
+    outlineVariant = Color(0xFF252B42),
     error = HirayaCrimson,
     onError = Color.White
 )

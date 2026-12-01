@@ -147,6 +147,8 @@ import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaSkyBlue
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextPrimary
@@ -603,12 +605,12 @@ internal fun LiveStickersBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = HirayaViolet.copy(alpha = 0.25f),
+                        color = HirayaSkyBlue.copy(alpha = 0.20f),
                         shape = CircleShape,
                         modifier = Modifier.size(30.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = Color(0xFFC084FC), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = HirayaPink, modifier = Modifier.size(15.dp))
                         }
                     }
                     Column {
@@ -638,7 +640,7 @@ internal fun LiveStickersBottomSheet(
                             text = label,
                             fontSize = 12.sp,
                             fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            color = if (active) Color(0xFFC084FC) else HirayaTextMuted
+                            color = if (active) HirayaPink else HirayaTextMuted
                         )
                         Spacer(Modifier.height(4.dp))
                         Box(
@@ -646,7 +648,7 @@ internal fun LiveStickersBottomSheet(
                                 .width(24.dp)
                                 .height(2.5.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) Color(0xFFC084FC) else Color.Transparent)
+                                .background(if (active) HirayaPink else Color.Transparent)
                         )
                     }
                 }

@@ -117,11 +117,11 @@ import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
 import kotlinx.coroutines.delay
 
-private val MediaVoid = Color(0xFF160F26)
-private val MediaCardSurface = Color(0xFF211738)
-private val MediaChipSurface = Color(0xFF2B1F47)
-private val MediaNavPillBg = Color(0xFF211738)
-private val MediaLeaveBg = Color(0xFF24193E)
+private val MediaVoid = Color(0xFF171B2B)
+private val MediaCardSurface = Color(0xFF1F2437)
+private val MediaChipSurface = Color(0xFF262C42)
+private val MediaNavPillBg = Color(0xFF1F2437)
+private val MediaLeaveBg = Color(0xFF1D2235)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

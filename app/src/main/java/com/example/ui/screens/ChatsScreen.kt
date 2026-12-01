@@ -92,6 +92,10 @@ import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaSkyBlue
+import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextMuted
@@ -421,11 +425,11 @@ private fun GroupChatPanel(
                 val isMine = msg.senderUid == account.uid
                 val canDelete = !msg.isDeleted && (isMine || account.roleEnum.isAdminRole)
                 Surface(
-                    color = if (isMine) Color(0xFF281948) else HirayaSurface,
+                    color = if (isMine) HirayaSurfaceElevated else HirayaSurface,
                     shape = RoundedCornerShape(16.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isMine) HirayaViolet.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f)
+                        if (isMine) HirayaSkyBlue.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
                     ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -568,9 +572,9 @@ private fun GroupChatPanel(
                     singleLine = true,
                     shape = RoundedCornerShape(999.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF2B1F47),
+                        focusedContainerColor = HirayaSurfaceElevated,
                         unfocusedContainerColor = HirayaInnerPanel,
-                        focusedBorderColor = HirayaViolet,
+                        focusedBorderColor = HirayaPink,
                         unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
                         focusedTextColor = HirayaTextPrimary,
                         unfocusedTextColor = HirayaTextPrimary
@@ -592,7 +596,7 @@ private fun GroupChatPanel(
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(
-                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                            Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep))
                         )
                         .testTag("group_chat_send_button")
                 ) {
@@ -699,11 +703,11 @@ private fun DirectMessagesPanel(
                         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start
                     ) {
                         Surface(
-                            color = if (mine) Color(0xFF331D58) else HirayaSurface,
+                            color = if (mine) HirayaSurfaceElevated else HirayaSurface,
                             shape = RoundedCornerShape(16.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (mine) HirayaViolet.copy(0.6f) else Color.White.copy(alpha = 0.08f)
+                                if (mine) HirayaSkyBlue.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
                             )
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -804,9 +808,9 @@ private fun DirectMessagesPanel(
                         singleLine = true,
                         shape = RoundedCornerShape(999.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color(0xFF2B1F47),
+                            focusedContainerColor = HirayaSurfaceElevated,
                             unfocusedContainerColor = HirayaInnerPanel,
-                            focusedBorderColor = HirayaViolet,
+                            focusedBorderColor = HirayaPink,
                             unfocusedBorderColor = Color.White.copy(alpha = 0.10f),
                             focusedTextColor = HirayaTextPrimary,
                             unfocusedTextColor = HirayaTextPrimary
@@ -826,7 +830,7 @@ private fun DirectMessagesPanel(
                         modifier = Modifier
                             .size(48.dp)
                             .clip(CircleShape)
-                            .background(Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta)))
+                            .background(Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep)))
                             .testTag("dm_send_button")
                     ) {
                         if (isBusy) {
@@ -1051,11 +1055,11 @@ private fun DirectMessagesPanel(
                 item {
                     Surface(
                         onClick = onOpenGroupChat,
-                        color = Color(0xFF281948),
+                        color = HirayaSurfaceElevated,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             1.dp,
-                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                            Brush.horizontalGradient(listOf(HirayaPink, HirayaSkyBlue))
                         ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1069,7 +1073,7 @@ private fun DirectMessagesPanel(
                                     .size(42.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta, HirayaGold))
+                                        Brush.linearGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep))
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {

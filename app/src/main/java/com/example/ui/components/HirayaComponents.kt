@@ -92,6 +92,7 @@ import com.example.data.model.GlobalRankEntry
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserInventoryItem
 import com.example.data.model.VirtualGiftItem
+import androidx.compose.ui.graphics.StrokeJoin
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
@@ -105,6 +106,9 @@ import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveRed
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaSkyBlue
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaSurfaceElevated
 import com.example.ui.theme.HirayaTextMuted
@@ -126,24 +130,26 @@ fun HirayaAppBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(HirayaVoid)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to HirayaVoid,
+                    0.45f to Color(0xFF191E30),
+                    1.0f to HirayaObsidian
+                )
+            )
     ) {
-        Image(
-            painter = painterResource(id = com.example.R.drawable.hiraya_home_bg),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            HirayaVoid.copy(alpha = scrimTopAlpha),
-                            HirayaObsidian.copy(alpha = ((scrimTopAlpha + scrimBottomAlpha) / 2f).coerceIn(0f, 1f)),
-                            HirayaVoid.copy(alpha = scrimBottomAlpha)
-                        )
+                    Brush.radialGradient(
+                        colors = listOf(
+                            HirayaPink.copy(alpha = 0.055f),
+                            HirayaSkyBlue.copy(alpha = 0.03f),
+                            Color.Transparent
+                        ),
+                        center = Offset(780f, 120f),
+                        radius = 720f
                     )
                 )
         )
@@ -204,7 +210,7 @@ fun HirayaImage(
         else -> {
             Box(
                 modifier = modifier.background(
-                    Brush.linearGradient(listOf(Color(0xFF261C42), HirayaVoid))
+                    Brush.linearGradient(listOf(HirayaSurface, HirayaVoid))
                 )
             )
         }
@@ -225,9 +231,9 @@ fun HirayaAvatar(
     val roleEnum = CommunityRole.fromString(role)
     val ringBrush = when (roleEnum) {
         CommunityRole.OWNER, CommunityRole.HEAD_FOUNDER ->
-            Brush.linearGradient(listOf(HirayaGold, HirayaMagenta, HirayaGold))
+            Brush.linearGradient(listOf(HirayaChampagneGold, HirayaPink, HirayaChampagneGold))
         CommunityRole.FOUNDER, CommunityRole.MANAGER ->
-            Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta))
+            Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
         else -> Brush.linearGradient(listOf(HirayaBorder, HirayaSurfaceElevated))
     }
 
@@ -286,58 +292,153 @@ fun HirayaLogoWordmark(
     fontSizeSp: Int = 22,
     vibrantCompact: Boolean = false
 ) {
-    if (vibrantCompact) {
-        Text(
-            text = "Hiraya",
-            modifier = modifier.padding(end = 2.dp),
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontFamily = PlayfairDisplayFamily,
-                fontStyle = FontStyle.Italic,
-                fontWeight = FontWeight.Black,
-                fontSize = (fontSizeSp + 4).sp,
-                letterSpacing = 0.2.sp,
-                brush = Brush.horizontalGradient(
-                    listOf(HirayaVioletBright, HirayaMagenta, Color(0xFFFB7185))
+    val crownSize = if (vibrantCompact) (fontSizeSp + 10).dp else (fontSizeSp + 13).dp
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (vibrantCompact) 6.dp else 8.dp)
+    ) {
+        Canvas(modifier = Modifier.size(crownSize, crownSize * 0.84f)) {
+            val sx = size.width / 36f
+            val sy = size.height / 30f
+            val crownStrokeBrush = Brush.verticalGradient(
+                0.0f to Color(0xFF9CD4FF),
+                0.55f to Color(0xFFC5B8FA),
+                1.0f to HirayaPink
+            )
+            val crownPath = Path().apply {
+                moveTo(5f * sx, 10f * sy)
+                lineTo(11.5f * sx, 16.5f * sy)
+                lineTo(18f * sx, 6.2f * sy)
+                lineTo(24.5f * sx, 16.5f * sy)
+                lineTo(31f * sx, 10f * sy)
+                lineTo(27.5f * sx, 22.8f * sy)
+                lineTo(8.5f * sx, 22.8f * sy)
+                close()
+            }
+            val innerCrown = Path().apply {
+                moveTo(9.5f * sx, 14.2f * sy)
+                lineTo(13.8f * sx, 19.2f * sy)
+                lineTo(18f * sx, 11.4f * sy)
+                lineTo(22.2f * sx, 19.2f * sy)
+                lineTo(26.5f * sx, 14.2f * sy)
+            }
+            drawPath(
+                path = crownPath,
+                brush = Brush.verticalGradient(
+                    listOf(Color(0xFF8EC5FC).copy(alpha = 0.22f), HirayaPink.copy(alpha = 0.30f))
                 )
             )
-        )
-    } else {
-        Row(
-            modifier = modifier,
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size((fontSizeSp + 6).dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta, HirayaGoldLight))
+            drawPath(
+                path = crownPath,
+                brush = crownStrokeBrush,
+                style = Stroke(width = 2.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = innerCrown,
+                brush = crownStrokeBrush,
+                style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawLine(
+                brush = Brush.horizontalGradient(listOf(HirayaPinkSoft, HirayaPink, Color(0xFF8EC5FC))),
+                start = Offset(8.5f * sx, 26.2f * sy),
+                end = Offset(27.5f * sx, 26.2f * sy),
+                strokeWidth = 2.0.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Crown tip jewels & 4-point mini sparkles
+            drawCircle(Color(0xFFB5E0FF), radius = 1.7f * sx, center = Offset(18f * sx, 5.2f * sy))
+            drawCircle(Color(0xFFB5E0FF), radius = 1.4f * sx, center = Offset(4.8f * sx, 9.2f * sy))
+            drawCircle(Color(0xFFB5E0FF), radius = 1.4f * sx, center = Offset(31.2f * sx, 9.2f * sy))
+            drawFourPointStar(
+                center = Offset(4.5f * sx, 4.8f * sy),
+                outerRadius = 2.4f * sx,
+                color = Color(0xFFFFE4F0)
+            )
+            drawFourPointStar(
+                center = Offset(24.5f * sx, 4.2f * sy),
+                outerRadius = 1.8f * sx,
+                color = Color(0xFFFFD8A8)
+            )
+        }
+        Box {
+            // Arching pink-to-gold swoosh ending in a crisp 4-point sparkle star & lower pink accent
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val w = size.width
+                val h = size.height
+                val topArc = Path().apply {
+                    moveTo(w * 0.04f, h * 0.14f)
+                    quadraticTo(w * 0.46f, -h * 0.24f, w * 0.85f, h * 0.04f)
+                }
+                drawPath(
+                    path = topArc,
+                    brush = Brush.horizontalGradient(
+                        0.0f to HirayaPink.copy(alpha = 0.0f),
+                        0.32f to HirayaPink,
+                        0.75f to Color(0xFFF5B67C),
+                        1.0f to HirayaChampagneGold
                     ),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size((fontSizeSp * 0.72f).dp)
+                    style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
+                )
+                drawFourPointStar(
+                    center = Offset(w * 0.87f, h * 0.05f),
+                    outerRadius = 4.5.dp.toPx(),
+                    color = Color(0xFFFFD67E)
+                )
+                val bottomArc = Path().apply {
+                    moveTo(-w * 0.04f, h * 0.94f)
+                    quadraticTo(w * 0.18f, h * 1.12f, w * 0.44f, h * 1.04f)
+                }
+                drawPath(
+                    path = bottomArc,
+                    brush = Brush.horizontalGradient(
+                        listOf(
+                            HirayaPink.copy(alpha = 0.72f),
+                            HirayaPinkSoft.copy(alpha = 0.12f)
+                        )
+                    ),
+                    style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
                 )
             }
             Text(
                 text = "HIRAYA",
+                modifier = Modifier.padding(top = 6.dp, bottom = 3.dp),
                 style = MaterialTheme.typography.titleLarge.copy(
-                    fontFamily = PlayfairDisplayFamily,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif,
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.Black,
                     fontSize = fontSizeSp.sp,
-                    letterSpacing = 1.5.sp,
+                    letterSpacing = 0.9.sp,
                     brush = Brush.horizontalGradient(
-                        listOf(Color(0xFFFFF7D6), HirayaChampagneGold, HirayaGoldDeep)
+                        0.0f to Color(0xFFF990C9),
+                        0.38f to Color(0xFFE79CE8),
+                        0.72f to Color(0xFFA4B8FB),
+                        1.0f to Color(0xFF72B5FF)
                     )
                 )
             )
         }
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFourPointStar(
+    center: Offset,
+    outerRadius: Float,
+    color: Color
+) {
+    val inner = outerRadius * 0.28f
+    val star = Path().apply {
+        moveTo(center.x, center.y - outerRadius)
+        lineTo(center.x + inner, center.y - inner)
+        lineTo(center.x + outerRadius, center.y)
+        lineTo(center.x + inner, center.y + inner)
+        lineTo(center.x, center.y + outerRadius)
+        lineTo(center.x - inner, center.y + inner)
+        lineTo(center.x - outerRadius, center.y)
+        lineTo(center.x - inner, center.y - inner)
+        close()
+    }
+    drawPath(path = star, color = color)
 }
 
 @Composable
@@ -349,16 +450,16 @@ fun RoleBadge(
     val fg: Color
     when (role.lowercase()) {
         "owner", "head founder" -> {
-            bg = Color(0xFF3E2B10)
-            fg = HirayaGold
+            bg = Color(0xFF2E261B)
+            fg = HirayaChampagneGold
         }
         "founder", "manager", "head admin", "admin" -> {
-            bg = Color(0xFF331B5C)
-            fg = HirayaVioletSoft
+            bg = Color(0xFF1F2B42)
+            fg = HirayaSkyBlue
         }
         "editor", "bigo host", "official host" -> {
-            bg = Color(0xFF471530)
-            fg = Color(0xFFFF9CC2)
+            bg = Color(0xFF361F33)
+            fg = HirayaPinkSoft
         }
         else -> {
             bg = HirayaSurfaceHighlightFallback
@@ -385,7 +486,7 @@ fun RoleBadge(
     }
 }
 
-private val HirayaSurfaceHighlightFallback = Color(0xFF252036)
+private val HirayaSurfaceHighlightFallback = Color(0xFF262C42)
 
 @Composable
 fun LiveBadge(text: String = "LIVE", modifier: Modifier = Modifier) {
@@ -427,9 +528,9 @@ fun DiamondPill(
         modifier = modifier.then(
             if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
         ),
-        color = Color(0xFF20183A),
+        color = HirayaSurface,
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, HirayaBorder)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -439,7 +540,7 @@ fun DiamondPill(
             Icon(
                 imageVector = Icons.Rounded.Diamond,
                 contentDescription = "Diamonds",
-                tint = Color(0xFF6AE3FF),
+                tint = HirayaSkyBlue,
                 modifier = Modifier.size(14.dp)
             )
             Text(
@@ -458,9 +559,9 @@ fun DiamondPill(
 fun BeanPill(amount: Int, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        color = Color(0xFF2D2211),
+        color = Color(0xFF262119),
         shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f))
+        border = BorderStroke(1.dp, HirayaChampagneGold.copy(alpha = 0.40f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -472,7 +573,7 @@ fun BeanPill(amount: Int, modifier: Modifier = Modifier) {
                 text = "$amount Beans",
                 style = MaterialTheme.typography.labelMedium.copy(
                     fontFamily = JetBrainsMonoFamily,
-                    color = HirayaGold,
+                    color = HirayaChampagneGold,
                     fontWeight = FontWeight.Bold
                 )
             )
@@ -484,7 +585,7 @@ fun BeanPill(amount: Int, modifier: Modifier = Modifier) {
 fun NeonBorderCard(
     modifier: Modifier = Modifier,
     glowBrush: Brush = Brush.linearGradient(
-        listOf(HirayaViolet.copy(alpha = 0.55f), HirayaMagenta.copy(alpha = 0.35f), HirayaBorder)
+        listOf(HirayaBorder, HirayaSkyBlue.copy(alpha = 0.25f), HirayaBorder)
     ),
     containerColor: Color = HirayaSurface,
     onClick: (() -> Unit)? = null,
@@ -495,7 +596,7 @@ fun NeonBorderCard(
             if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
         ),
         color = containerColor,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, glowBrush)
     ) {
         Column(content = content)
@@ -595,7 +696,7 @@ fun HirayaGradientButton(
                 .fillMaxSize()
                 .background(
                     if (enabled) {
-                        Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                        Brush.horizontalGradient(listOf(HirayaPink, HirayaSkyBlue))
                     } else {
                         Brush.horizontalGradient(listOf(HirayaSurfaceElevated, HirayaSurfaceElevated))
                     }
@@ -772,9 +873,9 @@ fun GiftPickerSheet(
                         val (uid, name) = recipients[idx]
                         val selected = uid == selectedRecipientUid
                         Surface(
-                            color = if (selected) HirayaViolet else HirayaSurface,
+                            color = if (selected) HirayaPink else HirayaSurface,
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (selected) HirayaGold else HirayaBorder),
+                            border = BorderStroke(1.dp, if (selected) HirayaPinkSoft else HirayaBorder),
                             modifier = Modifier.clickable {
                                 selectedRecipientUid = uid
                                 onSelectRecipient?.invoke(uid)
@@ -861,11 +962,11 @@ fun GiftPickerSheet(
                         modifier = Modifier
                             .clickable { selectedGift = gift }
                             .testTag("gift_item_${gift.id}"),
-                        color = if (isSelected) Color(0xFF2B1C4A) else HirayaSurface,
+                        color = if (isSelected) Color(0xFF282E46) else HirayaSurface,
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) HirayaGold else HirayaBorder
+                            color = if (isSelected) HirayaPink else HirayaBorder
                         )
                     ) {
                         Column(
@@ -883,7 +984,7 @@ fun GiftPickerSheet(
                             )
                             Text(
                                 text = "${gift.diamonds} \uD83D\uDC8E",
-                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaGold)
+                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaChampagneGold)
                             )
                         }
                     }
@@ -901,9 +1002,9 @@ fun GiftPickerSheet(
                             .weight(1f)
                             .height(40.dp)
                             .clickable { quantity = q },
-                        color = if (quantity == q) HirayaViolet else HirayaSurface,
+                        color = if (quantity == q) HirayaPink else HirayaSurface,
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (quantity == q) HirayaVioletSoft else HirayaBorder)
+                        border = BorderStroke(1.dp, if (quantity == q) HirayaPinkSoft else HirayaBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
