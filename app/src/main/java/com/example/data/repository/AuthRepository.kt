@@ -121,6 +121,31 @@ class AuthRepository(
                     Log.w(DIAG_TAG, "[Stage 6] firestore.enableNetwork() warning for users/$uid: ${err.javaClass.name}: ${err.message}", err)
                 }
         }
+
+        var loadedFromServer = false
+        val rest = restClient
+
+        // Proactively verify server account via REST so fresh APK installs load saved accounts fast
+        // even if gRPC is still warming up or transiently unavailable.
+        val initialRestJob = if (rest != null) {
+            launch {
+                val res = rest.getDocument("users/$uid")
+                val doc = res.getOrNull()
+                if (doc != null && auth.currentUser?.uid == uid) {
+                    runCatching { mapUserData(uid, doc) }.onSuccess { account ->
+                        loadedFromServer = true
+                        Log.i(
+                            DIAG_TAG,
+                            "[Stage 6-REST] users/$uid loaded via REST -> Ready(username=${account.username})"
+                        )
+                        trySend(AccountStreamState.Ready(account))
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
         val docRef = firestore.collection("users").document(uid)
         val reg = docRef.addSnapshotListener { snap, error ->
             if (error != null) {
@@ -130,7 +155,35 @@ class AuthRepository(
                     error
                 )
                 val msg = FirestoreErrorHandler.handle(error, OperationType.GET, "users/$uid")
-                trySend(AccountStreamState.Error(msg))
+                if (rest != null) {
+                    launch {
+                        val restRes = rest.getDocument("users/$uid")
+                        val currentUser = auth.currentUser
+                        if (currentUser == null) {
+                            trySend(AccountStreamState.Unauthenticated)
+                            return@launch
+                        }
+                        if (restRes.isSuccess) {
+                            val restDoc = restRes.getOrNull()
+                            if (restDoc != null) {
+                                runCatching { mapUserData(uid, restDoc) }
+                                    .onSuccess { account ->
+                                        loadedFromServer = true
+                                        trySend(AccountStreamState.Ready(account))
+                                    }
+                                    .onFailure { parseErr ->
+                                        trySend(AccountStreamState.Error("Failed to read user profile: ${parseErr.message}"))
+                                    }
+                            } else {
+                                trySend(AccountStreamState.NeedsProfile(currentUser))
+                            }
+                        } else if (!loadedFromServer) {
+                            trySend(AccountStreamState.Error(restRes.exceptionOrNull()?.message ?: msg))
+                        }
+                    }
+                } else if (!loadedFromServer) {
+                    trySend(AccountStreamState.Error(msg))
+                }
                 return@addSnapshotListener
             }
             val currentUser = auth.currentUser
@@ -144,12 +197,37 @@ class AuthRepository(
                 return@addSnapshotListener
             }
             if (snap == null || !snap.exists()) {
+                if (snap?.metadata?.isFromCache == true && rest != null) {
+                    launch {
+                        val restRes = rest.getDocument("users/$uid")
+                        val latestUser = auth.currentUser ?: return@launch
+                        if (restRes.isSuccess) {
+                            val restDoc = restRes.getOrNull()
+                            if (restDoc != null) {
+                                runCatching { mapUserData(uid, restDoc) }.onSuccess { account ->
+                                    loadedFromServer = true
+                                    trySend(AccountStreamState.Ready(account))
+                                }
+                            } else if (!loadedFromServer) {
+                                Log.i(DIAG_TAG, "[Stage 6-REST] users/$uid confirmed missing on server -> emitting NeedsProfile(uid=${latestUser.uid})")
+                                trySend(AccountStreamState.NeedsProfile(latestUser))
+                            }
+                        }
+                    }
+                    return@addSnapshotListener
+                }
+                if (loadedFromServer && snap?.metadata?.isFromCache == true) {
+                    return@addSnapshotListener
+                }
                 Log.i(DIAG_TAG, "[Stage 6] users/$uid does not exist -> emitting NeedsProfile(uid=${currentUser.uid})")
                 trySend(AccountStreamState.NeedsProfile(currentUser))
                 return@addSnapshotListener
             }
             try {
                 val account = mapUserDoc(uid, snap)
+                if (!snap.metadata.isFromCache) {
+                    loadedFromServer = true
+                }
                 Log.i(
                     DIAG_TAG,
                     "[Stage 6] users/$uid loaded successfully -> emitting Ready(username=${account.username}, status=${account.accountStatus})"
@@ -164,7 +242,10 @@ class AuthRepository(
                 trySend(AccountStreamState.Error("Failed to read user profile (${e.javaClass.simpleName}): ${e.message}"))
             }
         }
-        awaitClose { reg.remove() }
+        awaitClose {
+            initialRestJob?.cancel()
+            reg.remove()
+        }
     }.catch { error ->
         Log.e(
             DIAG_TAG,
@@ -464,6 +545,24 @@ class AuthRepository(
             runCatching { firestore.enableNetwork().await() }
                 .onSuccess { Log.d(DIAG_TAG, "[Stage 7] firestore.enableNetwork() succeeded before registration") }
                 .onFailure { Log.w(DIAG_TAG, "[Stage 7] enableNetwork() warning before registration: ${it.javaClass.name}: ${it.message}", it) }
+
+            // If this UID already has a saved profile on the server, load and return it instead of creating a duplicate.
+            currentOp = OperationType.GET
+            currentStepPath = "users/$uid"
+            val existingServerUser = runCatching {
+                withTimeoutOrNull(3_500L) {
+                    firestore.collection("users").document(uid).get(Source.SERVER).await()
+                }
+            }.getOrNull()
+            if (existingServerUser != null && existingServerUser.exists()) {
+                Log.i(DIAG_TAG, "[Stage 7] Existing account found on server for users/$uid — restoring saved profile.")
+                return Result.success(mapUserDoc(uid, existingServerUser))
+            }
+            val existingRestUser = restClient?.getDocument("users/$uid")?.getOrNull()
+            if (existingRestUser != null) {
+                Log.i(DIAG_TAG, "[Stage 7-REST] Existing account found on server for users/$uid — restoring saved profile.")
+                return Result.success(mapUserData(uid, existingRestUser))
+            }
 
             currentOp = OperationType.GET
             currentStepPath = "usernames/$usernameLower"
@@ -892,7 +991,10 @@ class AuthRepository(
     }
 
     private fun mapUserDoc(uid: String, snap: DocumentSnapshot): UserAccount {
-        val data = snap.data.orEmpty()
+        return mapUserData(uid, snap.data.orEmpty())
+    }
+
+    private fun mapUserData(uid: String, data: Map<String, Any?>): UserAccount {
         val socialMap = data["socialLinks"] as? Map<*, *> ?: emptyMap<Any, Any>()
         val notifMap = data["notificationPrefs"] as? Map<*, *> ?: emptyMap<Any, Any>()
         val privMap = data["privacyPrefs"] as? Map<*, *> ?: emptyMap<Any, Any>()
