@@ -52,10 +52,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.domain.RoomDailyTaskEngine
 import com.example.data.model.Announcement
+import com.example.data.model.GlobalRankCategory
 import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
+import com.example.data.model.RankingAuditLog
+import com.example.data.model.RankingPeriodDoc
+import com.example.data.model.RankingRulesConfig
 import com.example.data.model.RoomDailyTaskConfig
 import com.example.data.model.RoomTaskAuditLog
 import com.example.ui.components.HirayaAppBackdrop
@@ -94,11 +98,14 @@ fun AdminDashboardScreen(
     roomTaskAuditLogs: List<RoomTaskAuditLog> = emptyList(),
     onSaveRoomTaskConfig: (RoomDailyTaskConfig, String) -> Unit = { _, _ -> },
     onToggleRoomTaskPunishment: (LiveRoom, String, Boolean, String) -> Unit = { _, _, _, _ -> },
-    onReverseRoomGiftContribution: (roomId: String, dateKey: String, targetUid: String, txId: String, beansToDeduct: Int, reason: String) -> Unit = { _, _, _, _, _, _ -> }
+    onReverseRoomGiftContribution: (roomId: String, dateKey: String, targetUid: String, txId: String, beansToDeduct: Int, reason: String) -> Unit = { _, _, _, _, _, _ -> },
+    rankingRulesConfig: RankingRulesConfig = RankingRulesConfig(),
+    activeRankingPeriods: List<RankingPeriodDoc> = emptyList(),
+    rankingAuditLogs: List<RankingAuditLog> = emptyList()
 ) {
     BackHandler(onBack = onBack)
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Members", "Live Rooms", "Moderation", "Announcements", "Room Tasks")
+    val tabs = listOf("Overview", "Members", "Live Rooms", "Moderation", "Announcements", "Room Tasks", "Rankings")
 
     var annTitle by remember { mutableStateOf("") }
     var annBody by remember { mutableStateOf("") }
@@ -168,7 +175,11 @@ fun AdminDashboardScreen(
                 Tab(
                     selected = tab == idx,
                     onClick = { tab = idx },
-                    modifier = if (idx == 5) Modifier.testTag("admin_tab_room_tasks") else Modifier,
+                    modifier = when (idx) {
+                        5 -> Modifier.testTag("admin_tab_room_tasks")
+                        6 -> Modifier.testTag("admin_tab_rankings")
+                        else -> Modifier
+                    },
                     text = {
                         Text(label, style = MaterialTheme.typography.labelLarge.copy(color = if (tab == idx) HirayaGold else HirayaTextSecondary))
                     }
@@ -338,7 +349,7 @@ fun AdminDashboardScreen(
                     }
                 }
 
-                else -> {
+                5 -> {
                     item {
                         NeonBorderCard {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -604,6 +615,106 @@ fun AdminDashboardScreen(
                                     Text(log.reason, style = MaterialTheme.typography.bodySmall)
                                     Text(
                                         text = "Actor: ${log.actorName.ifBlank { log.actorUid }} · ΔBeans ${log.deltaBeans} · ΔPts ${log.deltaPoints}",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    item {
+                        NeonBorderCard {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Global Ranking Governance (UTC)",
+                                    style = MaterialTheme.typography.titleMedium.copy(color = HirayaGold)
+                                )
+                                Text(
+                                    text = "Only 3 Global Categories: Room Rank, Popularity Rank, Rich Rank. No regional leaderboards and no score decay.",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
+                                )
+                                Text(
+                                    text = "Room Rank: Verified Beans earned inside each live room (UTC Daily / Weekly / Monthly · Independent of wallet withdrawals).",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaCyan)
+                                )
+                                Text(
+                                    text = "Popularity Rank: Host total verified Beans earned across valid gifts (UTC Daily / Weekly / Monthly · Powers Discover visibility).",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaEmerald)
+                                )
+                                Text(
+                                    text = "Rich Rank: Total Diamonds spent sending verified gifts · Discovery Fair Exposure: Rotation every ${rankingRulesConfig.discoveryWeights.fairExposureRotationMinutes}m · Fair rotation slot every ${rankingRulesConfig.discoveryWeights.explorationSlotInterval} cards (quota ${rankingRulesConfig.discoveryWeights.explorationSlotQuota})",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Text(
+                            text = "Active Server UTC Periods (${activeRankingPeriods.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(color = HirayaGold)
+                        )
+                    }
+                    if (activeRankingPeriods.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Using deterministic client-synced UTC period windows until server period documents are provisioned.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted)
+                            )
+                        }
+                    } else {
+                        items(activeRankingPeriods, key = { it.id }) { p ->
+                            Surface(color = HirayaSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, HirayaBorder)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${GlobalRankCategory.fromId(p.category).label} · ${p.period.uppercase()}",
+                                            style = MaterialTheme.typography.labelLarge.copy(color = Color.White, fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "Period Key: ${p.periodKey}",
+                                            style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                                        )
+                                    }
+                                    Text(
+                                        text = p.status.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall.copy(color = HirayaCyan, fontWeight = FontWeight.Bold)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Text(
+                            text = "Ranking Anti-Cheat & Adjustment Logs (${rankingAuditLogs.size})",
+                            style = MaterialTheme.typography.titleSmall.copy(color = HirayaCyan)
+                        )
+                    }
+                    if (rankingAuditLogs.isEmpty()) {
+                        item {
+                            Text(
+                                text = "No ranking anti-cheat or adjustment audit events logged yet.",
+                                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted)
+                            )
+                        }
+                    } else {
+                        items(rankingAuditLogs, key = { it.id }) { log ->
+                            Surface(color = HirayaSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, HirayaBorder)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "${log.action.uppercase()} · ${GlobalRankCategory.fromId(log.category).label} (${log.periodKey.ifBlank { "-" }})",
+                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold, fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(log.reason, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = "Target: ${log.targetId.ifBlank { "-" }} · ΔScore ${log.deltaScore} · Actor: ${log.actorName.ifBlank { log.actorUid }}",
                                         style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
                                     )
                                 }

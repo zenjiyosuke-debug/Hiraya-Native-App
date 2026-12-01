@@ -970,8 +970,21 @@ object DebugGuestPreviewData {
                 startsAtMs = prevDay.startsAtMs,
                 endsAtMs = prevDay.endsAtMs,
                 winners = roomWinners,
+                allEntries = roomWinners + com.example.data.model.RankingHistoryWinner(
+                    rank = 4,
+                    entryType = "room",
+                    uid = "debug_marco",
+                    username = "marco_gg",
+                    displayName = "MLBB Ranked Grind · Open Lobby",
+                    roomId = "debug_room_game_4",
+                    roomName = "MLBB Ranked Grind · Open Lobby",
+                    roomThumbnail = "drawable://hiraya_hero_banner_4",
+                    hostUid = "debug_marco",
+                    hostName = "Marco Santos",
+                    score = 485
+                ),
                 totalParticipants = 4,
-                totalScore = 2175,
+                totalScore = 2660,
                 finalizedAtIso = TimeUtils.nowIso()
             ),
             com.example.data.model.RankingSnapshot(
@@ -984,8 +997,21 @@ object DebugGuestPreviewData {
                 startsAtMs = prevWeek.startsAtMs,
                 endsAtMs = prevWeek.endsAtMs,
                 winners = roomWinners.map { it.copy(displayName = it.hostName) },
+                allEntries = (roomWinners + com.example.data.model.RankingHistoryWinner(
+                    rank = 4,
+                    entryType = "room",
+                    uid = "debug_marco",
+                    username = "marco_gg",
+                    displayName = "Marco Santos",
+                    roomId = "debug_room_game_4",
+                    roomName = "MLBB Ranked Grind · Open Lobby",
+                    roomThumbnail = "drawable://hiraya_hero_banner_4",
+                    hostUid = "debug_marco",
+                    hostName = "Marco Santos",
+                    score = 485
+                )).map { it.copy(displayName = it.hostName) },
                 totalParticipants = 4,
-                totalScore = 2175,
+                totalScore = 2660,
                 finalizedAtIso = TimeUtils.nowIso()
             ),
             com.example.data.model.RankingSnapshot(
@@ -998,9 +1024,30 @@ object DebugGuestPreviewData {
                 startsAtMs = prevMonth.startsAtMs,
                 endsAtMs = prevMonth.endsAtMs,
                 winners = richWinners,
+                allEntries = richWinners,
                 totalParticipants = 2,
                 totalScore = 3050,
                 finalizedAtIso = TimeUtils.nowIso()
+            )
+        )
+    }
+
+    fun sampleRankingBadges(): List<com.example.data.model.RankingBadge> {
+        val nowMs = System.currentTimeMillis()
+        val prevMonth = TimeUtils.previousUtcRankingWindow("monthly", nowMs)
+        return listOf(
+            com.example.data.model.RankingBadge(
+                id = "badge_rich_monthly_${prevMonth.periodKey}_$GUEST_UID",
+                uid = GUEST_UID,
+                badgeKey = "rich_champion_top1",
+                label = "Top 1 Global Rich Rank",
+                category = "rich",
+                period = "monthly",
+                periodKey = prevMonth.periodKey,
+                rank = 1,
+                isPermanent = false,
+                expiresAtMs = nowMs + 7 * 86_400_000L,
+                awardedAtIso = TimeUtils.nowIso()
             )
         )
     }

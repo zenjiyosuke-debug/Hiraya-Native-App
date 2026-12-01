@@ -15,21 +15,21 @@ import com.example.data.model.RankingScoreBreakdown
 import com.example.data.model.RankingSnapshot
 import com.example.data.model.RoomRankWeights
 import com.example.data.model.RoomTelemetrySnapshot
-import kotlin.math.ln
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 /**
- * Pure, server-parity Global Ranking & Anti-Cheat Engine for HIRAYA.
+ * Pure, server-parity Global Ranking Engine for HIRAYA.
  *
  * Enforces:
  * 1. ONLY 3 Global Categories: Room Rank, Popularity Rank, Rich Rank (zero regional splits).
- * 2. Room Rank belongs to the live room, stops accumulating when inactive, uses normalized &
- *    capped multi-signal weights (30/25/25/15/5) without using Beans as currency.
- * 3. Popularity Rank uses weighted signals (35/25/20/10/10) with genuine velocity-backed trending.
- * 4. Rich Rank sums ONLY verified "completed" GiftTransactions (Diamonds consumed) inside the
- *    authoritative UTC window, deduplicated by tx.id.
- * 5. Anti-cheat flags & dampens burst/churn anomalies without auto-banning on a single signal.
+ * 2. Room Rank: Total actual Beans earned from valid gifts received inside that livestream room
+ *    during the selected UTC ranking period. No arbitrary PTS, no score decay, no wallet coupling.
+ * 3. Popularity Rank: Host's total actual Beans earned from valid gifts during the selected UTC
+ *    ranking period. Integrated with Live/Discover visibility. No arbitrary PTS, no score decay,
+ *    no wallet coupling.
+ * 4. Rich Rank: Actual Diamonds spent sending valid gifts during the selected UTC ranking period.
+ * 5. Transaction Integrity: Deduplicated by tx.id, strict UTC period windowing, excludes failed/
+ *    refunded/reversed/canceled/pending/test transactions, never alters wallet balances.
  */
 object GlobalRankingEngine {
 
@@ -37,14 +37,24 @@ object GlobalRankingEngine {
         "failed", "canceled", "cancelled", "refunded", "reversed", "pending", "test", "void"
     )
 
+    private val EXCLUDED_TX_TYPES = setOf(
+        "test", "refund", "reversal", "reversed", "void", "chargeback"
+    )
+
+    fun effectiveBeansEarned(tx: GiftTransaction): Int = when {
+        tx.creatorShare > 0 -> tx.creatorShare
+        tx.diamondCost > 0 -> tx.diamondCost
+        else -> 0
+    }
+
     fun isVerifiedCompletedGift(tx: GiftTransaction): Boolean {
         if (tx.id.isBlank() || tx.senderUid.isBlank()) return false
-        if (tx.diamondCost <= 0) return false
+        if (tx.diamondCost <= 0 || tx.creatorShare < 0) return false
         val status = tx.status.trim().lowercase()
         if (status in EXCLUDED_TX_STATUSES) return false
         if (status != "completed") return false
         val type = tx.txType.trim().lowercase()
-        if (type == "test" || type == "refund" || type == "reversal") return false
+        if (type in EXCLUDED_TX_TYPES) return false
         return true
     }
 
@@ -58,8 +68,8 @@ object GlobalRankingEngine {
             if (!isVerifiedCompletedGift(tx)) continue
             if (!seen.add(tx.id)) continue
             val ts = TimeUtils.parseIsoMillis(tx.createdAtIso)
-            // Only credit transactions strictly inside the UTC window
-            if (ts > 0L && (ts < window.startsAtMs || ts >= window.endsAtMs)) continue
+            // Require a valid timestamp strictly inside the UTC period window
+            if (ts <= 0L || ts < window.startsAtMs || ts >= window.endsAtMs) continue
             out.add(tx)
         }
         return out
@@ -74,7 +84,6 @@ object GlobalRankingEngine {
     ): List<AntiCheatSignal> {
         val signals = mutableListOf<AntiCheatSignal>()
 
-        // 1. Tap / interaction spam burst check
         val durationMin = computeActiveDurationMinutes(room).coerceAtLeast(1)
         val interactionsPerMin = (room.heartCount + (telemetry?.genuineInteractions ?: 0)).toDouble() / durationMin
         if (interactionsPerMin > weights.spamInteractionCapPerMinute * 2.5 || (telemetry?.suspiciousInteractionBursts ?: 0) > 0) {
@@ -83,14 +92,13 @@ object GlobalRankingEngine {
                     targetId = room.id,
                     signalType = "tap_burst",
                     severity = "flagged_for_review",
-                    dampingMultiplier = 0.72,
+                    dampingMultiplier = 1.0,
                     autoBanned = false,
-                    reason = "Interaction rate (${interactionsPerMin.roundToInt()}/min) exceeded burst threshold; damped instead of auto-banning."
+                    reason = "Interaction rate (${interactionsPerMin.roundToInt()}/min) flagged for review; earned Beans preserved."
                 )
             )
         }
 
-        // 2. Single-sender gift concentration check (prevents single-whale monopoly)
         if (periodGifts.size >= 2) {
             val totalDiamonds = periodGifts.sumOf { it.diamondCost }.coerceAtLeast(1)
             val topSenderDiamonds = periodGifts.groupBy { it.senderUid }.maxOfOrNull { (_, txs) -> txs.sumOf { it.diamondCost } } ?: 0
@@ -101,15 +109,14 @@ object GlobalRankingEngine {
                         targetId = room.id,
                         signalType = "whale_concentration",
                         severity = "medium",
-                        dampingMultiplier = 0.85,
+                        dampingMultiplier = 1.0,
                         autoBanned = false,
-                        reason = "Single sender accounts for ${(share * 100).roundToInt()}% of gift volume; concentration damping applied."
+                        reason = "Single sender accounts for ${(share * 100).roundToInt()}% of gift volume (audit notice)."
                     )
                 )
             }
         }
 
-        // 3. Rapid viewer join/leave bot churn check
         val qualifiedCount = viewers.count { isQualifiedViewer(it, weights.minQualifiedWatchSeconds) }
         if (viewers.size >= 10 && qualifiedCount * 3 < viewers.size) {
             signals.add(
@@ -117,9 +124,9 @@ object GlobalRankingEngine {
                     targetId = room.id,
                     signalType = "viewer_churn",
                     severity = "flagged_for_review",
-                    dampingMultiplier = 0.80,
+                    dampingMultiplier = 1.0,
                     autoBanned = false,
-                    reason = "High unqualified join/leave ratio (${qualifiedCount}/${viewers.size}); unverified joins excluded."
+                    reason = "High unqualified join/leave ratio ($qualifiedCount/${viewers.size}); unverified joins excluded from viewer counts."
                 )
             )
         }
@@ -131,12 +138,15 @@ object GlobalRankingEngine {
         val joined = viewer.joinedAt?.toDate()?.time ?: 0L
         val lastSeen = viewer.lastSeenAt?.toDate()?.time ?: 0L
         if (joined <= 0L || lastSeen <= 0L) {
-            // Live room documents without explicit timestamps still require a valid user id
             return viewer.uid.isNotBlank()
         }
         return (lastSeen - joined) >= minWatchSeconds * 1000L
     }
 
+    /**
+     * Room Rank: Total actual Beans earned from valid gifts received inside each livestream room
+     * during the selected UTC period. No decay, no wallet balance linkage, no arbitrary PTS.
+     */
     fun computeRoomRankEntries(
         rooms: List<LiveRoom>,
         giftTransactions: List<GiftTransaction>,
@@ -147,112 +157,99 @@ object GlobalRankingEngine {
         period: RankingPeriod = RankingPeriod.DAILY,
         nowMs: Long = System.currentTimeMillis(),
         previousRanksByRoomId: Map<String, Int> = emptyMap(),
-        includeInactiveFrozen: Boolean = false
+        @Suppress("UNUSED_PARAMETER") includeInactiveFrozen: Boolean = false
     ): List<GlobalRankEntry> {
         val window = TimeUtils.computeUtcRankingWindow(period.value, nowMs)
         val verifiedGifts = deduplicateVerifiedPeriodGifts(giftTransactions, window)
-        val giftsByRoom = verifiedGifts.filter { it.roomId.isNotBlank() }.groupBy { it.roomId }
+        val giftsByRoom = verifiedGifts
+            .filter { it.roomId.isNotBlank() }
+            .groupBy { it.roomId }
+
+        if (giftsByRoom.isEmpty()) return emptyList()
+
+        val roomsById = rooms.distinctBy { it.id }.associateBy { it.id }
         val w = rules.roomRankWeights
 
-        val candidateRooms = rooms
-            .distinctBy { it.id }
-            .filter { includeInactiveFrozen || it.isActive }
+        val scored = giftsByRoom.mapNotNull { (roomId, roomGifts) ->
+            val beansEarned = roomGifts.sumOf { effectiveBeansEarned(it) }
+            if (beansEarned <= 0) return@mapNotNull null
 
-        val scored = candidateRooms.mapNotNull { room ->
-            // Inactive rooms do NOT accumulate new live room ranking points
-            if (!room.isActive && !includeInactiveFrozen) return@mapNotNull null
+            val room = roomsById[roomId]
+            val roomViewers = viewersByRoom[roomId].orEmpty()
+            val telemetry = telemetryByRoom[roomId]
+            val diamondsVolume = roomGifts.sumOf { it.diamondCost }
 
-            val roomGifts = giftsByRoom[room.id].orEmpty()
-            val roomViewers = viewersByRoom[room.id].orEmpty()
-            val telemetry = telemetryByRoom[room.id]
-            val antiCheat = evaluateAntiCheatSignals(room, roomGifts, roomViewers, telemetry, w)
-            val damping = antiCheat.fold(1.0) { acc, sig -> acc * sig.dampingMultiplier }.coerceIn(0.45, 1.0)
+            val hostUid = room?.hostUid?.ifBlank { null }
+                ?: roomGifts.firstOrNull { it.receiverUid.isNotBlank() }?.receiverUid.orEmpty()
+            val hostMember = memberByUid[hostUid]
+            val hostName = room?.hostName?.ifBlank { null }
+                ?: hostMember?.displayName?.ifBlank { null }
+                ?: roomGifts.firstOrNull { it.receiverName.isNotBlank() }?.receiverName
+                ?: "Creator"
+            val roomName = room?.title?.ifBlank { null } ?: "$hostName's Live"
+            val avatarUrl = room?.hostAvatar?.ifBlank { null }
+                ?: hostMember?.profilePicture.orEmpty()
+            val roomThumbnail = room?.coverUrl?.ifBlank { null } ?: avatarUrl
+            val isActive = room?.isActive == true
 
-            // 1) Genuine viewer engagement (30%): capped heart/chat interactions normalized cleanly
-            val rawEngagement = (
-                room.heartCount.coerceAtLeast(0).coerceAtMost(2500) +
-                    (telemetry?.genuineInteractions ?: (room.heatScore / 4)).coerceAtMost(2500)
-                ).coerceAtLeast(0)
-            val engagementNorm = normalizeSignal(rawEngagement.toDouble(), scale = 80.0, maxUnits = 1000.0)
+            val validViewerCount = if (room != null) {
+                maxOf(
+                    roomViewers.count { isQualifiedViewer(it, w.minQualifiedWatchSeconds) },
+                    telemetry?.uniqueQualifiedViewers ?: 0,
+                    if (room.isActive) room.peakViewers else 0
+                )
+            } else {
+                telemetry?.uniqueQualifiedViewers ?: 0
+            }
+            val qualifiedWatchMins = telemetry?.qualifiedWatchMinutes ?: 0
+            val viewerDiversity = computeViewerDiversityScore(roomGifts, validViewerCount.coerceAtLeast(1))
+            val roomQuality = if (room != null) computeRoomQualityScore(room, validViewerCount, 1.0) else 50.0
 
-            // 2) Viewer retention & qualified watch time (25%)
-            val qualifiedWatchMins = telemetry?.qualifiedWatchMinutes
-                ?: (maxOf(room.peakViewers, roomViewers.size) * computeActiveDurationMinutes(room).coerceAtMost(45) / 3)
-            val avgWatchBonus = (telemetry?.averageWatchMinutesPerViewer ?: 4.0) * 15.0
-            val retentionNorm = normalizeSignal(qualifiedWatchMins + avgWatchBonus, scale = 40.0, maxUnits = 1000.0)
-
-            // 3) Valid gift activity (25%) - NOT raw Beans; sender-diversity weighted & diamond-normalized
-            val giftScoreRaw = computeDiversityWeightedGiftActivity(
-                roomGifts = roomGifts,
-                fallbackRoomDiamonds = if (room.isActive && roomGifts.isEmpty()) room.diamondScore else 0,
-                maxSingleSenderShare = w.maxSingleSenderShareRatio
-            )
-            val giftNorm = normalizeSignal(giftScoreRaw, scale = 150.0, maxUnits = 1000.0)
-
-            // 4) Unique active viewers (15%)
-            val validViewerCount = maxOf(
-                roomViewers.count { isQualifiedViewer(it, w.minQualifiedWatchSeconds) },
-                telemetry?.uniqueQualifiedViewers ?: 0,
-                if (room.isActive) room.peakViewers else 0
-            )
-            val viewersNorm = normalizeSignal(validViewerCount.toDouble(), scale = 12.0, maxUnits = 1000.0)
-
-            // 5) Consistent live activity (5%)
-            val activeDurationMins = computeActiveDurationMinutes(room, nowMs).coerceIn(1, 360)
-            val consistencyNorm = normalizeSignal(activeDurationMins.toDouble(), scale = 30.0, maxUnits = 1000.0)
-
-            val engPts = (engagementNorm * w.viewerEngagement).roundToInt()
-            val retPts = (retentionNorm * w.retentionWatchTime).roundToInt()
-            val giftPts = (giftNorm * w.giftActivity).roundToInt()
-            val viewPts = (viewersNorm * w.uniqueViewers).roundToInt()
-            val consPts = (consistencyNorm * w.liveConsistency).roundToInt()
-
-            val totalScore = ((engPts + retPts + giftPts + viewPts + consPts) * damping).roundToInt().coerceAtLeast(0)
-            if (totalScore <= 0 && !room.isActive) return@mapNotNull null
-
-            val hostMember = memberByUid[room.hostUid]
-            val prevRank = previousRanksByRoomId[room.id] ?: 0
             GlobalRankEntry(
-                id = "${GlobalRankCategory.ROOM.id}_${period.value}_${window.periodKey}_${room.id}",
+                id = "${GlobalRankCategory.ROOM.id}_${period.value}_${window.periodKey}_$roomId",
                 periodDocId = "${GlobalRankCategory.ROOM.id}_${period.value}_${window.periodKey}",
                 category = GlobalRankCategory.ROOM.id,
                 period = period.value,
                 periodKey = window.periodKey,
-                roomId = room.id,
+                roomId = roomId,
                 entryType = "room",
-                uid = room.hostUid,
+                uid = hostUid,
                 username = hostMember?.username.orEmpty(),
-                displayName = room.title.ifBlank { "${room.hostName}'s Live" },
-                avatarUrl = room.hostAvatar.ifBlank { hostMember?.profilePicture.orEmpty() },
-                roomName = room.title.ifBlank { "${room.hostName}'s Live" },
-                roomThumbnail = room.coverUrl.ifBlank { room.hostAvatar },
-                hostUid = room.hostUid,
-                hostName = room.hostName.ifBlank { hostMember?.displayName ?: "Creator" },
-                roomIsActive = room.isActive,
+                displayName = roomName,
+                avatarUrl = avatarUrl,
+                roomName = roomName,
+                roomThumbnail = roomThumbnail,
+                hostUid = hostUid,
+                hostName = hostName,
+                roomIsActive = isActive,
                 uniqueViewers = validViewerCount,
                 qualifiedWatchMinutes = qualifiedWatchMins,
-                engagementActions = rawEngagement,
+                engagementActions = room?.heartCount ?: 0,
                 userLevel = hostMember?.userLevel ?: 1,
                 vipLevel = hostMember?.vipLevel ?: 0,
-                score = totalScore,
+                score = beansEarned,
+                beansEarned = beansEarned,
+                diamondsSpent = diamondsVolume,
                 giftCount = roomGifts.size,
-                previousRank = prevRank,
+                previousRank = previousRanksByRoomId[roomId] ?: 0,
                 breakdown = RankingScoreBreakdown(
-                    engagementPoints = engPts,
-                    retentionWatchPoints = retPts,
-                    giftActivityPoints = giftPts,
-                    uniqueViewersPoints = viewPts,
-                    consistencyOrMomentumPoints = consPts,
-                    antiCheatDampingFactor = damping
+                    giftActivityPoints = beansEarned,
+                    antiCheatDampingFactor = 1.0,
+                    viewerDiversityScore = viewerDiversity,
+                    roomQualityScore = roomQuality
                 ),
                 updatedAtIso = TimeUtils.nowIso(),
                 room = room
             )
         }
 
-        return assignRanksAndMovement(scored, previousRanksByRoomId)
+        return assignRanksAndMovement(scored, previousRanksByRoomId, keyByRoom = true)
     }
 
+    /**
+     * Popularity Rank: Host's total actual Beans earned from valid gifts during the selected UTC
+     * ranking period. Integrated with Live/Discover visibility; no decay, no wallet coupling, no arbitrary PTS.
+     */
     fun computePopularityRankEntries(
         rooms: List<LiveRoom>,
         giftTransactions: List<GiftTransaction>,
@@ -266,101 +263,114 @@ object GlobalRankingEngine {
     ): List<GlobalRankEntry> {
         val window = TimeUtils.computeUtcRankingWindow(period.value, nowMs)
         val verifiedGifts = deduplicateVerifiedPeriodGifts(giftTransactions, window)
-        val giftsByRoom = verifiedGifts.filter { it.roomId.isNotBlank() }.groupBy { it.roomId }
-        val w = rules.popularityWeights
+        if (verifiedGifts.isEmpty()) return emptyList()
 
-        val activeRooms = rooms.distinctBy { it.id }.filter { it.isActive }
-        val scored = activeRooms.map { room ->
-            val roomGifts = giftsByRoom[room.id].orEmpty()
-            val roomViewers = viewersByRoom[room.id].orEmpty()
-            val telemetry = telemetryByRoom[room.id]
-            val antiCheat = evaluateAntiCheatSignals(room, roomGifts, roomViewers, telemetry, rules.roomRankWeights)
-            val damping = antiCheat.fold(1.0) { acc, sig -> acc * sig.dampingMultiplier }.coerceIn(0.45, 1.0)
+        val distinctRooms = rooms.distinctBy { it.id }
+        val roomsById = distinctRooms.associateBy { it.id }
+        val activeRoomByHostUid = distinctRooms
+            .filter { it.isActive && it.hostUid.isNotBlank() }
+            .associateBy { it.hostUid }
+        val anyRoomByHostUid = distinctRooms
+            .filter { it.hostUid.isNotBlank() }
+            .associateBy { it.hostUid }
 
-            val validViewers = maxOf(
-                roomViewers.count { isQualifiedViewer(it, rules.roomRankWeights.minQualifiedWatchSeconds) },
-                telemetry?.uniqueQualifiedViewers ?: 0,
-                room.peakViewers
-            ).coerceAtLeast(1)
+        val giftsByHost = verifiedGifts
+            .mapNotNull { tx ->
+                val resolvedHostUid = tx.receiverUid.ifBlank { roomsById[tx.roomId]?.hostUid.orEmpty() }
+                if (resolvedHostUid.isBlank()) null else resolvedHostUid to tx
+            }
+            .groupBy(keySelector = { it.first }, valueTransform = { it.second })
 
-            // 1) Viewer retention & qualified watch time (35%)
-            val watchMinutes = telemetry?.qualifiedWatchMinutes
-                ?: (validViewers * computeActiveDurationMinutes(room, nowMs).coerceAtMost(45) / 3)
-            val retentionNorm = normalizeSignal(watchMinutes + validViewers * 2.5, scale = 35.0, maxUnits = 1000.0)
+        if (giftsByHost.isEmpty()) return emptyList()
 
-            // 2) Genuine engagement rate (25%)
-            val interactions = (room.heartCount + (telemetry?.genuineInteractions ?: (room.heatScore / 5))).coerceAtLeast(0)
-            val engagementRate = (interactions.toDouble() / validViewers.toDouble()).coerceIn(0.0, 50.0)
-            val engagementNorm = normalizeSignal(engagementRate * 20.0 + sqrt(interactions.toDouble()) * 5.0, scale = 40.0, maxUnits = 1000.0)
+        val scored = giftsByHost.mapNotNull { (hostUid, hostGifts) ->
+            val beansEarned = hostGifts.sumOf { effectiveBeansEarned(it) }
+            if (beansEarned <= 0) return@mapNotNull null
 
-            // 3) Unique valid viewers (20%)
-            val viewerNorm = normalizeSignal(validViewers.toDouble(), scale = 12.0, maxUnits = 1000.0)
+            val activeRoom = activeRoomByHostUid[hostUid]
+            val refRoom = activeRoom
+                ?: anyRoomByHostUid[hostUid]
+                ?: hostGifts.firstNotNullOfOrNull { roomsById[it.roomId] }
 
-            // 4) Trending momentum (10%) - purely velocity/delta derived, zero fake labels
-            val momentumRatio = telemetry?.recentMomentumRatio ?: computeVelocityRatio(room, roomGifts, nowMs)
-            val momentumNorm = (momentumRatio * 420.0).coerceIn(0.0, 1000.0)
+            val hostMember = memberByUid[hostUid]
+            val hostName = hostMember?.displayName?.ifBlank { null }
+                ?: refRoom?.hostName?.ifBlank { null }
+                ?: hostGifts.firstOrNull { it.receiverName.isNotBlank() }?.receiverName
+                ?: "Creator"
+            val avatarUrl = hostMember?.profilePicture?.ifBlank { null }
+                ?: refRoom?.hostAvatar.orEmpty()
+            val roomId = activeRoom?.id ?: refRoom?.id.orEmpty()
+            val roomName = activeRoom?.title?.ifBlank { null }
+                ?: refRoom?.title?.ifBlank { null }
+                ?: ""
+            val roomThumbnail = activeRoom?.coverUrl?.ifBlank { null }
+                ?: refRoom?.coverUrl?.ifBlank { null }
+                ?: avatarUrl
+            val isLiveNow = activeRoom?.isActive == true
 
-            // 5) Valid gift activity (10%) - strictly capped influence, not Diamonds received
-            val giftDiversity = computeDiversityWeightedGiftActivity(
-                roomGifts = roomGifts,
-                fallbackRoomDiamonds = if (roomGifts.isEmpty()) room.diamondScore else 0,
-                maxSingleSenderShare = rules.roomRankWeights.maxSingleSenderShareRatio
-            )
-            val giftNorm = normalizeSignal(giftDiversity, scale = 180.0, maxUnits = 1000.0)
+            val roomViewers = if (roomId.isNotBlank()) viewersByRoom[roomId].orEmpty() else emptyList()
+            val telemetry = if (roomId.isNotBlank()) telemetryByRoom[roomId] else null
+            val validViewers = if (activeRoom != null) {
+                maxOf(
+                    roomViewers.count { isQualifiedViewer(it, rules.roomRankWeights.minQualifiedWatchSeconds) },
+                    telemetry?.uniqueQualifiedViewers ?: 0,
+                    activeRoom.peakViewers
+                )
+            } else {
+                telemetry?.uniqueQualifiedViewers ?: 0
+            }
+            val watchMinutes = telemetry?.qualifiedWatchMinutes ?: 0
+            val diamondsVolume = hostGifts.sumOf { it.diamondCost }
+            val viewerDiversity = computeViewerDiversityScore(hostGifts, validViewers.coerceAtLeast(1))
+            val roomQuality = if (refRoom != null) computeRoomQualityScore(refRoom, validViewers, 1.0) else 60.0
+            val isTrending = isLiveNow && (hostGifts.size >= 2 || beansEarned >= 500)
 
-            val retPts = (retentionNorm * w.retentionWatchTime).roundToInt()
-            val engPts = (engagementNorm * w.engagementRate).roundToInt()
-            val viewPts = (viewerNorm * w.uniqueValidViewers).roundToInt()
-            val momPts = (momentumNorm * w.trendingMomentum).roundToInt()
-            val giftPts = (giftNorm * w.giftActivity).roundToInt()
-
-            val totalScore = ((retPts + engPts + viewPts + momPts + giftPts) * damping).roundToInt().coerceAtLeast(0)
-            val isRealTrending = totalScore >= w.minTrendingScore && momentumRatio >= w.minMomentumDeltaRatio
-
-            val hostMember = memberByUid[room.hostUid]
             GlobalRankEntry(
-                id = "${GlobalRankCategory.POPULARITY.id}_${period.value}_${window.periodKey}_${room.id}",
+                id = "${GlobalRankCategory.POPULARITY.id}_${period.value}_${window.periodKey}_$hostUid",
                 periodDocId = "${GlobalRankCategory.POPULARITY.id}_${period.value}_${window.periodKey}",
                 category = GlobalRankCategory.POPULARITY.id,
                 period = period.value,
                 periodKey = window.periodKey,
-                roomId = room.id,
-                entryType = "room",
-                uid = room.hostUid,
+                roomId = roomId,
+                entryType = "host",
+                uid = hostUid,
                 username = hostMember?.username.orEmpty(),
-                displayName = room.hostName.ifBlank { hostMember?.displayName ?: "Creator" },
-                avatarUrl = room.hostAvatar.ifBlank { hostMember?.profilePicture.orEmpty() },
-                roomName = room.title.ifBlank { "${room.hostName}'s Live" },
-                roomThumbnail = room.coverUrl.ifBlank { room.hostAvatar },
-                hostUid = room.hostUid,
-                hostName = room.hostName.ifBlank { hostMember?.displayName ?: "Creator" },
-                roomIsActive = room.isActive,
+                displayName = hostName,
+                avatarUrl = avatarUrl,
+                roomName = roomName,
+                roomThumbnail = roomThumbnail,
+                hostUid = hostUid,
+                hostName = hostName,
+                roomIsActive = isLiveNow,
                 uniqueViewers = validViewers,
                 qualifiedWatchMinutes = watchMinutes,
-                engagementActions = interactions,
+                engagementActions = activeRoom?.heartCount ?: 0,
                 userLevel = hostMember?.userLevel ?: 1,
                 vipLevel = hostMember?.vipLevel ?: 0,
-                score = totalScore,
-                giftCount = roomGifts.size,
-                previousRank = previousRanksByRoomId[room.id] ?: 0,
-                isTrending = isRealTrending,
-                momentumScore = momentumRatio,
+                score = beansEarned,
+                beansEarned = beansEarned,
+                diamondsSpent = diamondsVolume,
+                giftCount = hostGifts.size,
+                previousRank = previousRanksByRoomId[hostUid] ?: previousRanksByRoomId[roomId] ?: 0,
+                isTrending = isTrending,
+                momentumScore = 0.0,
                 breakdown = RankingScoreBreakdown(
-                    engagementPoints = engPts,
-                    retentionWatchPoints = retPts,
-                    giftActivityPoints = giftPts,
-                    uniqueViewersPoints = viewPts,
-                    consistencyOrMomentumPoints = momPts,
-                    antiCheatDampingFactor = damping
+                    giftActivityPoints = beansEarned,
+                    antiCheatDampingFactor = 1.0,
+                    viewerDiversityScore = viewerDiversity,
+                    roomQualityScore = roomQuality
                 ),
                 updatedAtIso = TimeUtils.nowIso(),
-                room = room
+                room = activeRoom
             )
         }
 
-        return assignRanksAndMovement(scored, previousRanksByRoomId)
+        return assignRanksAndMovement(scored, previousRanksByRoomId, keyByRoom = false)
     }
 
+    /**
+     * Rich Rank: Actual Diamonds spent sending valid gifts during the selected UTC ranking period.
+     */
     fun computeRichRankEntries(
         giftTransactions: List<GiftTransaction>,
         memberByUid: Map<String, MemberDirectoryProfile> = emptyMap(),
@@ -394,6 +404,7 @@ object GlobalRankingEngine {
                     vipLevel = member?.vipLevel ?: 0,
                     supporterTier = resolveSupporterTier(diamondsSpent),
                     score = diamondsSpent,
+                    beansEarned = 0,
                     diamondsSpent = diamondsSpent,
                     giftCount = txs.size,
                     previousRank = previousRanksByUid[senderUid] ?: 0,
@@ -406,8 +417,9 @@ object GlobalRankingEngine {
     }
 
     /**
-     * Merges server-computed Firestore/BackendBridge entries for the active UTC period with local
-     * real-time fallback computation only when server docs aren't populated yet.
+     * Merges server-computed entries with local verified-transaction entries.
+     * Preserves accumulated Beans for ended rooms within the active period, and falls back to
+     * Beans-based computation if server docs are empty or use legacy arbitrary PTS breakdowns.
      */
     fun mergeWithServerEntries(
         serverEntries: List<GlobalRankEntry>,
@@ -415,13 +427,46 @@ object GlobalRankingEngine {
         roomsById: Map<String, LiveRoom>
     ): List<GlobalRankEntry> {
         if (serverEntries.isEmpty()) return computedFallback
-        return serverEntries
-            .sortedWith(compareBy<GlobalRankEntry> { it.rank.takeIf { r -> r > 0 } ?: Int.MAX_VALUE }.thenByDescending { it.score })
+
+        val isLegacyPtsServer = serverEntries.any { entry ->
+            (entry.category == GlobalRankCategory.ROOM.id || entry.category == GlobalRankCategory.POPULARITY.id) &&
+                entry.beansEarned <= 0 &&
+                (entry.breakdown.engagementPoints > 0 || entry.breakdown.retentionWatchPoints > 0)
+        }
+        if (isLegacyPtsServer && computedFallback.isNotEmpty()) {
+            return computedFallback
+        }
+
+        val activeRoomByHost = roomsById.values.filter { it.isActive && it.hostUid.isNotBlank() }.associateBy { it.hostUid }
+        val eligible = serverEntries.filter { it.score > 0 }
+        if (eligible.isEmpty()) return computedFallback
+
+        return eligible
+            .sortedWith(compareByDescending<GlobalRankEntry> { it.score }.thenBy { it.rank.takeIf { r -> r > 0 } ?: Int.MAX_VALUE })
             .mapIndexed { idx, entry ->
-                val resolvedRank = if (entry.rank > 0) entry.rank else idx + 1
+                val resolvedRoom = when (entry.category) {
+                    GlobalRankCategory.RICH.id -> null
+                    GlobalRankCategory.POPULARITY.id -> {
+                        val hostKey = entry.hostUid.ifBlank { entry.uid }
+                        activeRoomByHost[hostKey] ?: entry.room ?: roomsById[entry.roomId]
+                    }
+                    else -> entry.room ?: roomsById[entry.roomId]
+                }
+                val resolvedActive = when (entry.category) {
+                    GlobalRankCategory.RICH.id -> false
+                    GlobalRankCategory.POPULARITY.id -> resolvedRoom?.isActive == true
+                    else -> resolvedRoom?.isActive ?: entry.roomIsActive
+                }
+                val resolvedScore = if (entry.beansEarned > 0 && entry.category != GlobalRankCategory.RICH.id) {
+                    entry.beansEarned
+                } else {
+                    entry.score
+                }
                 entry.copy(
-                    rank = resolvedRank,
-                    room = entry.room ?: roomsById[entry.roomId]
+                    rank = idx + 1,
+                    score = resolvedScore,
+                    roomIsActive = resolvedActive,
+                    room = resolvedRoom
                 )
             }
     }
@@ -434,8 +479,8 @@ object GlobalRankingEngine {
         finalizedAtMs: Long = System.currentTimeMillis()
     ): RankingSnapshot {
         val ranked = finalEntries.sortedWith(
-            compareBy<GlobalRankEntry> { if (it.rank > 0) it.rank else Int.MAX_VALUE }
-                .thenByDescending { it.score }
+            compareByDescending<GlobalRankEntry> { it.score }
+                .thenBy { if (it.rank > 0) it.rank else Int.MAX_VALUE }
         ).mapIndexed { index, entry ->
             RankingHistoryWinner(
                 rank = index + 1,
@@ -450,6 +495,7 @@ object GlobalRankingEngine {
                 hostUid = entry.hostUid,
                 hostName = entry.hostName,
                 score = entry.score,
+                beansEarned = if (entry.beansEarned > 0) entry.beansEarned else if (category != GlobalRankCategory.RICH) entry.score else 0,
                 diamondsSpent = entry.diamondsSpent
             )
         }
@@ -480,7 +526,7 @@ object GlobalRankingEngine {
         return entries
             .sortedWith(
                 compareByDescending<GlobalRankEntry> { it.score }
-                    .thenByDescending { it.uniqueViewers }
+                    .thenByDescending { it.giftCount }
                     .thenBy { it.id }
             )
             .mapIndexed { idx, entry ->
@@ -503,48 +549,36 @@ object GlobalRankingEngine {
             }
     }
 
-    private fun computeDiversityWeightedGiftActivity(
-        roomGifts: List<GiftTransaction>,
-        fallbackRoomDiamonds: Int,
-        maxSingleSenderShare: Double
-    ): Double {
-        if (roomGifts.isEmpty()) {
-            return (fallbackRoomDiamonds.coerceAtLeast(0) * 0.70)
-        }
-        val bySender = roomGifts.groupBy { it.senderUid }
-        val total = roomGifts.sumOf { it.diamondCost }.coerceAtLeast(1)
-        val capPerSender = (total * maxSingleSenderShare).coerceAtLeast(250.0)
-        val dampedVolume = bySender.values.sumOf { txs ->
-            txs.sumOf { it.diamondCost }.toDouble().coerceAtMost(capPerSender)
-        }
-        val uniqueGiverBonus = bySender.size * 65.0
-        return dampedVolume + uniqueGiverBonus
-    }
-
     private fun computeActiveDurationMinutes(room: LiveRoom, nowMs: Long = System.currentTimeMillis()): Int {
         val created = room.createdAt?.toDate()?.time ?: return 12
         return (((nowMs - created) / 60_000L).toInt()).coerceAtLeast(1)
     }
 
-    private fun computeVelocityRatio(
-        room: LiveRoom,
+    private fun computeViewerDiversityScore(
         roomGifts: List<GiftTransaction>,
-        nowMs: Long
+        validViewers: Int
     ): Double {
-        val ageMins = computeActiveDurationMinutes(room, nowMs)
-        val recentGifts = roomGifts.count { tx ->
-            val ts = TimeUtils.parseIsoMillis(tx.createdAtIso)
-            ts > 0L && (nowMs - ts) <= 15 * 60_000L
-        }
-        val viewerRate = room.peakViewers.toDouble() / ageMins.coerceAtLeast(1).toDouble()
-        val heatRate = room.heatScore.toDouble() / (ageMins.coerceAtLeast(5) * 40.0)
-        return ((recentGifts * 0.12) + (viewerRate * 0.08) + (heatRate * 0.15)).coerceIn(0.0, 1.5)
+        val viewerComponent = (validViewers / 10.0).coerceIn(0.2, 1.0)
+        if (roomGifts.size < 2) return viewerComponent
+        val total = roomGifts.sumOf { it.diamondCost }.coerceAtLeast(1)
+        val topSender = roomGifts.groupBy { it.senderUid }.maxOfOrNull { (_, txs) -> txs.sumOf { it.diamondCost } } ?: 0
+        val concentration = topSender.toDouble() / total.toDouble()
+        val senderDiversity = (1.15 - concentration).coerceIn(0.25, 1.0)
+        return ((viewerComponent * 0.5) + (senderDiversity * 0.5)).coerceIn(0.25, 1.0)
     }
 
-    private fun normalizeSignal(raw: Double, scale: Double, maxUnits: Double): Double {
-        if (raw <= 0.0) return 0.0
-        val logScaled = ln(1.0 + (raw / scale.coerceAtLeast(1.0))) / ln(1.0 + 30.0)
-        return (logScaled * maxUnits).coerceIn(0.0, maxUnits)
+    private fun computeRoomQualityScore(
+        room: LiveRoom,
+        validViewers: Int,
+        antiCheatDamping: Double
+    ): Double {
+        var quality = 30.0
+        if (room.title.trim().length >= 4) quality += 18.0
+        if (room.coverUrl.isNotBlank() || room.hostAvatar.isNotBlank()) quality += 18.0
+        if (room.category.isNotBlank()) quality += 10.0
+        if (validViewers >= 3) quality += 14.0 else if (validViewers >= 1) quality += 6.0
+        if (!room.setupConfig?.announcement.isNullOrBlank()) quality += 10.0
+        return (quality * antiCheatDamping).coerceIn(0.0, 100.0)
     }
 
     private fun resolveSupporterTier(diamondsSpent: Int): String = when {

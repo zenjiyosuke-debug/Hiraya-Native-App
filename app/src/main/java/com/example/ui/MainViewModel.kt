@@ -51,9 +51,13 @@ import com.example.data.model.MysteryPackRevealResult
 import com.example.data.model.PkBattle
 import com.example.data.model.PlatformSettings
 import com.example.data.model.PrivacyPrefs
+import com.example.data.model.RankingAuditLog
+import com.example.data.model.RankingBadge
 import com.example.data.model.RankingPeriod
+import com.example.data.model.RankingPeriodDoc
 import com.example.data.model.RankingRulesConfig
 import com.example.data.model.RankingSnapshot
+import com.example.data.model.RankingSyncState
 import com.example.data.model.RechargeOrder
 import com.example.data.model.ReportAppeal
 import com.example.data.model.RoomDailyTaskClaim
@@ -84,22 +88,27 @@ import com.example.data.repository.YouTubeSearchResult
 import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.components.HirayaMainTab
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -199,6 +208,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestRewardHistory = MutableStateFlow<List<RoomTaskRewardHistoryEntry>>(emptyList())
     private val _guestAuditLogs = MutableStateFlow<List<RoomTaskAuditLog>>(emptyList())
     private val _guestRankingSnapshots = MutableStateFlow<List<RankingSnapshot>>(emptyList())
+    private val _guestRankingBadges = MutableStateFlow<List<RankingBadge>>(emptyList())
+
+    private val _activeRankingSelection = MutableStateFlow(GlobalRankCategory.ROOM to RankingPeriod.DAILY)
+    private val discoveryRotationTicker = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(60_000L)
+        }
+    }
 
     private val _contributorsLimit = MutableStateFlow(25)
     private val _milestoneCelebration = MutableStateFlow<Int?>(null)
@@ -786,6 +804,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RankingRulesConfig())
 
+    val rankingSyncState: StateFlow<RankingSyncState> = rankingRepo.syncState
+
+    val activeRankingPeriods: StateFlow<List<RankingPeriodDoc>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> rankingRepo.observeActivePeriods()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val userRankingBadges: StateFlow<List<RankingBadge>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRankingBadges
+                else -> rankingRepo.observeUserRankingBadges(acc.uid)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val rankingAuditLogs: StateFlow<List<RankingAuditLog>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null || isGuestAccount(acc) || !acc.roleEnum.isAdminRole -> flowOf(emptyList())
+                else -> rankingRepo.observeRankingAuditLogs(isAdmin = true)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val roomTelemetryByRoom: StateFlow<Map<String, RoomTelemetrySnapshot>> = rankingRepo.roomTelemetry
 
     val serverRankingEntries: StateFlow<List<GlobalRankEntry>> = combine(
@@ -795,13 +843,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> rankingRepo.observeServerRankingEntries()
             }
         },
+        combine(readyAccountFlow, _activeRankingSelection) { acc, sel -> acc to sel }
+            .flatMapLatest { (acc, sel) ->
+                if (acc == null || isGuestAccount(acc)) {
+                    flowOf(emptyList())
+                } else {
+                    val window = TimeUtils.computeUtcRankingWindow(sel.second.value)
+                    rankingRepo.observeScopedRankingEntries(sel.first, sel.second, window.periodKey)
+                }
+            },
         rankingRepo.backendEntries
-    ) { firestoreEntries, bridgeEntries ->
-        if (bridgeEntries.isEmpty()) firestoreEntries
-        else {
-            val bridgeIds = bridgeEntries.map { it.id }.toSet()
-            bridgeEntries + firestoreEntries.filterNot { it.id in bridgeIds }
-        }
+    ) { generalEntries, scopedEntries, bridgeEntries ->
+        val mergedById = LinkedHashMap<String, GlobalRankEntry>()
+        bridgeEntries.forEach { mergedById[it.id] = it }
+        scopedEntries.forEach { if (it.id !in mergedById) mergedById[it.id] = it }
+        generalEntries.forEach { if (it.id !in mergedById) mergedById[it.id] = it }
+        mergedById.values.toList()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val rankingSnapshots: StateFlow<List<RankingSnapshot>> = combine(
@@ -825,8 +882,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         },
         combine(giftTransactions, members, rankingRulesConfig, roomTelemetryByRoom) { gifts, mems, rules, telemetry ->
             listOf(gifts, mems, rules, telemetry)
+        },
+        combine(serverRankingEntries, activeRoomViewers, _activeRoomId, discoveryRotationTicker) { srv, viewers, activeId, tick ->
+            listOf(srv, viewers, activeId, tick)
         }
-    ) { left, right ->
+    ) { left, right, extra ->
         @Suppress("UNCHECKED_CAST")
         val rooms = left[0] as List<LiveRoom>
         val acc = left[1] as? UserAccount
@@ -840,6 +900,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val rules = right[2] as RankingRulesConfig
         @Suppress("UNCHECKED_CAST")
         val telemetry = right[3] as Map<String, RoomTelemetrySnapshot>
+        @Suppress("UNCHECKED_CAST")
+        val srvEntries = extra[0] as List<GlobalRankEntry>
+        @Suppress("UNCHECKED_CAST")
+        val currentViewers = extra[1] as List<LiveRoomViewer>
+        val currentRoomId = extra[2] as? String
+        val tickMs = extra[3] as Long
 
         val uid = acc?.uid.orEmpty()
         val followedHostUids = followList
@@ -853,6 +919,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.category.isNotBlank()) add(it.category)
             }
         }
+        val dailyWindow = TimeUtils.computeUtcRankingWindow(RankingPeriod.DAILY.value, tickMs)
+        val serverPopularityDaily = srvEntries.filter {
+            it.category == GlobalRankCategory.POPULARITY.id &&
+                it.period == RankingPeriod.DAILY.value &&
+                (it.periodKey.isBlank() || it.periodKey == dailyWindow.periodKey)
+        }
+        val serverRoomDaily = srvEntries.filter {
+            it.category == GlobalRankCategory.ROOM.id &&
+                it.period == RankingPeriod.DAILY.value &&
+                (it.periodKey.isBlank() || it.periodKey == dailyWindow.periodKey)
+        }
+        val viewersByRoom = if (!currentRoomId.isNullOrBlank() && currentViewers.isNotEmpty()) {
+            mapOf(currentRoomId to currentViewers)
+        } else {
+            emptyMap()
+        }
         LiveDiscoveryEngine.rankDiscoveryFeed(
             rooms = rooms,
             currentUid = uid,
@@ -860,11 +942,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferredCategories = preferredCats,
             activeCategory = activeCategory,
             giftTransactions = gifts,
+            viewersByRoom = viewersByRoom,
             telemetryByRoom = telemetry,
             memberByUid = mems.associateBy { it.uid },
-            rules = rules
+            rules = rules,
+            serverPopularityEntries = serverPopularityDaily,
+            serverRoomEntries = serverRoomDaily,
+            nowMs = tickMs
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun selectTab(tab: HirayaMainTab) {
         _activeTab.value = tab
@@ -1019,6 +1108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _guestRewardHistory.value = DebugGuestPreviewData.sampleRewardHistory()
         _guestAuditLogs.value = DebugGuestPreviewData.sampleAuditLogs()
         _guestRankingSnapshots.value = DebugGuestPreviewData.sampleRankingSnapshots()
+        _guestRankingBadges.value = DebugGuestPreviewData.sampleRankingBadges()
         _activeTab.value = HirayaMainTab.LIVE
         _debugGuestAccount.value = DebugGuestPreviewData.createGuestAccount()
         showBanner("Debug Guest session active. Previewing internal screens.", isError = false)
@@ -1046,6 +1136,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestRewardHistory.value = emptyList()
             _guestAuditLogs.value = emptyList()
             _guestRankingSnapshots.value = emptyList()
+            _guestRankingBadges.value = emptyList()
             _milestoneCelebration.value = null
             _mysteryPackReveal.value = null
             authRepo.signOut()
@@ -1650,19 +1741,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val uid = acc.uid
         economyRepo.recordWatchMinute(uid)
         _watchMinutesToday.value = economyRepo.getWatchMinutesToday(uid)
-        val roomId = _activeRoomId.value
-        if (!roomId.isNullOrBlank()) {
-            viewModelScope.launch {
-                rankingRepo.emitWatchMinuteTelemetry(roomId, uid)
-                if (!isGuestAccount(acc)) {
-                    liveRepo.heartbeatViewer(roomId, uid)
-                }
+        val roomId = _activeRoomId.value ?: return
+        val room = activeRoom.value?.takeIf { it.id == roomId }
+            ?: liveRooms.value.firstOrNull { it.id == roomId }
+        if (room != null && !room.isActive) return
+        viewModelScope.launch {
+            rankingRepo.emitWatchMinuteTelemetry(roomId, uid)
+            if (!isGuestAccount(acc)) {
+                liveRepo.heartbeatViewer(roomId, uid)
             }
         }
     }
 
     fun recordRoomHeartInteraction(roomId: String) {
         val acc = currentAccount.value ?: return
+        val room = activeRoom.value?.takeIf { it.id == roomId }
+            ?: liveRooms.value.firstOrNull { it.id == roomId }
+        if (room != null && !room.isActive) return
         val maxPerMinute = rankingRulesConfig.value.roomRankWeights.spamInteractionCapPerMinute
         viewModelScope.launch {
             rankingRepo.emitHeartInteractionTelemetry(roomId, acc.uid, maxPerMinute)
@@ -1671,13 +1766,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val bursts = rankingRepo.roomTelemetry.value[roomId]?.suspiciousInteractionBursts ?: 0
             if (bursts == 0) {
                 _guestRooms.update { rooms ->
-                    rooms.map { if (it.id == roomId) it.copy(heartCount = it.heartCount + 1) else it }
+                    rooms.map { if (it.id == roomId && it.isActive) it.copy(heartCount = it.heartCount + 1) else it }
                 }
             }
         }
     }
 
     fun refreshGlobalRankings(category: GlobalRankCategory, period: RankingPeriod) {
+        _activeRankingSelection.value = category to period
         val acc = currentAccount.value ?: return
         if (isGuestAccount(acc)) return
         viewModelScope.launch {
@@ -2307,6 +2403,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             economyRepo.sendVirtualGiftDetailed(receiverUid, gift, quantity, roomId, pkBattleId)
                 .onSuccess { res ->
                     showBanner(res.message, isError = false)
+                    if (res.status.equals("completed", ignoreCase = true)) {
+                        val (_, activePeriod) = _activeRankingSelection.value
+                        rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.RICH, activePeriod)
+                        if (roomId.isNotBlank()) {
+                            rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.ROOM, activePeriod)
+                            rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.POPULARITY, activePeriod)
+                        }
+                    }
                     if (roomId.isNotBlank() && res.status.equals("completed", ignoreCase = true) && acc != null) {
                         val room = activeRoom.value?.takeIf { it.id == roomId }
                             ?: liveRooms.value.firstOrNull { it.id == roomId }

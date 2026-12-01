@@ -96,6 +96,7 @@ fun PartyRoomsScreen(
     ) {
         HirayaAppBackdrop()
         val multiGuestCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+        val multiGuestRows = remember(multiGuestRooms, multiGuestCols) { multiGuestRooms.chunked(multiGuestCols) }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -167,8 +168,7 @@ fun PartyRoomsScreen(
             // Multi-Guest Grid or Empty State
             if (showMultiGuest) {
                 if (multiGuestRooms.isNotEmpty()) {
-                    val rows = multiGuestRooms.chunked(multiGuestCols)
-                    items(rows) { rowRooms ->
+                    items(multiGuestRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -178,7 +178,7 @@ fun PartyRoomsScreen(
                                 LiveStreamCard(
                                     room = room,
                                     variant = DiscoveryCardVariant.POPULAR,
-                                    rankNumber = rec?.rankPosition,
+                                    rankNumber = rec?.rankPosition?.takeIf { it in 1..3 && rec.popularityScore > 0 },
                                     showEventBadges = true,
                                     isTrending = rec?.isTrending == true,
                                     reasonTag = rec?.reasonTag.orEmpty(),

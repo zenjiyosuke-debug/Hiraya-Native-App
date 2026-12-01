@@ -87,6 +87,8 @@ import com.example.core.ImageUtils
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.CommunityRole
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserInventoryItem
 import com.example.data.model.VirtualGiftItem
@@ -927,13 +929,14 @@ fun GiftPickerSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun MemberProfileBottomSheet(
     member: MemberDirectoryProfile,
     isSelf: Boolean,
     isFollowing: Boolean,
     followerCount: Int,
+    rankingStandings: List<GlobalRankEntry> = emptyList(),
     onDismiss: () -> Unit,
     onToggleFollow: () -> Unit,
     onMessage: () -> Unit,
@@ -1042,6 +1045,31 @@ fun MemberProfileBottomSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text("Region", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted))
+                    }
+                }
+            }
+
+            if (rankingStandings.isNotEmpty()) {
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rankingStandings.forEach { entry ->
+                        val catLabel = GlobalRankCategory.fromId(entry.category).label
+                        Surface(
+                            color = HirayaGold.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "$catLabel #${entry.rank}",
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = HirayaGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
                     }
                 }
             }

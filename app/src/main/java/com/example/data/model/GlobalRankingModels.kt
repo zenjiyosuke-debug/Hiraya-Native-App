@@ -10,7 +10,7 @@ enum class GlobalRankCategory(val id: String, val label: String) {
 
     companion object {
         fun fromId(raw: String?): GlobalRankCategory = when (raw?.trim()?.lowercase()) {
-            "room", "region_room" -> ROOM
+            "room" -> ROOM
             "popularity" -> POPULARITY
             "rich" -> RICH
             else -> ROOM
@@ -90,7 +90,9 @@ data class RankingScoreBreakdown(
     val giftActivityPoints: Int = 0,
     val uniqueViewersPoints: Int = 0,
     val consistencyOrMomentumPoints: Int = 0,
-    val antiCheatDampingFactor: Double = 1.0
+    val antiCheatDampingFactor: Double = 1.0,
+    val viewerDiversityScore: Double = 1.0,
+    val roomQualityScore: Double = 0.0
 )
 
 @Keep
@@ -119,6 +121,7 @@ data class GlobalRankEntry(
     val vipLevel: Int = 0,
     val supporterTier: String = "",
     val score: Int = 0,
+    val beansEarned: Int = 0,
     val diamondsSpent: Int = 0,
     val giftCount: Int = 0,
     val rank: Int = 0,
@@ -147,6 +150,7 @@ data class RankingHistoryWinner(
     val hostUid: String = "",
     val hostName: String = "",
     val score: Int = 0,
+    val beansEarned: Int = 0,
     val diamondsSpent: Int = 0
 )
 
@@ -166,6 +170,51 @@ data class RankingSnapshot(
     val totalParticipants: Int = 0,
     val totalScore: Int = 0,
     val finalizedAtIso: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class RankingBadge(
+    val id: String = "",
+    val uid: String = "",
+    val badgeKey: String = "",
+    val label: String = "",
+    val category: String = GlobalRankCategory.ROOM.id,
+    val period: String = RankingPeriod.DAILY.value,
+    val periodKey: String = "",
+    val rank: Int = 1,
+    val isPermanent: Boolean = false,
+    val expiresAtMs: Long = 0L,
+    val awardedAtIso: String = ""
+) {
+    fun isActive(nowMs: Long = System.currentTimeMillis()): Boolean =
+        isPermanent || expiresAtMs <= 0L || expiresAtMs > nowMs
+}
+
+@Keep
+@IgnoreExtraProperties
+data class RankingAuditLog(
+    val id: String = "",
+    val action: String = "",
+    val category: String = GlobalRankCategory.ROOM.id,
+    val period: String = RankingPeriod.DAILY.value,
+    val periodKey: String = "",
+    val targetId: String = "",
+    val txId: String = "",
+    val deltaScore: Int = 0,
+    val reason: String = "",
+    val actorUid: String = "",
+    val actorName: String = "",
+    val createdAtIso: String = ""
+)
+
+data class RankingSyncState(
+    val isLoading: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val isFromCache: Boolean = false,
+    val isOffline: Boolean = false,
+    val errorMessage: String? = null,
+    val lastUpdatedMs: Long = 0L
 )
 
 data class RoomTelemetrySnapshot(
@@ -196,5 +245,7 @@ data class DiscoveryRecommendationItem(
     val isTrending: Boolean = false,
     val isExplorationSlot: Boolean = false,
     val isFollowingHost: Boolean = false,
-    val reasonTag: String = ""
+    val reasonTag: String = "",
+    val viewerDiversityScore: Double = 1.0,
+    val roomQualityScore: Double = 0.0
 )

@@ -32,14 +32,17 @@ object TimeUtils {
         return formatRelativeMillis(timestamp.toDate().time)
     }
 
+    private val utcIsoParser: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+    }
+
     fun parseIsoMillis(iso: String): Long {
         if (iso.isBlank()) return 0L
         return try {
-            val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("UTC")
-            }
             val clean = iso.substringBefore(".").removeSuffix("Z")
-            fmt.parse(clean)?.time ?: 0L
+            utcIsoParser.get()?.parse(clean)?.time ?: 0L
         } catch (_: Exception) {
             0L
         }

@@ -89,8 +89,11 @@ import coil.compose.AsyncImage
 import com.example.core.TimeUtils
 import com.example.data.model.FollowRelation
 import com.example.data.model.GiftTransaction
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
 import com.example.data.model.LiveRoom
 import com.example.data.model.MediaPost
+import com.example.data.model.RankingBadge
 import com.example.data.model.ReportAppeal
 import com.example.data.model.RoomTaskRarity
 import com.example.data.model.RoomTaskRewardHistoryEntry
@@ -104,6 +107,7 @@ import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaBorder
@@ -145,6 +149,8 @@ fun ProfileScreen(
     onSignOut: () -> Unit = {},
     inventory: List<UserInventoryItem> = emptyList(),
     rewardHistory: List<RoomTaskRewardHistoryEntry> = emptyList(),
+    rankingBadges: List<RankingBadge> = emptyList(),
+    rankingStandings: List<GlobalRankEntry> = emptyList(),
     onEquipInventoryItem: (UserInventoryItem, Boolean) -> Unit = { _, _ -> }
 ) {
     var tab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Live, 2=Gifts, 3=Bag
@@ -814,6 +820,135 @@ fun ProfileScreen(
                     } else {
                         ShortcutCard("Messages", "Group & Direct Chats", Icons.Rounded.ChatBubbleOutline, onOpenMessages, Modifier.weight(1f))
                         ShortcutCard("Settings", "Profile & Privacy", Icons.Rounded.Settings, onOpenSettings, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        // Global Rankings & Badges Card
+        item {
+            val activeBadges = remember(rankingBadges) { rankingBadges.filter { it.isActive() } }
+            Surface(
+                onClick = onOpenEvents,
+                color = HirayaSurface,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.25f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("profile_global_rankings_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EmojiEvents,
+                                contentDescription = null,
+                                tint = HirayaGold,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Global Rankings & Badges",
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                        }
+                        Text(
+                            text = "Leaderboard →",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = HirayaGold,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlobalRankCategory.entries.forEach { cat ->
+                            val match = rankingStandings.firstOrNull { it.category == cat.id }
+                            Surface(
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (match != null) HirayaGold.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f)
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = match?.let { "#${it.rank}" } ?: "--",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = if (match != null) HirayaGold else HirayaTextMuted,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    )
+                                    Text(
+                                        text = cat.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaTextSecondary,
+                                            fontSize = 10.sp
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (match != null) {
+                                        val unit = if (cat == GlobalRankCategory.RICH) "💎" else "Beans"
+                                        Text(
+                                            text = "${formatCompactCount(match.score)} $unit",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = HirayaCyan,
+                                                fontSize = 9.5.sp
+                                            ),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeBadges.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            activeBadges.forEach { badge ->
+                                Surface(
+                                    color = HirayaGold.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.55f))
+                                ) {
+                                    Text(
+                                        text = "🏆 ${badge.label}",
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaGold,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

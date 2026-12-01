@@ -114,7 +114,6 @@ fun LiveStreamCard(
         !isInPk
     val showRankBadge = showEventBadges &&
         variant == DiscoveryCardVariant.POPULAR &&
-        (room.diamondScore > 0 || room.heatScore > 0) &&
         rankNumber != null &&
         rankNumber in 1..3
 

@@ -34,7 +34,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocationOn
@@ -164,12 +163,11 @@ fun DiscoveryHomeScreen(
             val recommendedIds = discoveryRecommendations.map { it.room.id }.toSet()
             val recommended = discoveryRecommendations.map { it.room }
             val remainder = liveRooms.filter { it.isActive && it.id !in recommendedIds }
-            recommended + remainder
+            (recommended + remainder).distinctBy { it.id }
         } else {
-            liveRooms.sortedWith(
-                compareByDescending<LiveRoom> { it.heatScore }
-                    .thenByDescending { it.diamondScore }
-            )
+            liveRooms
+                .distinctBy { it.id }
+                .filter { it.isActive }
         }
     }
 
@@ -370,6 +368,7 @@ private fun PopularDiscoveryPage(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+        val rows = remember(liveRooms, gridCols) { liveRooms.chunked(gridCols) }
 
         LazyColumn(
             contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 92.dp),
@@ -446,7 +445,7 @@ private fun PopularDiscoveryPage(
                 }
             }
 
-            // Trending Live Streams Grid
+            // Rank-Ordered Live Streams Grid
             if (liveRooms.isEmpty()) {
                 item {
                     EmptyLiveRoomsCard(
@@ -456,9 +455,7 @@ private fun PopularDiscoveryPage(
                     )
                 }
             } else {
-                val rankedIds = liveRooms.take(3).mapIndexed { i, r -> r.id to (i + 1) }.toMap()
-                val rows = liveRooms.chunked(gridCols)
-                items(rows) { rowRooms ->
+                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -469,7 +466,7 @@ private fun PopularDiscoveryPage(
                             LiveStreamCard(
                                 room = room,
                                 variant = DiscoveryCardVariant.POPULAR,
-                                rankNumber = rec?.rankPosition ?: rankedIds[room.id],
+                                rankNumber = rec?.rankPosition?.takeIf { it in 1..3 && rec.popularityScore > 0 },
                                 hostCity = hostProfile?.city.orEmpty(),
                                 hostCountry = hostProfile?.country.orEmpty(),
                                 isTrending = rec?.isTrending == true,
@@ -497,6 +494,7 @@ private fun FollowDiscoveryPage(
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+        val rows = remember(followingRooms, gridCols) { followingRooms.chunked(gridCols) }
 
         LazyColumn(
             contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 92.dp),
@@ -511,8 +509,7 @@ private fun FollowDiscoveryPage(
                     )
                 }
             } else {
-                val rows = followingRooms.chunked(gridCols)
-                items(rows) { rowRooms ->
+                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -567,7 +564,11 @@ private fun FeaturedSwipePage(
             }
         } else {
             val pager = rememberPagerState(pageCount = { rooms.size.coerceAtMost(20) })
-            VerticalPager(state = pager, modifier = Modifier.fillMaxSize()) { idx ->
+            VerticalPager(
+                state = pager,
+                key = { idx -> rooms[idx].id },
+                modifier = Modifier.fillMaxSize()
+            ) { idx ->
                 val room = rooms[idx]
                 val isPk = room.pkBattleId.isNotBlank() || room.category.equals("PK", true)
                 val badgeText = when {
@@ -789,6 +790,8 @@ private fun ExploreDiscoveryPage(
         }
     }
 
+    val roomRows = remember(filteredRooms) { filteredRooms.take(24).chunked(3) }
+
     LazyColumn(
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 92.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -973,8 +976,7 @@ private fun ExploreDiscoveryPage(
                 )
             }
         } else {
-            val roomRows = filteredRooms.take(24).chunked(3)
-            items(roomRows) { rowRooms ->
+            items(roomRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1073,6 +1075,8 @@ private fun NearbyDiscoveryPage(
             onDetectGps()
         }
     }
+
+    val nearbyRows = remember(liveRooms) { liveRooms.chunked(2) }
 
     LazyColumn(
         contentPadding = PaddingValues(10.dp, 8.dp, 10.dp, 92.dp),
@@ -1194,8 +1198,7 @@ private fun NearbyDiscoveryPage(
                 )
             }
         } else {
-            val rows = liveRooms.chunked(2)
-            items(rows) { pair ->
+            items(nearbyRows, key = { pair -> pair.joinToString("|") { it.id } }) { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

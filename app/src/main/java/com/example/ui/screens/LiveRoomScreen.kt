@@ -130,6 +130,7 @@ import com.example.data.model.PkBattle
 import com.example.data.model.RankingPeriod
 import com.example.data.model.RankingRulesConfig
 import com.example.data.model.RankingSnapshot
+import com.example.data.model.RankingSyncState
 import com.example.data.model.RoomDailyTaskClaim
 import com.example.data.model.RoomDailyTaskConfig
 import com.example.data.model.RoomDailyTaskContributor
@@ -280,6 +281,7 @@ fun LiveStageScreen(
     rankingRulesConfig: RankingRulesConfig = RankingRulesConfig(),
     serverRankingEntries: List<GlobalRankEntry> = emptyList(),
     rankingSnapshots: List<RankingSnapshot> = emptyList(),
+    rankingSyncState: RankingSyncState = RankingSyncState(),
     roomTelemetryByRoom: Map<String, RoomTelemetrySnapshot> = emptyMap(),
     onRefreshGlobalRankings: (GlobalRankCategory, RankingPeriod) -> Unit = { _, _ -> },
     onRecordHeartInteraction: (String) -> Unit = {},
@@ -1538,6 +1540,7 @@ fun LiveStageScreen(
             rulesConfig = rankingRulesConfig,
             serverEntries = serverRankingEntries,
             rankingSnapshots = rankingSnapshots,
+            syncState = rankingSyncState,
             onRefreshRankings = onRefreshGlobalRankings,
             onInspectMember = onInspectMember,
             onDismiss = { activeRankingTab = null },

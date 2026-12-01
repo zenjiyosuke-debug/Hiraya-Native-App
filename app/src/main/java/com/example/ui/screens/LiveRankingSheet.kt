@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -20,15 +20,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -65,20 +60,23 @@ import com.example.data.model.GlobalRankEntry
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.MemberDirectoryProfile
-import com.example.data.model.RankingHistoryWinner
 import com.example.data.model.RankingPeriod
 import com.example.data.model.RankingRulesConfig
 import com.example.data.model.RankingSnapshot
+import com.example.data.model.RankingSyncState
 import com.example.data.model.RoomTelemetrySnapshot
 import com.example.data.model.UserAccount
+import com.example.ui.components.GlobalRankingHistoryCard
+import com.example.ui.components.GlobalRankingPodium
+import com.example.ui.components.GlobalRankingRowCard
 import com.example.ui.components.HirayaAvatar
+import com.example.ui.components.RankingSyncStatusBanner
 import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
-import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextSecondary
@@ -113,6 +111,7 @@ fun LiveRankingBottomSheet(
     rulesConfig: RankingRulesConfig = RankingRulesConfig(),
     serverEntries: List<GlobalRankEntry> = emptyList(),
     rankingSnapshots: List<RankingSnapshot> = emptyList(),
+    syncState: RankingSyncState = RankingSyncState(),
     onRefreshRankings: (GlobalRankCategory, RankingPeriod) -> Unit = { _, _ -> },
     onInspectMember: (MemberDirectoryProfile) -> Unit = {},
     onDismiss: () -> Unit,
@@ -209,11 +208,11 @@ fun LiveRankingBottomSheet(
     val currentUserEntry = remember(entries, selectedTab, account.uid, currentRoom.id) {
         when (selectedTab) {
             LiveRankTab.RICH -> entries.firstOrNull { it.uid == account.uid }
-            LiveRankTab.ROOM, LiveRankTab.POPULARITY ->
-                entries.firstOrNull { it.hostUid == account.uid || (currentRoom.hostUid == account.uid && it.roomId == currentRoom.id) }
+            LiveRankTab.POPULARITY -> entries.firstOrNull { it.uid == account.uid || it.hostUid == account.uid }
+            LiveRankTab.ROOM -> entries.firstOrNull { it.roomId == currentRoom.id || it.hostUid == account.uid }
         }
     }
-    val scoreUnit = if (selectedTab == LiveRankTab.RICH) "Diamonds" else "pts"
+    val scoreUnit = if (selectedTab == LiveRankTab.RICH) "Diamonds" else "Beans"
 
     val handleEntryClick: (GlobalRankEntry) -> Unit = { entry ->
         if (selectedTab == LiveRankTab.RICH) {
@@ -228,18 +227,36 @@ fun LiveRankingBottomSheet(
             onDismiss()
             onInspectMember(profile)
         } else {
-            val targetRoom = entry.room ?: roomsById[entry.roomId]
-            if (targetRoom != null) {
+            val activeHostRoom = if (selectedTab == LiveRankTab.POPULARITY) {
+                val hostKey = entry.hostUid.ifBlank { entry.uid }
+                allRooms.firstOrNull { it.hostUid == hostKey && it.isActive }
+            } else {
+                null
+            }
+            val targetRoom = activeHostRoom ?: entry.room ?: roomsById[entry.roomId]
+            if (targetRoom != null && targetRoom.isActive) {
                 if (isLiveHost && targetRoom.id != currentRoom.id) {
                     hostNavBlockedNote = "You are currently live. End your stream before visiting another live room."
-                } else if (!targetRoom.isActive) {
-                    hostNavBlockedNote = "This live stream has ended."
                 } else {
                     onDismiss()
                     if (targetRoom.id != currentRoom.id) {
                         onNavigateToRoom(targetRoom)
                     }
                 }
+            } else if (selectedTab == LiveRankTab.POPULARITY) {
+                val hostKey = entry.hostUid.ifBlank { entry.uid }
+                val profile = memberMap[hostKey] ?: MemberDirectoryProfile(
+                    uid = hostKey,
+                    username = entry.username.ifBlank { entry.hostName.lowercase().replace(" ", "_") },
+                    displayName = entry.hostName.ifBlank { entry.displayName },
+                    profilePicture = entry.avatarUrl,
+                    userLevel = entry.userLevel,
+                    vipLevel = entry.vipLevel
+                )
+                onDismiss()
+                onInspectMember(profile)
+            } else {
+                hostNavBlockedNote = "This live stream has ended."
             }
         }
     }
@@ -408,203 +425,117 @@ fun LiveRankingBottomSheet(
                 }
             }
 
+            RankingSyncStatusBanner(
+                syncState = syncState,
+                isEmpty = if (showHistoryMode) historySnapshots.isEmpty() else entries.isEmpty(),
+                onRetry = { onRefreshRankings(selectedTab.toCategory(), selectedPeriod) },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+
             // Leaderboard Content (Live vs History)
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(352.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (showHistoryMode) {
-                    if (historySnapshots.isEmpty()) {
-                        item(key = "empty_history") {
-                            EmptyRankNoticeCard(
-                                title = "No archived ${selectedPeriod.label.lowercase()} winners yet",
-                                body = "Completed UTC ${selectedPeriod.label.lowercase()} windows are archived here without overwriting live records."
-                            )
-                        }
-                    } else {
-                        items(historySnapshots, key = { it.id }) { snapshot ->
-                            RankingHistoryArchiveCard(
-                                snapshot = snapshot,
-                                scoreUnit = scoreUnit,
-                                onInspectWinner = { winner ->
-                                    if (selectedTab == LiveRankTab.RICH) {
-                                        val profile = memberMap[winner.uid] ?: MemberDirectoryProfile(
-                                            uid = winner.uid,
-                                            username = winner.username.ifBlank { winner.displayName.lowercase().replace(" ", "_") },
-                                            displayName = winner.displayName,
-                                            profilePicture = winner.avatarUrl
-                                        )
-                                        onDismiss()
-                                        onInspectMember(profile)
-                                    } else {
-                                        roomsById[winner.roomId]?.takeIf { it.isActive }?.let { active ->
-                                            if (isLiveHost && active.id != currentRoom.id) {
-                                                hostNavBlockedNote = "You are currently live. End your stream before visiting another live room."
-                                            } else {
-                                                onDismiss()
-                                                if (active.id != currentRoom.id) onNavigateToRoom(active)
-                                            }
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    }
-                } else {
-                    if (topThree.isNotEmpty()) {
-                        item(key = "podium_row") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                listOf(1, 0, 2).forEach { idx ->
-                                    val item = topThree.getOrNull(idx)
-                                    val rank = idx + 1
-                                    PodiumSlotCard(
-                                        rank = rank,
-                                        entry = item,
-                                        isRichTab = selectedTab == LiveRankTab.RICH,
-                                        scoreUnit = scoreUnit,
-                                        onClick = { item?.let(handleEntryClick) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+            AnimatedContent(
+                targetState = Triple(selectedTab, selectedPeriod, showHistoryMode),
+                label = "live_rank_content_transition"
+            ) { (_, _, historyVisible) ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(352.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (historyVisible) {
+                        if (historySnapshots.isEmpty()) {
+                            item(key = "empty_history") {
+                                EmptyRankNoticeCard(
+                                    title = "No archived ${selectedPeriod.label.lowercase()} winners yet",
+                                    body = "Completed UTC ${selectedPeriod.label.lowercase()} windows are archived here without overwriting live records."
+                                )
                             }
-                        }
-                    } else {
-                        item(key = "empty_ranks") {
-                            EmptyRankNoticeCard(
-                                title = "No ranking activity yet",
-                                body = when (selectedTab) {
-                                    LiveRankTab.ROOM -> "Host active live streams with genuine engagement, watch time, and gifts to enter Room Rank."
-                                    LiveRankTab.POPULARITY -> "Build viewer retention and momentum to climb the Global Popularity Rank."
-                                    LiveRankTab.RICH -> "Send completed gifts in live rooms to appear on the Global Rich Rank."
-                                }
-                            )
-                        }
-                    }
-
-                    items(restEntries, key = { "${selectedTab.id}_${selectedPeriod.value}_${it.id}" }) { row ->
-                        val title = if (selectedTab == LiveRankTab.RICH) {
-                            row.displayName.ifBlank { "Supporter" }
                         } else {
-                            row.roomName.ifBlank { row.displayName }
-                        }
-                        val subtitle = when (selectedTab) {
-                            LiveRankTab.RICH -> "${row.supporterTier.ifBlank { "Supporter" }} · Lv.${row.userLevel}"
-                            LiveRankTab.ROOM -> "Host: ${row.hostName.ifBlank { row.displayName }} · ${row.uniqueViewers} viewers"
-                            LiveRankTab.POPULARITY -> "${row.hostName.ifBlank { row.displayName }} · ${row.qualifiedWatchMinutes}m watch"
-                        }
-                        val thumbUrl = if (selectedTab == LiveRankTab.RICH) {
-                            row.avatarUrl
-                        } else {
-                            row.roomThumbnail.ifBlank { row.avatarUrl }
-                        }
-                        val canClick = selectedTab == LiveRankTab.RICH || row.room != null || roomsById[row.roomId] != null
-
-                        Surface(
-                            color = HirayaInnerPanel,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = canClick) { handleEntryClick(row) }
-                                .testTag("live_rank_row_${row.rank}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    text = "${row.rank}",
-                                    fontFamily = JetBrainsMonoFamily,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = HirayaTextMuted,
-                                    modifier = Modifier.width(24.dp)
-                                )
-                                HirayaAvatar(
-                                    imageUrl = thumbUrl,
-                                    displayName = title,
-                                    size = 38.dp,
-                                    showRing = false
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = title,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (row.isTrending && selectedTab != LiveRankTab.RICH) {
-                                            Surface(
-                                                color = HirayaMagenta.copy(alpha = 0.25f),
-                                                shape = RoundedCornerShape(999.dp)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.TrendingUp,
-                                                        contentDescription = null,
-                                                        tint = HirayaGold,
-                                                        modifier = Modifier.size(10.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Trending",
-                                                        fontSize = 9.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = HirayaGold
-                                                    )
+                            items(historySnapshots, key = { it.id }) { snapshot ->
+                                GlobalRankingHistoryCard(
+                                    snapshot = snapshot,
+                                    scoreUnit = scoreUnit,
+                                    modifier = Modifier.animateItem(),
+                                    onInspectWinner = { winner ->
+                                        if (selectedTab == LiveRankTab.RICH) {
+                                            val profile = memberMap[winner.uid] ?: MemberDirectoryProfile(
+                                                uid = winner.uid,
+                                                username = winner.username.ifBlank { winner.displayName.lowercase().replace(" ", "_") },
+                                                displayName = winner.displayName,
+                                                profilePicture = winner.avatarUrl
+                                            )
+                                            onDismiss()
+                                            onInspectMember(profile)
+                                        } else {
+                                            val hostKey = winner.hostUid.ifBlank { winner.uid }
+                                            val activeRoom = roomsById[winner.roomId]?.takeIf { it.isActive }
+                                                ?: if (selectedTab == LiveRankTab.POPULARITY) allRooms.firstOrNull { it.hostUid == hostKey && it.isActive } else null
+                                            if (activeRoom != null) {
+                                                if (isLiveHost && activeRoom.id != currentRoom.id) {
+                                                    hostNavBlockedNote = "You are currently live. End your stream before visiting another live room."
+                                                } else {
+                                                    onDismiss()
+                                                    if (activeRoom.id != currentRoom.id) onNavigateToRoom(activeRoom)
                                                 }
+                                            } else if (selectedTab == LiveRankTab.POPULARITY && hostKey.isNotBlank()) {
+                                                val profile = memberMap[hostKey] ?: MemberDirectoryProfile(
+                                                    uid = hostKey,
+                                                    username = winner.username.ifBlank { winner.hostName.lowercase().replace(" ", "_") },
+                                                    displayName = winner.hostName.ifBlank { winner.displayName },
+                                                    profilePicture = winner.avatarUrl
+                                                )
+                                                onDismiss()
+                                                onInspectMember(profile)
+                                            } else {
+                                                hostNavBlockedNote = "This live stream has ended."
                                             }
                                         }
                                     }
-                                    Text(
-                                        text = subtitle,
-                                        fontSize = 11.sp,
-                                        color = HirayaTextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (selectedTab == LiveRankTab.RICH) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Diamond,
-                                            contentDescription = null,
-                                            tint = HirayaCyan,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = "${formatCompactLiveCount(row.score)} $scoreUnit",
-                                        fontFamily = JetBrainsMonoFamily,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = HirayaGold
-                                    )
-                                }
+                                )
                             }
+                        }
+                    } else {
+                        if (topThree.isNotEmpty()) {
+                            item(key = "podium_row") {
+                                GlobalRankingPodium(
+                                    topThree = topThree,
+                                    category = selectedTab.toCategory(),
+                                    scoreUnit = scoreUnit,
+                                    onEntryClick = handleEntryClick
+                                )
+                            }
+                        } else if (!syncState.isLoading) {
+                            item(key = "empty_ranks") {
+                                EmptyRankNoticeCard(
+                                    title = "No ranking activity yet",
+                                    body = when (selectedTab) {
+                                        LiveRankTab.ROOM -> "Send or receive valid gifts inside live rooms to earn Beans for this period's Room Rank."
+                                        LiveRankTab.POPULARITY -> "Hosts who earn Beans from valid gifts during this UTC period appear on Global Popularity Rank."
+                                        LiveRankTab.RICH -> "Send completed gifts in live rooms to appear on the Global Rich Rank."
+                                    }
+                                )
+                            }
+                        }
+
+                        items(restEntries, key = { "${selectedTab.id}_${selectedPeriod.value}_${it.id}" }) { row ->
+                            val isMine = when (selectedTab) {
+                                LiveRankTab.RICH -> row.uid == account.uid
+                                LiveRankTab.POPULARITY -> row.uid == account.uid || row.hostUid == account.uid
+                                LiveRankTab.ROOM ->
+                                    row.hostUid == account.uid || (currentRoom.hostUid == account.uid && row.roomId == currentRoom.id)
+                            }
+                            GlobalRankingRowCard(
+                                entry = row,
+                                category = selectedTab.toCategory(),
+                                scoreUnit = scoreUnit,
+                                isCurrentUser = isMine,
+                                onClick = { handleEntryClick(row) },
+                                modifier = Modifier
+                                    .animateItem()
+                                    .testTag("live_rank_row_${row.rank}")
+                            )
                         }
                     }
                 }
@@ -717,231 +648,6 @@ private fun EmptyRankNoticeCard(title: String, body: String) {
                 color = HirayaTextSecondary,
                 textAlign = TextAlign.Center
             )
-        }
-    }
-}
-
-@Composable
-private fun RankingHistoryArchiveCard(
-    snapshot: RankingSnapshot,
-    scoreUnit: String,
-    onInspectWinner: (RankingHistoryWinner) -> Unit
-) {
-    Surface(
-        color = HirayaInnerPanel,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.28f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = snapshot.periodLabel.ifBlank { snapshot.periodKey },
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = HirayaGold
-                )
-                Text(
-                    text = "Finalized",
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = HirayaCyan
-                )
-            }
-            snapshot.winners.take(3).forEach { winner ->
-                val title = if (winner.entryType == "room") {
-                    winner.roomName.ifBlank { winner.displayName }
-                } else {
-                    winner.displayName
-                }
-                val subtitle = if (winner.entryType == "room") {
-                    "Host: ${winner.hostName.ifBlank { winner.displayName }}"
-                } else {
-                    "@${winner.username.ifBlank { "supporter" }}"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onInspectWinner(winner) }
-                        .padding(vertical = 4.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "#${winner.rank}",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Black,
-                        color = when (winner.rank) {
-                            1 -> Color(0xFFF59E0B)
-                            2 -> Color(0xFF93C5FD)
-                            else -> Color(0xFFFB923C)
-                        }
-                    )
-                    HirayaAvatar(
-                        imageUrl = if (winner.entryType == "room") winner.roomThumbnail.ifBlank { winner.avatarUrl } else winner.avatarUrl,
-                        displayName = title,
-                        size = 30.dp,
-                        showRing = false
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = title,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = subtitle,
-                            fontSize = 10.sp,
-                            color = HirayaTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = "${formatCompactLiveCount(winner.score)} $scoreUnit",
-                        fontFamily = JetBrainsMonoFamily,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = HirayaGold
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PodiumSlotCard(
-    rank: Int,
-    entry: GlobalRankEntry?,
-    isRichTab: Boolean,
-    scoreUnit: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = when (rank) {
-        1 -> Color(0xFFF59E0B)
-        2 -> Color(0xFF60A5FA)
-        else -> Color(0xFFF97316)
-    }
-    val podiumHeight = if (rank == 1) 174.dp else 152.dp
-    val title = entry?.let {
-        if (isRichTab) it.displayName.ifBlank { "Supporter" } else it.roomName.ifBlank { it.displayName }
-    }.orEmpty()
-    val thumb = entry?.let {
-        if (isRichTab) it.avatarUrl else it.roomThumbnail.ifBlank { it.avatarUrl }
-    }.orEmpty()
-
-    Box(
-        modifier = modifier
-            .height(podiumHeight)
-            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(accent.copy(alpha = 0.2f), HirayaSurface.copy(alpha = 0.1f))
-                )
-            )
-            .border(
-                1.dp,
-                accent.copy(alpha = 0.35f),
-                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
-            )
-            .clickable(enabled = entry != null, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        if (entry == null) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Text("Top $rank", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = HirayaTextMuted)
-                Text("Open", fontSize = 10.sp, color = HirayaTextMuted)
-            }
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (rank == 1) {
-                    Icon(
-                        imageVector = Icons.Rounded.WorkspacePremium,
-                        contentDescription = "Top 1",
-                        tint = HirayaGold,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Box {
-                    Box(
-                        modifier = Modifier
-                            .size(if (rank == 1) 54.dp else 46.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, accent, CircleShape)
-                    ) {
-                        HirayaAvatar(
-                            imageUrl = thumb,
-                            displayName = title,
-                            size = if (rank == 1) 54.dp else 46.dp,
-                            showRing = false
-                        )
-                    }
-                    Surface(
-                        color = accent,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .align(Alignment.TopEnd)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "$rank",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color(0xFF1A0836)
-                            )
-                        }
-                    }
-                }
-                Text(
-                    text = title,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-                if (!isRichTab && entry.hostName.isNotBlank()) {
-                    Text(
-                        text = entry.hostName,
-                        fontSize = 9.5.sp,
-                        color = HirayaTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center
-                    )
-                }
-                Text(
-                    text = "${formatCompactLiveCount(entry.score)} $scoreUnit",
-                    fontSize = 10.sp,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = FontWeight.Bold,
-                    color = accent,
-                    maxLines = 1
-                )
-            }
         }
     }
 }

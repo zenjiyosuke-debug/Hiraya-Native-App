@@ -68,6 +68,7 @@ class AppContainer(context: Context) {
         backendBridge = backendBridge
     )
     val globalRankingRepository = GlobalRankingRepository(
+        context = appContext,
         auth = auth,
         firestore = firestore,
         backendBridge = backendBridge

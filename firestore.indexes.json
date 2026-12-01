@@ -14,7 +14,7 @@
       "fields": [
         { "fieldPath": "category", "order": "ASCENDING" },
         { "fieldPath": "period", "order": "ASCENDING" },
-        { "fieldPath": "scopeId", "order": "ASCENDING" },
+        { "fieldPath": "periodKey", "order": "ASCENDING" },
         { "fieldPath": "score", "order": "DESCENDING" }
       ]
     },
@@ -24,7 +24,6 @@
       "fields": [
         { "fieldPath": "category", "order": "ASCENDING" },
         { "fieldPath": "period", "order": "ASCENDING" },
-        { "fieldPath": "scopeId", "order": "ASCENDING" },
         { "fieldPath": "endsAtMs", "order": "DESCENDING" }
       ]
     },

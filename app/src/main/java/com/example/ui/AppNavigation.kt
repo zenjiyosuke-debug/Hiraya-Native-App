@@ -49,7 +49,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
 import com.example.data.model.LiveRoomType
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
@@ -282,6 +285,10 @@ private fun AuthenticatedAppShell(
     val milestoneCelebration by viewModel.milestoneCelebration.collectAsStateWithLifecycle()
     val mysteryPackReveal by viewModel.mysteryPackReveal.collectAsStateWithLifecycle()
     val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+    val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
+    val activeRankingPeriods by viewModel.activeRankingPeriods.collectAsStateWithLifecycle()
+    val userRankingBadges by viewModel.userRankingBadges.collectAsStateWithLifecycle()
+    val rankingAuditLogs by viewModel.rankingAuditLogs.collectAsStateWithLifecycle()
     val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
     val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
     val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
@@ -497,6 +504,66 @@ private fun AuthenticatedAppShell(
                                             .fillMaxSize()
                                             .padding(top = topChromeHeightDp)
                                     ) {
+                                        val myStandings = remember(
+                                            account.uid,
+                                            liveRooms,
+                                            giftTransactions,
+                                            members,
+                                            roomTelemetryByRoom,
+                                            rankingRulesConfig,
+                                            serverRankingEntries
+                                        ) {
+                                            val memberMap = members.associateBy { it.uid }
+                                            val roomsMap = liveRooms.associateBy { it.id }
+                                            val dailyKey = com.example.core.TimeUtils.computeUtcRankingWindow("daily").periodKey
+                                            val roomRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                serverRankingEntries.filter {
+                                                    it.category == GlobalRankCategory.ROOM.id &&
+                                                        it.period == "daily" &&
+                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                },
+                                                GlobalRankingEngine.computeRoomRankEntries(
+                                                    rooms = liveRooms,
+                                                    giftTransactions = giftTransactions,
+                                                    telemetryByRoom = roomTelemetryByRoom,
+                                                    memberByUid = memberMap,
+                                                    rules = rankingRulesConfig
+                                                ),
+                                                roomsMap
+                                            )
+                                            val popRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                serverRankingEntries.filter {
+                                                    it.category == GlobalRankCategory.POPULARITY.id &&
+                                                        it.period == "daily" &&
+                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                },
+                                                GlobalRankingEngine.computePopularityRankEntries(
+                                                    rooms = liveRooms,
+                                                    giftTransactions = giftTransactions,
+                                                    telemetryByRoom = roomTelemetryByRoom,
+                                                    memberByUid = memberMap,
+                                                    rules = rankingRulesConfig
+                                                ),
+                                                roomsMap
+                                            )
+                                            val richRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                serverRankingEntries.filter {
+                                                    it.category == GlobalRankCategory.RICH.id &&
+                                                        it.period == "daily" &&
+                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                },
+                                                GlobalRankingEngine.computeRichRankEntries(
+                                                    giftTransactions = giftTransactions,
+                                                    memberByUid = memberMap
+                                                ),
+                                                roomsMap
+                                            )
+                                            listOfNotNull(
+                                                roomRanks.firstOrNull { it.hostUid == account.uid },
+                                                popRanks.firstOrNull { it.uid == account.uid || it.hostUid == account.uid },
+                                                richRanks.firstOrNull { it.uid == account.uid }
+                                            )
+                                        }
                                         ProfileScreen(
                                             account = account,
                                             wallet = wallet,
@@ -519,6 +586,8 @@ private fun AuthenticatedAppShell(
                                             onSignOut = viewModel::signOut,
                                             inventory = userInventory,
                                             rewardHistory = roomTaskRewardHistory,
+                                            rankingBadges = userRankingBadges,
+                                            rankingStandings = myStandings,
                                             onEquipInventoryItem = viewModel::equipInventoryItem
                                         )
                                     }
@@ -717,6 +786,7 @@ private fun AuthenticatedAppShell(
                         rankingRulesConfig = rankingRulesConfig,
                         serverRankingEntries = serverRankingEntries,
                         rankingSnapshots = rankingSnapshots,
+                        rankingSyncState = rankingSyncState,
                         roomTelemetryByRoom = roomTelemetryByRoom,
                         onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
                         onRecordHeartInteraction = viewModel::recordRoomHeartInteraction,
@@ -760,6 +830,7 @@ private fun AuthenticatedAppShell(
                     rankingRulesConfig = rankingRulesConfig,
                     serverRankingEntries = serverRankingEntries,
                     rankingSnapshots = rankingSnapshots,
+                    rankingSyncState = rankingSyncState,
                     roomTelemetryByRoom = roomTelemetryByRoom,
                     onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
                     onEnterRoom = { room ->
@@ -803,7 +874,10 @@ private fun AuthenticatedAppShell(
                     roomTaskAuditLogs = roomTaskAuditLogs,
                     onSaveRoomTaskConfig = viewModel::adminSaveRoomTaskConfig,
                     onToggleRoomTaskPunishment = viewModel::adminToggleRoomTaskPunishment,
-                    onReverseRoomGiftContribution = viewModel::adminReverseRoomGiftContribution
+                    onReverseRoomGiftContribution = viewModel::adminReverseRoomGiftContribution,
+                    rankingRulesConfig = rankingRulesConfig,
+                    activeRankingPeriods = activeRankingPeriods,
+                    rankingAuditLogs = rankingAuditLogs
                 )
             }
         }
@@ -851,11 +925,72 @@ private fun AuthenticatedAppShell(
     inspectedMember?.let { m ->
         val isFollowing = follows.any { it.followerUid == account.uid && it.targetUid == m.uid }
         val followerCount = follows.count { it.targetUid == m.uid }
+        val memberStandings = remember(
+            m.uid,
+            liveRooms,
+            giftTransactions,
+            members,
+            roomTelemetryByRoom,
+            rankingRulesConfig,
+            serverRankingEntries
+        ) {
+            val memberMap = members.associateBy { it.uid }
+            val roomsMap = liveRooms.associateBy { it.id }
+            val dailyKey = com.example.core.TimeUtils.computeUtcRankingWindow("daily").periodKey
+            val roomRanks = GlobalRankingEngine.mergeWithServerEntries(
+                serverRankingEntries.filter {
+                    it.category == GlobalRankCategory.ROOM.id &&
+                        it.period == "daily" &&
+                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                },
+                GlobalRankingEngine.computeRoomRankEntries(
+                    rooms = liveRooms,
+                    giftTransactions = giftTransactions,
+                    telemetryByRoom = roomTelemetryByRoom,
+                    memberByUid = memberMap,
+                    rules = rankingRulesConfig
+                ),
+                roomsMap
+            )
+            val popRanks = GlobalRankingEngine.mergeWithServerEntries(
+                serverRankingEntries.filter {
+                    it.category == GlobalRankCategory.POPULARITY.id &&
+                        it.period == "daily" &&
+                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                },
+                GlobalRankingEngine.computePopularityRankEntries(
+                    rooms = liveRooms,
+                    giftTransactions = giftTransactions,
+                    telemetryByRoom = roomTelemetryByRoom,
+                    memberByUid = memberMap,
+                    rules = rankingRulesConfig
+                ),
+                roomsMap
+            )
+            val richRanks = GlobalRankingEngine.mergeWithServerEntries(
+                serverRankingEntries.filter {
+                    it.category == GlobalRankCategory.RICH.id &&
+                        it.period == "daily" &&
+                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                },
+                GlobalRankingEngine.computeRichRankEntries(
+                    giftTransactions = giftTransactions,
+                    memberByUid = memberMap
+                ),
+                roomsMap
+            )
+            listOfNotNull(
+                roomRanks.firstOrNull { it.hostUid == m.uid },
+                popRanks.firstOrNull { it.uid == m.uid || it.hostUid == m.uid },
+                richRanks.firstOrNull { it.uid == m.uid }
+            )
+        }
         MemberProfileBottomSheet(
             member = m,
             isSelf = m.uid == account.uid,
             isFollowing = isFollowing,
             followerCount = followerCount,
+            rankingStandings = memberStandings,
             onDismiss = { inspectedMember = null },
             onToggleFollow = { viewModel.toggleFollow(m.uid) },
             onMessage = {

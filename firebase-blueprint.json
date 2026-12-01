@@ -927,6 +927,7 @@
         "startsAtMs": { "type": "integer" },
         "endsAtMs": { "type": "integer" },
         "winners": { "type": "array" },
+        "allEntries": { "type": "array" },
         "totalParticipants": { "type": "integer" },
         "totalScore": { "type": "integer" },
         "finalizedAtIso": { "type": "string", "format": "date-time" }

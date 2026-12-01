@@ -1,23 +1,30 @@
 package com.example.data.repository
 
+import android.content.Context
 import com.example.core.FirestoreErrorHandler
+import com.example.core.NetworkKind
 import com.example.core.OperationType
 import com.example.core.TimeUtils
+import com.example.core.readNetworkSignalInfo
 import com.example.data.model.DiscoveryWeights
 import com.example.data.model.GlobalRankCategory
 import com.example.data.model.GlobalRankEntry
 import com.example.data.model.PopularityRankWeights
+import com.example.data.model.RankingAuditLog
+import com.example.data.model.RankingBadge
 import com.example.data.model.RankingHistoryWinner
 import com.example.data.model.RankingPeriod
 import com.example.data.model.RankingPeriodDoc
 import com.example.data.model.RankingRulesConfig
 import com.example.data.model.RankingScoreBreakdown
 import com.example.data.model.RankingSnapshot
+import com.example.data.model.RankingSyncState
 import com.example.data.model.RoomRankWeights
 import com.example.data.model.RoomTelemetrySnapshot
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
@@ -28,10 +35,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 class GlobalRankingRepository(
+    private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val backendBridge: BackendBridgeClient
@@ -45,9 +54,15 @@ class GlobalRankingRepository(
     private val _backendSnapshots = MutableStateFlow<List<RankingSnapshot>>(emptyList())
     val backendSnapshots: StateFlow<List<RankingSnapshot>> = _backendSnapshots.asStateFlow()
 
+    private val _syncState = MutableStateFlow(RankingSyncState())
+    val syncState: StateFlow<RankingSyncState> = _syncState.asStateFlow()
+
     private val lastWatchEmitMs = ConcurrentHashMap<String, Long>()
     private val lastHeartEmitMs = ConcurrentHashMap<String, Long>()
     private val heartWindowCounts = ConcurrentHashMap<String, Pair<Long, Int>>()
+
+    private fun isDeviceOffline(): Boolean =
+        runCatching { readNetworkSignalInfo(context).kind == NetworkKind.OFFLINE }.getOrDefault(false)
 
     fun observeRulesConfig(): Flow<RankingRulesConfig> = callbackFlow {
         val reg = firestore.collection("rankingRulesConfig").document("global")
@@ -101,21 +116,97 @@ class GlobalRankingRepository(
     }
 
     fun observeServerRankingEntries(): Flow<List<GlobalRankEntry>> = callbackFlow {
+        _syncState.update { it.copy(isLoading = it.lastUpdatedMs == 0L, isOffline = isDeviceOffline()) }
         val reg = firestore.collection("rankingEntries")
             .orderBy("score", Query.Direction.DESCENDING)
             .limit(180)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
                     FirestoreErrorHandler.handle(error, OperationType.LIST, "rankingEntries")
+                    _syncState.update {
+                        it.copy(
+                            isLoading = false,
+                            isOffline = isDeviceOffline(),
+                            errorMessage = error.localizedMessage ?: "Unable to load live rankings."
+                        )
+                    }
                     trySend(emptyList())
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.map { mapRankEntry(it) }.orEmpty()
+                val fromCache = snap?.metadata?.isFromCache == true
+                _syncState.update {
+                    it.copy(
+                        isLoading = false,
+                        isFromCache = fromCache,
+                        isOffline = isDeviceOffline(),
+                        errorMessage = null,
+                        lastUpdatedMs = System.currentTimeMillis()
+                    )
+                }
                 trySend(list)
             }
         awaitClose { reg.remove() }
     }.catch { e ->
         if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        _syncState.update {
+            it.copy(
+                isLoading = false,
+                isOffline = isDeviceOffline(),
+                errorMessage = e.localizedMessage ?: "Unable to sync rankings."
+            )
+        }
+        emit(emptyList())
+    }
+
+    fun observeScopedRankingEntries(
+        category: GlobalRankCategory,
+        period: RankingPeriod,
+        periodKey: String
+    ): Flow<List<GlobalRankEntry>> = callbackFlow {
+        _syncState.update { it.copy(isLoading = it.lastUpdatedMs == 0L, isOffline = isDeviceOffline()) }
+        val reg = firestore.collection("rankingEntries")
+            .whereEqualTo("category", category.id)
+            .whereEqualTo("period", period.value)
+            .whereEqualTo("periodKey", periodKey)
+            .orderBy("score", Query.Direction.DESCENDING)
+            .limit(100)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handle(error, OperationType.LIST, "rankingEntries/${category.id}")
+                    _syncState.update {
+                        it.copy(
+                            isLoading = false,
+                            isOffline = isDeviceOffline(),
+                            errorMessage = error.localizedMessage ?: "Unable to load ${category.label}."
+                        )
+                    }
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { mapRankEntry(it) }.orEmpty()
+                val fromCache = snap?.metadata?.isFromCache == true
+                _syncState.update {
+                    it.copy(
+                        isLoading = false,
+                        isFromCache = fromCache,
+                        isOffline = isDeviceOffline(),
+                        errorMessage = null,
+                        lastUpdatedMs = System.currentTimeMillis()
+                    )
+                }
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        _syncState.update {
+            it.copy(
+                isLoading = false,
+                isOffline = isDeviceOffline(),
+                errorMessage = e.localizedMessage ?: "Unable to load scoped rankings."
+            )
+        }
         emit(emptyList())
     }
 
@@ -123,7 +214,7 @@ class GlobalRankingRepository(
         val reg = firestore.collection("rankingSnapshots")
             .orderBy("endsAtMs", Query.Direction.DESCENDING)
             .limit(60)
-            .addSnapshotListener { snap, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snap, error ->
                 if (error != null) {
                     FirestoreErrorHandler.handle(error, OperationType.LIST, "rankingSnapshots")
                     trySend(emptyList())
@@ -138,11 +229,104 @@ class GlobalRankingRepository(
         emit(emptyList())
     }
 
+    fun observeUserRankingBadges(uid: String): Flow<List<RankingBadge>> = callbackFlow {
+        if (uid.isBlank()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val reg = firestore.collection("rankingBadges")
+            .whereEqualTo("uid", uid)
+            .orderBy("expiresAtMs", Query.Direction.DESCENDING)
+            .limit(20)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handle(error, OperationType.LIST, "rankingBadges/$uid")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    RankingBadge(
+                        id = d.getString("id") ?: d.id,
+                        uid = d.getString("uid") ?: uid,
+                        badgeKey = d.getString("badgeKey") ?: "",
+                        label = d.getString("label") ?: "",
+                        category = GlobalRankCategory.fromId(d.getString("category")).id,
+                        period = d.getString("period") ?: RankingPeriod.DAILY.value,
+                        periodKey = d.getString("periodKey") ?: "",
+                        rank = (d.get("rank") as? Number)?.toInt() ?: 1,
+                        isPermanent = d.getBoolean("isPermanent") ?: false,
+                        expiresAtMs = (d.get("expiresAtMs") as? Number)?.toLong() ?: 0L,
+                        awardedAtIso = d.getString("awardedAtIso") ?: ""
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    fun observeRankingAuditLogs(isAdmin: Boolean): Flow<List<RankingAuditLog>> = callbackFlow {
+        if (!isAdmin) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val reg = firestore.collection("rankingAuditLogs")
+            .orderBy("createdAtIso", Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handle(error, OperationType.LIST, "rankingAuditLogs")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.map { d ->
+                    RankingAuditLog(
+                        id = d.getString("id") ?: d.id,
+                        action = d.getString("action") ?: "",
+                        category = GlobalRankCategory.fromId(d.getString("category")).id,
+                        period = d.getString("period") ?: RankingPeriod.DAILY.value,
+                        periodKey = d.getString("periodKey") ?: "",
+                        targetId = d.getString("targetId") ?: "",
+                        txId = d.getString("txId") ?: "",
+                        deltaScore = (d.get("deltaScore") as? Number)?.toInt() ?: 0,
+                        reason = d.getString("reason") ?: "",
+                        actorUid = d.getString("actorUid") ?: "",
+                        actorName = d.getString("actorName") ?: "",
+                        createdAtIso = d.getString("createdAtIso") ?: ""
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
     suspend fun refreshFromBackendIfConfigured(
         category: GlobalRankCategory,
         period: RankingPeriod
     ): Result<Unit> {
-        if (!backendBridge.isConfigured) return Result.success(Unit)
+        val offline = isDeviceOffline()
+        _syncState.update { it.copy(isOffline = offline) }
+        if (!backendBridge.isConfigured) {
+            return Result.success(Unit)
+        }
+        if (offline) {
+            _syncState.update {
+                it.copy(
+                    isRefreshing = false,
+                    isOffline = true,
+                    isFromCache = true
+                )
+            }
+            return Result.success(Unit)
+        }
+        _syncState.update { it.copy(isRefreshing = true, errorMessage = null) }
         return try {
             val lbRes = backendBridge.getJson(
                 "/api/rankings/leaderboard?category=${category.id}&period=${period.value}",
@@ -150,11 +334,9 @@ class GlobalRankingRepository(
             )
             if (lbRes.isSuccess) {
                 val parsed = parseEntriesJson(lbRes.getOrThrow(), category, period)
-                if (parsed.isNotEmpty()) {
-                    _backendEntries.update { existing ->
-                        val others = existing.filterNot { it.category == category.id && it.period == period.value }
-                        others + parsed
-                    }
+                _backendEntries.update { existing ->
+                    val others = existing.filterNot { it.category == category.id && it.period == period.value }
+                    others + parsed
                 }
             }
             val histRes = backendBridge.getJson(
@@ -171,10 +353,27 @@ class GlobalRankingRepository(
                     }
                 }
             }
-            Result.success(Unit)
+            val err = lbRes.exceptionOrNull() ?: histRes.exceptionOrNull()
+            _syncState.update {
+                it.copy(
+                    isRefreshing = false,
+                    isFromCache = false,
+                    isOffline = isDeviceOffline(),
+                    errorMessage = err?.localizedMessage,
+                    lastUpdatedMs = if (err == null) System.currentTimeMillis() else it.lastUpdatedMs
+                )
+            }
+            if (err != null) Result.failure(err) else Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            _syncState.update {
+                it.copy(
+                    isRefreshing = false,
+                    isOffline = isDeviceOffline(),
+                    errorMessage = e.localizedMessage ?: "Failed to refresh rankings."
+                )
+            }
             Result.failure(e)
         }
     }
@@ -198,10 +397,12 @@ class GlobalRankingRepository(
         }
 
         if (backendBridge.isConfigured && auth.currentUser != null) {
+            val minuteBucket = nowMs / 60_000L
             runCatching {
                 backendBridge.postJson(
                     "/api/rankings/telemetry/watch",
                     JSONObject().apply {
+                        put("eventId", "watch_${roomId}_${uid}_$minuteBucket")
                         put("roomId", roomId)
                         put("uid", uid)
                         put("seconds", 60)
@@ -241,10 +442,12 @@ class GlobalRankingRepository(
         lastHeartEmitMs[key] = nowMs
 
         if (backendBridge.isConfigured && auth.currentUser != null && !isBurstFlagged) {
+            val bucket3s = nowMs / 3_000L
             runCatching {
                 backendBridge.postJson(
                     "/api/rankings/telemetry/interaction",
                     JSONObject().apply {
+                        put("eventId", "heart_${roomId}_${uid}_$bucket3s")
                         put("roomId", roomId)
                         put("uid", uid)
                         put("type", "heart")
@@ -256,8 +459,7 @@ class GlobalRankingRepository(
     }
 
     private fun mapRulesConfig(d: DocumentSnapshot): RankingRulesConfig {
-        val roomMap = (d.get("roomRankWeights") as? Map<*, *>)
-            ?: (d.get("regionRoomWeights") as? Map<*, *>)
+        val roomMap = d.get("roomRankWeights") as? Map<*, *>
         val popMap = d.get("popularityWeights") as? Map<*, *>
         val discMap = d.get("discoveryWeights") as? Map<*, *>
 
@@ -303,6 +505,34 @@ class GlobalRankingRepository(
 
     private fun mapRankEntry(d: DocumentSnapshot): GlobalRankEntry {
         val cat = GlobalRankCategory.fromId(d.getString("category")).id
+        val breakdownMap = d.get("breakdown") as? Map<*, *>
+        val engPts = (breakdownMap?.get("engagementPoints") as? Number)?.toInt()
+            ?: (d.get("engagementPoints") as? Number)?.toInt()
+            ?: (d.get("engagementScore") as? Number)?.toInt()
+            ?: 0
+        val retPts = (breakdownMap?.get("retentionWatchPoints") as? Number)?.toInt()
+            ?: (d.get("retentionWatchPoints") as? Number)?.toInt()
+            ?: 0
+        val giftPts = (breakdownMap?.get("giftActivityPoints") as? Number)?.toInt()
+            ?: (d.get("giftActivityPoints") as? Number)?.toInt()
+            ?: (d.get("giftContributionDiamonds") as? Number)?.toInt()
+            ?: 0
+        val viewPts = (breakdownMap?.get("uniqueViewersPoints") as? Number)?.toInt()
+            ?: (d.get("uniqueViewersPoints") as? Number)?.toInt()
+            ?: 0
+        val consPts = (breakdownMap?.get("consistencyOrMomentumPoints") as? Number)?.toInt()
+            ?: (d.get("consistencyOrMomentumPoints") as? Number)?.toInt()
+            ?: 0
+        val damping = (breakdownMap?.get("antiCheatDampingFactor") as? Number)?.toDouble()
+            ?: (d.get("antiCheatDampingFactor") as? Number)?.toDouble()
+            ?: 1.0
+        val diversity = (breakdownMap?.get("viewerDiversityScore") as? Number)?.toDouble()
+            ?: (d.get("viewerDiversityScore") as? Number)?.toDouble()
+            ?: 1.0
+        val roomQuality = (breakdownMap?.get("roomQualityScore") as? Number)?.toDouble()
+            ?: (d.get("roomQualityScore") as? Number)?.toDouble()
+            ?: 0.0
+
         return GlobalRankEntry(
             id = d.getString("id") ?: d.id,
             periodDocId = d.getString("periodDocId") ?: "",
@@ -322,11 +552,13 @@ class GlobalRankingRepository(
             roomIsActive = d.getBoolean("roomIsActive") ?: true,
             uniqueViewers = (d.get("uniqueViewers") as? Number)?.toInt() ?: 0,
             qualifiedWatchMinutes = (d.get("qualifiedWatchMinutes") as? Number)?.toInt() ?: 0,
-            engagementActions = (d.get("engagementScore") as? Number)?.toInt() ?: 0,
+            engagementActions = (d.get("engagementActions") as? Number)?.toInt()
+                ?: (d.get("engagementScore") as? Number)?.toInt() ?: 0,
             userLevel = (d.get("userLevel") as? Number)?.toInt() ?: 1,
             vipLevel = (d.get("vipLevel") as? Number)?.toInt() ?: 0,
             supporterTier = d.getString("supporterTier") ?: "",
             score = (d.get("score") as? Number)?.toInt() ?: 0,
+            beansEarned = (d.get("beansEarned") as? Number)?.toInt() ?: 0,
             diamondsSpent = (d.get("diamondsSpent") as? Number)?.toInt()
                 ?: (d.get("giftContributionDiamonds") as? Number)?.toInt() ?: 0,
             giftCount = (d.get("giftCount") as? Number)?.toInt() ?: 0,
@@ -337,16 +569,22 @@ class GlobalRankingRepository(
             isTrending = d.getBoolean("isTrending") ?: false,
             momentumScore = (d.get("momentumScore") as? Number)?.toDouble() ?: 0.0,
             breakdown = RankingScoreBreakdown(
-                engagementPoints = (d.get("engagementScore") as? Number)?.toInt() ?: 0,
-                giftActivityPoints = (d.get("giftContributionDiamonds") as? Number)?.toInt() ?: 0
+                engagementPoints = engPts,
+                retentionWatchPoints = retPts,
+                giftActivityPoints = giftPts,
+                uniqueViewersPoints = viewPts,
+                consistencyOrMomentumPoints = consPts,
+                antiCheatDampingFactor = damping,
+                viewerDiversityScore = diversity,
+                roomQualityScore = roomQuality
             ),
             updatedAtIso = d.getString("updatedAtIso") ?: ""
         )
     }
 
-    private fun mapSnapshot(d: DocumentSnapshot): RankingSnapshot {
-        val rawWinners = (d.get("winners") as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
-        val winners = rawWinners.mapIndexed { idx, m ->
+    private fun mapHistoryWinners(raw: Any?): List<RankingHistoryWinner> {
+        val list = (raw as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
+        return list.mapIndexed { idx, m ->
             RankingHistoryWinner(
                 rank = (m["rank"] as? Number)?.toInt() ?: (idx + 1),
                 entryType = m["entryType"] as? String ?: "room",
@@ -360,9 +598,15 @@ class GlobalRankingRepository(
                 hostUid = m["hostUid"] as? String ?: "",
                 hostName = m["hostName"] as? String ?: "",
                 score = (m["score"] as? Number)?.toInt() ?: 0,
+                beansEarned = (m["beansEarned"] as? Number)?.toInt() ?: 0,
                 diamondsSpent = (m["diamondsSpent"] as? Number)?.toInt() ?: 0
             )
         }
+    }
+
+    private fun mapSnapshot(d: DocumentSnapshot): RankingSnapshot {
+        val winners = mapHistoryWinners(d.get("winners"))
+        val allEntries = mapHistoryWinners(d.get("allEntries")).ifEmpty { winners }
         val cat = GlobalRankCategory.fromId(d.getString("category")).id
         val periodVal = d.getString("period") ?: RankingPeriod.DAILY.value
         val periodKey = d.getString("periodKey") ?: ""
@@ -376,8 +620,11 @@ class GlobalRankingRepository(
             startsAtMs = (d.get("startsAtMs") as? Number)?.toLong() ?: 0L,
             endsAtMs = (d.get("endsAtMs") as? Number)?.toLong() ?: 0L,
             winners = winners,
-            totalParticipants = (d.get("totalParticipants") as? Number)?.toInt() ?: winners.size,
-            totalScore = (d.get("totalScore") as? Number)?.toInt() ?: winners.sumOf { it.score },
+            allEntries = allEntries,
+            totalParticipants = (d.get("totalParticipants") as? Number)?.toInt()
+                ?: maxOf(winners.size, allEntries.size),
+            totalScore = (d.get("totalScore") as? Number)?.toInt()
+                ?: allEntries.sumOf { it.score },
             finalizedAtIso = d.getString("finalizedAtIso") ?: ""
         )
     }
@@ -392,6 +639,7 @@ class GlobalRankingRepository(
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
+                val bd = obj.optJSONObject("breakdown")
                 add(
                     GlobalRankEntry(
                         id = obj.optString("id").ifBlank { "${category.id}_${period.value}_${window.periodKey}_$i" },
@@ -412,15 +660,61 @@ class GlobalRankingRepository(
                         roomIsActive = obj.optBoolean("roomIsActive", true),
                         uniqueViewers = obj.optInt("uniqueViewers", 0),
                         qualifiedWatchMinutes = obj.optInt("qualifiedWatchMinutes", 0),
+                        engagementActions = obj.optInt("engagementActions", obj.optInt("engagementScore", 0)),
                         userLevel = obj.optInt("userLevel", 1),
                         vipLevel = obj.optInt("vipLevel", 0),
+                        supporterTier = obj.optString("supporterTier"),
                         score = obj.optInt("score", 0),
+                        beansEarned = obj.optInt("beansEarned", 0),
                         diamondsSpent = obj.optInt("diamondsSpent", 0),
                         giftCount = obj.optInt("giftCount", 0),
                         rank = obj.optInt("rank", i + 1),
                         previousRank = obj.optInt("previousRank", 0),
                         movement = obj.optString("movement", "same"),
-                        isTrending = obj.optBoolean("isTrending", false)
+                        rankDelta = obj.optInt("rankDelta", 0),
+                        isTrending = obj.optBoolean("isTrending", false),
+                        momentumScore = obj.optDouble("momentumScore", 0.0),
+                        breakdown = RankingScoreBreakdown(
+                            engagementPoints = bd?.optInt("engagementPoints", 0) ?: obj.optInt("engagementScore", 0),
+                            retentionWatchPoints = bd?.optInt("retentionWatchPoints", 0) ?: 0,
+                            giftActivityPoints = bd?.optInt("giftActivityPoints", 0) ?: obj.optInt("giftContributionDiamonds", 0),
+                            uniqueViewersPoints = bd?.optInt("uniqueViewersPoints", 0) ?: 0,
+                            consistencyOrMomentumPoints = bd?.optInt("consistencyOrMomentumPoints", 0) ?: 0,
+                            antiCheatDampingFactor = bd?.optDouble("antiCheatDampingFactor", 1.0) ?: 1.0,
+                            viewerDiversityScore = bd?.optDouble("viewerDiversityScore", 1.0) ?: 1.0,
+                            roomQualityScore = bd?.optDouble("roomQualityScore", 0.0) ?: 0.0
+                        ),
+                        updatedAtIso = obj.optString("updatedAtIso")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseHistoryWinnersJson(
+        arr: JSONArray?,
+        defaultEntryType: String
+    ): List<RankingHistoryWinner> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (j in 0 until arr.length()) {
+                val w = arr.optJSONObject(j) ?: continue
+                add(
+                    RankingHistoryWinner(
+                        rank = w.optInt("rank", j + 1),
+                        entryType = w.optString("entryType", defaultEntryType),
+                        uid = w.optString("uid"),
+                        username = w.optString("username"),
+                        displayName = w.optString("displayName"),
+                        avatarUrl = w.optString("avatarUrl"),
+                        roomId = w.optString("roomId"),
+                        roomName = w.optString("roomName"),
+                        roomThumbnail = w.optString("roomThumbnail"),
+                        hostUid = w.optString("hostUid"),
+                        hostName = w.optString("hostName"),
+                        score = w.optInt("score", 0),
+                        beansEarned = w.optInt("beansEarned", 0),
+                        diamondsSpent = w.optInt("diamondsSpent", 0)
                     )
                 )
             }
@@ -433,34 +727,13 @@ class GlobalRankingRepository(
         period: RankingPeriod
     ): List<RankingSnapshot> {
         val arr = json.optJSONArray("snapshots") ?: json.optJSONArray("items") ?: return emptyList()
+        val defaultEntryType = if (category == GlobalRankCategory.RICH) "user" else "room"
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val winnersArr = obj.optJSONArray("winners")
-                val winners = buildList {
-                    if (winnersArr != null) {
-                        for (j in 0 until winnersArr.length()) {
-                            val w = winnersArr.optJSONObject(j) ?: continue
-                            add(
-                                RankingHistoryWinner(
-                                    rank = w.optInt("rank", j + 1),
-                                    entryType = w.optString("entryType", if (category == GlobalRankCategory.RICH) "user" else "room"),
-                                    uid = w.optString("uid"),
-                                    username = w.optString("username"),
-                                    displayName = w.optString("displayName"),
-                                    avatarUrl = w.optString("avatarUrl"),
-                                    roomId = w.optString("roomId"),
-                                    roomName = w.optString("roomName"),
-                                    roomThumbnail = w.optString("roomThumbnail"),
-                                    hostUid = w.optString("hostUid"),
-                                    hostName = w.optString("hostName"),
-                                    score = w.optInt("score", 0),
-                                    diamondsSpent = w.optInt("diamondsSpent", 0)
-                                )
-                            )
-                        }
-                    }
-                }
+                val winners = parseHistoryWinnersJson(obj.optJSONArray("winners"), defaultEntryType)
+                val allEntries = parseHistoryWinnersJson(obj.optJSONArray("allEntries"), defaultEntryType)
+                    .ifEmpty { winners }
                 add(
                     RankingSnapshot(
                         id = obj.optString("id").ifBlank { "${category.id}_${period.value}_hist_$i" },
@@ -472,8 +745,9 @@ class GlobalRankingRepository(
                         startsAtMs = obj.optLong("startsAtMs", 0L),
                         endsAtMs = obj.optLong("endsAtMs", 0L),
                         winners = winners,
-                        totalParticipants = obj.optInt("totalParticipants", winners.size),
-                        totalScore = obj.optInt("totalScore", winners.sumOf { it.score }),
+                        allEntries = allEntries,
+                        totalParticipants = obj.optInt("totalParticipants", maxOf(winners.size, allEntries.size)),
+                        totalScore = obj.optInt("totalScore", allEntries.sumOf { it.score }),
                         finalizedAtIso = obj.optString("finalizedAtIso")
                     )
                 )

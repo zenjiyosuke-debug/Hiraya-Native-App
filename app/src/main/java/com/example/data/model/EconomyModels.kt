@@ -146,16 +146,6 @@ enum class RankingPeriod(val value: String, val label: String) {
     MONTHLY("monthly", "Monthly")
 }
 
-data class LeaderboardEntry(
-    val rank: Int,
-    val uid: String,
-    val displayName: String,
-    val avatarUrl: String,
-    val score: Int,
-    val secondaryLabel: String = "",
-    val roomId: String = ""
-)
-
 @Keep
 @IgnoreExtraProperties
 data class ModerationQueueItem(
