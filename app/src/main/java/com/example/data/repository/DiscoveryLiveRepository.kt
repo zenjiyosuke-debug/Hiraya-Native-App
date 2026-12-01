@@ -1,5 +1,8 @@
 package com.example.data.repository
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import com.example.core.FirestoreErrorHandler
 import com.example.core.OperationType
 import com.example.core.SecretsConfig
@@ -31,6 +34,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.UUID
 
 data class YouTubeSearchResult(
@@ -41,10 +45,31 @@ data class YouTubeSearchResult(
 )
 
 class DiscoveryLiveRepository(
+    private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val backendBridge: BackendBridgeClient
 ) {
+    private val androidCertSha1: String? by lazy {
+        runCatching {
+            val pm = context.packageManager
+            val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val signingInfo = info.signingInfo
+                if (signingInfo == null) emptyArray()
+                else if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+                else signingInfo.signingCertificateHistory
+            } else {
+                @Suppress("DEPRECATION")
+                val info = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                @Suppress("DEPRECATION")
+                info.signatures ?: emptyArray()
+            }
+            val sig = signatures.firstOrNull() ?: return@runCatching null
+            val digest = MessageDigest.getInstance("SHA-1").digest(sig.toByteArray())
+            digest.joinToString("") { "%02X".format(it) }
+        }.getOrNull()
+    }
     fun observeActiveLiveRooms(): Flow<List<LiveRoom>> = callbackFlow {
         val reg = firestore.collection("liveRooms")
             .whereEqualTo("isActive", true)
@@ -844,13 +869,22 @@ class DiscoveryLiveRepository(
         return withContext(Dispatchers.IO) {
             try {
                 val url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&videoEmbeddable=true&q=$encoded&key=$apiKey"
-                val req = Request.Builder().url(url).get().build()
-                backendBridge.httpClient.newCall(req).execute().use { resp ->
+                val reqBuilder = Request.Builder()
+                    .url(url)
+                    .get()
+                    .header("X-Android-Package", context.packageName)
+                androidCertSha1?.let { cert ->
+                    reqBuilder.header("X-Android-Cert", cert)
+                }
+                backendBridge.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
                     if (!resp.isSuccessful) {
-                        val msg = json.optJSONObject("error")?.optString("message")
+                        val rawMsg = json.optJSONObject("error")?.optString("message")
+                            ?.ifBlank { null }
                             ?: "YouTube API returned HTTP ${resp.code}"
+                        val msg = rawMsg.replace(Regex("<[^>]*>"), "").trim()
+                            .ifBlank { "YouTube API returned HTTP ${resp.code}" }
                         return@withContext Result.failure(IllegalStateException(msg))
                     }
                     val arr = json.optJSONArray("items") ?: return@withContext Result.success(emptyList())

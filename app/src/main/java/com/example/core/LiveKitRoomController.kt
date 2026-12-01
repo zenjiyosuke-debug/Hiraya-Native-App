@@ -103,10 +103,14 @@ class LiveKitRoomController(
 
         val json = tokenRes.getOrThrow()
         val token = json.optString("token")
-        val wsUrl = json.optString("url")
+        val rawWsUrl = json.optString("url")
             .ifBlank { json.optString("wsUrl") }
             .ifBlank { json.optString("serverUrl") }
             .ifBlank { SecretsConfig.livekitUrl }
+            .trim()
+        val wsUrl = rawWsUrl
+            .replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "wss://")
+            .replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "ws://")
 
         if (token.isBlank() || wsUrl.isBlank()) {
             _status.value = LiveKitStatus.FALLBACK_LOCAL
@@ -183,11 +187,15 @@ class LiveKitRoomController(
         if (_status.value != LiveKitStatus.CONNECTED) return
         runCatching {
             lkRoom.localParticipant.setMicrophoneEnabled(canPublish && micEnabled)
-            lkRoom.localParticipant.setCameraEnabled(canPublish && cameraEnabled)
-            refreshVideoTracks()
         }.onFailure {
-            Log.w("HirayaLiveKit", "Unable to sync media controls", it)
+            Log.w("HirayaLiveKit", "Unable to sync microphone state", it)
         }
+        runCatching {
+            lkRoom.localParticipant.setCameraEnabled(canPublish && cameraEnabled)
+        }.onFailure {
+            Log.w("HirayaLiveKit", "Unable to sync camera state", it)
+        }
+        runCatching { refreshVideoTracks() }
     }
 
     fun switchCamera() {

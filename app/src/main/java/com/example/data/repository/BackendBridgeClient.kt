@@ -75,13 +75,8 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
     }
 
     suspend fun getJson(path: String, requireAuth: Boolean = true): Result<JSONObject> {
-        return getRaw(path, requireAuth).map { raw ->
-            val trimmed = raw.trim()
-            when {
-                trimmed.startsWith("[") -> JSONObject().put("items", JSONArray(trimmed))
-                trimmed.startsWith("{") -> JSONObject(trimmed)
-                else -> JSONObject()
-            }
+        return getRaw(path, requireAuth).mapCatching { raw ->
+            parseJsonPayload(raw, path)
         }
     }
 
@@ -109,14 +104,18 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
                     .build()
                 httpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
-                    val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
                     if (!resp.isSuccessful) {
-                        val msg = json.optString("error").ifBlank {
-                            "Server returned HTTP ${resp.code}"
+                        val errJson = runCatching { JSONObject(raw) }.getOrNull()
+                        val msg = errJson?.optString("error").orEmpty().ifBlank {
+                            if (looksLikeHtml(raw)) {
+                                "Server returned HTTP ${resp.code} HTML page instead of JSON for $path. Verify HIRAYA_API_BASE_URL."
+                            } else {
+                                "Server returned HTTP ${resp.code}"
+                            }
                         }
                         Result.failure(IllegalStateException(msg))
                     } else {
-                        Result.success(json)
+                        runCatching { parseJsonPayload(raw, path) }
                     }
                 }
             } catch (e: CancellationException) {
@@ -124,6 +123,26 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
             } catch (e: Exception) {
                 Result.failure(IllegalStateException(e.localizedMessage ?: "Network request failed.", e))
             }
+        }
+    }
+
+    private fun looksLikeHtml(raw: String): Boolean {
+        val t = raw.trimStart()
+        return t.startsWith("<!", ignoreCase = true) || t.startsWith("<html", ignoreCase = true)
+    }
+
+    private fun parseJsonPayload(raw: String, path: String): JSONObject {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.isEmpty() -> JSONObject()
+            trimmed.startsWith("[") -> JSONObject().put("items", JSONArray(trimmed))
+            trimmed.startsWith("{") -> JSONObject(trimmed)
+            looksLikeHtml(trimmed) -> throw IllegalStateException(
+                "HIRAYA_API_BASE_URL returned an HTML page instead of JSON for $path. Make sure HIRAYA_API_BASE_URL points to your deployed public API server (not an auth-protected preview URL)."
+            )
+            else -> throw IllegalStateException(
+                "HIRAYA_API_BASE_URL returned unexpected non-JSON response for $path."
+            )
         }
     }
 }

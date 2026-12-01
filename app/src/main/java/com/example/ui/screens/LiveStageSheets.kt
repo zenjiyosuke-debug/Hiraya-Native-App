@@ -3100,6 +3100,7 @@ internal fun LiveYouTubeSearchSheet(
     youtubeQuery: String,
     youtubeResults: List<YouTubeSearchResult>,
     isSearchingYoutube: Boolean,
+    youtubeError: String? = null,
     onQueryChange: (String) -> Unit,
     onSearch: (String) -> Unit,
     onStartYouTube: (YouTubeSearchResult) -> Unit,
@@ -3148,6 +3149,21 @@ internal fun LiveYouTubeSearchSheet(
                         .testTag("youtube_search_button")
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = "Search YouTube", tint = Color.White)
+                }
+            }
+
+            if (!youtubeError.isNullOrBlank()) {
+                Surface(
+                    color = Color(0xFF3B0D18),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = youtubeError,
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFFECDD3)),
+                        modifier = Modifier.padding(10.dp)
+                    )
                 }
             }
 

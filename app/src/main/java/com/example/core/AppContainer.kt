@@ -44,6 +44,7 @@ class AppContainer(context: Context) {
         firestore = firestore
     )
     val discoveryLiveRepository = DiscoveryLiveRepository(
+        context = appContext,
         auth = auth,
         firestore = firestore,
         backendBridge = backendBridge

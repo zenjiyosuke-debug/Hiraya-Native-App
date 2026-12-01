@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -301,6 +302,7 @@ private fun AuthenticatedAppShell(
     val diamondPackages by viewModel.diamondPackages.collectAsStateWithLifecycle()
     val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
     val isSearchingYoutube by viewModel.isSearchingYoutube.collectAsStateWithLifecycle()
+    val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
 
     val liveKitStatus by viewModel.liveKitController.status.collectAsStateWithLifecycle()
     val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
@@ -718,6 +720,7 @@ private fun AuthenticatedAppShell(
                         remoteMutedAudioUids = remoteMutedAudioUids,
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
+                        youtubeError = youtubeError,
                         onInitLiveKitRenderer = viewModel.liveKitController::initRenderer,
                         onConnectLiveKit = viewModel::connectLiveKitForRoom,
                         onSyncLiveKitControls = viewModel::syncLiveKitControls,
@@ -880,6 +883,18 @@ private fun AuthenticatedAppShell(
                     rankingAuditLogs = rankingAuditLogs
                 )
             }
+        }
+
+        if (currentBackStackEntry?.destination?.hasRoute<HomeRoute>() != true && !statusMessage.isNullOrBlank()) {
+            StatusBanner(
+                message = statusMessage,
+                isError = statusIsError,
+                onDismiss = viewModel::clearBanner,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 

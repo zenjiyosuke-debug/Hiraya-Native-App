@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import com.example.core.ImageUtils
 import com.example.core.SecretsConfig
 import kotlinx.coroutines.CancellationException
@@ -15,6 +16,8 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+
+private const val TAG = "HirayaCloudinary"
 
 class MediaUploadRepository(
     private val context: Context,
@@ -40,6 +43,10 @@ class MediaUploadRepository(
         if (cloudinaryResult.isSuccess) {
             return cloudinaryResult
         }
+        Log.w(
+            TAG,
+            "Cloudinary image upload unavailable (${cloudinaryResult.exceptionOrNull()?.message}); using compressed Base64 fallback."
+        )
         return ImageUtils.compressUriToDataUrl(
             context = context,
             uri = uri,
@@ -120,10 +127,16 @@ class MediaUploadRepository(
                                 }
                             }
                             val err = json.optJSONObject("error")?.optString("message")
+                                ?.ifBlank { null }
                                 ?: "Cloudinary upload failed (HTTP ${resp.code})."
+                            Log.e(TAG, "Signed Cloudinary upload failed ($resourceType): HTTP ${resp.code} - $err")
                             return@withContext Result.failure(IllegalStateException(err))
                         }
+                    } else {
+                        Log.w(TAG, "/api/cloudinary/sign response missing cloudName/apiKey/signature")
                     }
+                } else {
+                    Log.w(TAG, "/api/cloudinary/sign failed: ${signRes.exceptionOrNull()?.message}")
                 }
             }
 
@@ -153,11 +166,14 @@ class MediaUploadRepository(
                         }
                     }
                     val err = json.optJSONObject("error")?.optString("message")
+                        ?.ifBlank { null }
                         ?: "Cloudinary upload failed (HTTP ${resp.code})."
+                    Log.e(TAG, "Unsigned Cloudinary upload failed ($resourceType, preset=$fallbackPreset): HTTP ${resp.code} - $err")
                     return@withContext Result.failure(IllegalStateException(err))
                 }
             }
 
+            Log.w(TAG, "Cloudinary not configured (cloudNamePresent=${fallbackCloud.isNotBlank()}, presetPresent=${fallbackPreset.isNotBlank()}, apiBasePresent=${backendBridge.isConfigured})")
             Result.failure(
                 IllegalStateException(
                     "Cloudinary upload requires HIRAYA_API_BASE_URL (/api/cloudinary/sign) or CLOUDINARY_CLOUD_NAME + CLOUDINARY_UPLOAD_PRESET in AI Studio Secrets."
@@ -166,6 +182,7 @@ class MediaUploadRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e(TAG, "Unexpected Cloudinary upload exception ($resourceType)", e)
             Result.failure(IllegalStateException(e.localizedMessage ?: "Cloudinary upload failed.", e))
         } finally {
             tempFile.delete()

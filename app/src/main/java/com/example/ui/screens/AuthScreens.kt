@@ -638,17 +638,21 @@ fun CompleteProfileScreen(
         )
     }
     val defaultName = firebaseUser.displayName?.take(40).orEmpty()
-    val defaultUser = firebaseUser.email
+    val rawEmailUser = firebaseUser.email
         ?.substringBefore("@")
         ?.lowercase()
         ?.replace(Regex("[^a-z0-9_.]"), "")
         ?.take(24)
-        ?.ifBlank { "hiraya_member" }
-        ?: "hiraya_member"
+        .orEmpty()
+    val defaultUser = when {
+        rawEmailUser.length >= 3 -> rawEmailUser
+        rawEmailUser.isNotEmpty() -> "hiraya_$rawEmailUser".take(24)
+        else -> "hiraya_member"
+    }
 
-    var displayName by remember { mutableStateOf(defaultName) }
-    var username by remember { mutableStateOf(defaultUser) }
-    var avatarUri by remember { mutableStateOf<Uri?>(null) }
+    var displayName by remember(firebaseUser.uid) { mutableStateOf(defaultName) }
+    var username by remember(firebaseUser.uid) { mutableStateOf(defaultUser) }
+    var avatarUri by remember(firebaseUser.uid) { mutableStateOf<Uri?>(null) }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()

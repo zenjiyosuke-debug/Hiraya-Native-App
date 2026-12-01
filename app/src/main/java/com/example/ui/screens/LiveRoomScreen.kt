@@ -3,10 +3,12 @@ package com.example.ui.screens
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -57,6 +59,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Mic
@@ -232,6 +235,7 @@ fun LiveStageScreen(
     remoteMutedAudioUids: Set<String> = emptySet(),
     youtubeResults: List<YouTubeSearchResult>,
     isSearchingYoutube: Boolean,
+    youtubeError: String? = null,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
     onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean) -> Unit,
     onSyncLiveKitControls: (Boolean, Boolean, Boolean) -> Unit,
@@ -355,7 +359,9 @@ fun LiveStageScreen(
     var pendingSeatJoinIndex by remember(room.id) { mutableStateOf<Int?>(null) }
     var pendingSeatJoinWithVideo by remember(room.id) { mutableStateOf(true) }
     var pendingCameraEnable by remember(room.id) { mutableStateOf(false) }
+    var pendingMicEnable by remember(room.id) { mutableStateOf(false) }
     var promptedCamForApprovedSeat by remember(room.id) { mutableStateOf(false) }
+    var promptedAudioForPublish by remember(room.id) { mutableStateOf(false) }
     val signalInfo = rememberNetworkSignalInfo()
     val floatingHearts = remember(room.id) { mutableStateListOf<FloatingHeartBurst>() }
     var nextHeartBurstId by remember { mutableLongStateOf(1L) }
@@ -463,6 +469,24 @@ fun LiveStageScreen(
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    val audioPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted
+        if (granted && pendingMicEnable) {
+            pendingMicEnable = false
+            micEnabled = true
+            if (mySeat != null) {
+                onToggleSeatMedia(room.id, mySeat, cameraEnabled, true)
+            }
+        } else {
+            pendingMicEnable = false
+            if (!granted) {
+                micEnabled = false
+            }
+        }
     }
 
     val camPermLauncher = rememberLauncherForActivityResult(
@@ -576,20 +600,28 @@ fun LiveStageScreen(
         }
     }
 
+    LaunchedEffect(room.id, canPublishLive, hasAudioPermission) {
+        if (canPublishLive && !hasAudioPermission && !promptedAudioForPublish) {
+            promptedAudioForPublish = true
+            pendingMicEnable = micEnabled
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     LaunchedEffect(room.id, isHost, mySeat?.seatIndex, canPublishLive) {
         onConnectLiveKit(
             room,
             canPublishLive,
             !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-            micEnabled
+            micEnabled && hasAudioPermission
         )
     }
 
-    LaunchedEffect(canPublishLive, cameraEnabled, micEnabled, hasCameraPermission) {
+    LaunchedEffect(canPublishLive, cameraEnabled, micEnabled, hasCameraPermission, hasAudioPermission) {
         onSyncLiveKitControls(
             canPublishLive,
             !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-            micEnabled
+            micEnabled && hasAudioPermission
         )
     }
 
@@ -680,9 +712,14 @@ fun LiveStageScreen(
 
     val toggleMicAction = {
         val nextMic = !micEnabled
-        micEnabled = nextMic
-        if (mySeat != null) {
-            onToggleSeatMedia(room.id, mySeat, cameraEnabled, nextMic)
+        if (nextMic && !hasAudioPermission) {
+            pendingMicEnable = true
+            audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            micEnabled = nextMic
+            if (mySeat != null) {
+                onToggleSeatMedia(room.id, mySeat, cameraEnabled, nextMic)
+            }
         }
     }
 
@@ -1670,6 +1707,7 @@ fun LiveStageScreen(
             youtubeQuery = youtubeQuery,
             youtubeResults = youtubeResults,
             isSearchingYoutube = isSearchingYoutube,
+            youtubeError = youtubeError,
             onQueryChange = { youtubeQuery = it },
             onSearch = onSearchYouTube,
             onStartYouTube = { item -> onStartYouTube(room.id, item) },
@@ -1981,6 +2019,9 @@ private fun YouTubeWatchTogetherCard(
     }
     if (safeVideoId.isBlank()) return
 
+    val context = LocalContext.current
+    val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
+
     Surface(
         color = Color.Black.copy(alpha = 0.78f),
         shape = RoundedCornerShape(14.dp),
@@ -2008,14 +2049,35 @@ private fun YouTubeWatchTogetherCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (canManage) {
-                    IconButton(onClick = onStop, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Stop YouTube", tint = HirayaTextSecondary, modifier = Modifier.size(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    Uri.parse("https://www.youtube.com/watch?v=$safeVideoId")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                            }
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "Open in YouTube",
+                            tint = HirayaTextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (canManage) {
+                        IconButton(onClick = onStop, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Stop YouTube", tint = HirayaTextSecondary, modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
 
-            val embedHtml = remember(safeVideoId) {
+            val embedHtml = remember(safeVideoId, appOrigin) {
                 """
                 <!DOCTYPE html>
                 <html>
@@ -2024,8 +2086,9 @@ private fun YouTubeWatchTogetherCard(
                       width="100%"
                       height="100%"
                       style="border:0;position:fixed;inset:0;width:100%;height:100%;"
-                      src="https://www.youtube.com/embed/$safeVideoId?autoplay=1&playsinline=1&rel=0"
-                      allow="autoplay; encrypted-media; picture-in-picture"
+                      src="https://www.youtube.com/embed/$safeVideoId?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=$appOrigin"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                       allowfullscreen>
                     </iframe>
                   </body>
@@ -2046,14 +2109,14 @@ private fun YouTubeWatchTogetherCard(
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         webChromeClient = WebChromeClient()
                         webViewClient = WebViewClient()
-                        loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+                        loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
                         tag = safeVideoId
                     }
                 },
                 update = { webView ->
                     if (webView.tag != safeVideoId) {
                         webView.tag = safeVideoId
-                        webView.loadDataWithBaseURL("https://www.youtube.com", embedHtml, "text/html", "utf-8", null)
+                        webView.loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
                     }
                 },
                 modifier = Modifier

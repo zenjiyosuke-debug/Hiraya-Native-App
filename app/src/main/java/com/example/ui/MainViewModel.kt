@@ -181,6 +181,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSearchingYoutube = MutableStateFlow(false)
     val isSearchingYoutube: StateFlow<Boolean> = _isSearchingYoutube.asStateFlow()
 
+    private val _youtubeError = MutableStateFlow<String?>(null)
+    val youtubeError: StateFlow<String?> = _youtubeError.asStateFlow()
+
     // Strictly DEBUG-only in-memory Guest Access session state (never active in release builds)
     private val _debugGuestAccount = MutableStateFlow<UserAccount?>(null)
     private val _guestRooms = MutableStateFlow<List<LiveRoom>>(emptyList())
@@ -1424,12 +1427,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearYouTubeError() {
+        _youtubeError.value = null
+    }
+
     fun searchYouTubeVideos(query: String) {
         viewModelScope.launch {
             _isSearchingYoutube.value = true
+            _youtubeError.value = null
             liveRepo.searchYouTubeVideos(query)
-                .onSuccess { _youtubeResults.value = it }
-                .onFailure { showBanner(it.message ?: "YouTube search failed.", isError = true) }
+                .onSuccess {
+                    _youtubeResults.value = it
+                    _youtubeError.value = null
+                }
+                .onFailure {
+                    val err = it.message ?: "YouTube search failed."
+                    _youtubeError.value = err
+                    showBanner(err, isError = true)
+                }
             _isSearchingYoutube.value = false
         }
     }

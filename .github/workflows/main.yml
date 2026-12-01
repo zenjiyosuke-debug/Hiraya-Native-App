@@ -34,12 +34,31 @@ jobs:
           LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: |
+          strip_cr() { printf '%s' "$1" | tr -d '\r\n'; }
+          C_NAME="$(strip_cr "$CLOUDINARY_CLOUD_NAME")"
+          C_PRESET="$(strip_cr "$CLOUDINARY_UPLOAD_PRESET")"
+          API_URL="$(strip_cr "$HIRAYA_API_BASE_URL")"
+          LK_URL="$(strip_cr "$LIVEKIT_URL")"
+          YT_KEY="$(strip_cr "$YOUTUBE_API_KEY")"
+          echo "=== HIRAYA BuildConfig Env Presence Check (values masked) ==="
+          report_env() {
+            if [ -n "$2" ]; then
+              echo "  $1: SET (len=${#2})"
+            else
+              echo "  $1: EMPTY (ensure it is in Repository secrets, or add 'environment:' under jobs.build)"
+            fi
+          }
+          report_env "CLOUDINARY_CLOUD_NAME" "$C_NAME"
+          report_env "CLOUDINARY_UPLOAD_PRESET" "$C_PRESET"
+          report_env "HIRAYA_API_BASE_URL" "$API_URL"
+          report_env "LIVEKIT_URL" "$LK_URL"
+          report_env "YOUTUBE_API_KEY" "$YT_KEY"
           {
-            printf '%s\n' "CLOUDINARY_CLOUD_NAME=$CLOUDINARY_CLOUD_NAME"
-            printf '%s\n' "CLOUDINARY_UPLOAD_PRESET=$CLOUDINARY_UPLOAD_PRESET"
-            printf '%s\n' "HIRAYA_API_BASE_URL=$HIRAYA_API_BASE_URL"
-            printf '%s\n' "LIVEKIT_URL=$LIVEKIT_URL"
-            printf '%s\n' "YOUTUBE_API_KEY=$YOUTUBE_API_KEY"
+            printf '%s\n' "CLOUDINARY_CLOUD_NAME=${C_NAME:-YOUR_CLOUDINARY_CLOUD_NAME}"
+            printf '%s\n' "CLOUDINARY_UPLOAD_PRESET=${C_PRESET:-YOUR_CLOUDINARY_UPLOAD_PRESET}"
+            printf '%s\n' "HIRAYA_API_BASE_URL=${API_URL:-YOUR_HIRAYA_API_BASE_URL}"
+            printf '%s\n' "LIVEKIT_URL=${LK_URL:-YOUR_LIVEKIT_URL}"
+            printf '%s\n' "YOUTUBE_API_KEY=${YT_KEY:-YOUR_YOUTUBE_API_KEY}"
           } > .env
 
       - name: Restore Permanent Debug Keystore

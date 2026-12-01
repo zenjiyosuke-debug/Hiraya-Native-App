@@ -425,9 +425,9 @@ class AuthRepository(
             )
         }
 
-        val generatedBigoId = "100${Random.nextInt(100000, 999999)}"
-        val cleanBigoId = rawBigoId.trim().ifBlank { generatedBigoId }.take(64)
-        val bigoIdLower = cleanBigoId.lowercase()
+        val hasExplicitBigoId = rawBigoId.trim().isNotBlank()
+        var cleanBigoId = rawBigoId.trim().ifBlank { "100${Random.nextInt(100000, 999999)}" }.take(64)
+        var bigoIdLower = cleanBigoId.lowercase()
         if (!BIGO_ID_RE.matches(bigoIdLower)) {
             return Result.failure(
                 IllegalArgumentException("User ID must be 2–64 chars using letters, numbers, '_', '-', or '.'.")
@@ -468,16 +468,36 @@ class AuthRepository(
                 firestore.collection("usernames").document(usernameLower),
                 currentStepPath
             )
-            if (usernameSnap != null && usernameSnap.exists() && usernameSnap.getString("uid") != uid) {
-                return Result.failure(IllegalStateException("That @username is already taken."))
+            if (usernameSnap != null && usernameSnap.exists()) {
+                val existingOwner = usernameSnap.getString("uid")
+                if (existingOwner != uid) {
+                    return Result.failure(IllegalStateException("That @username is already taken."))
+                }
+                // users/{uid} create rules require !exists(usernames/{usernameLower}) && existsAfter(...).
+                // Clear any orphaned reservation belonging to this UID before committing the atomic batch.
+                runCatching {
+                    firestore.collection("usernames").document(usernameLower).delete().await()
+                }.onFailure {
+                    Log.w(DIAG_TAG, "[Stage 7] Could not clear orphaned username reservation for $usernameLower", it)
+                }
             }
 
-            currentStepPath = "bigoIds/$bigoIdLower"
-            val bigoSnap = fetchServerDocOrNullOnTransientOffline(
-                firestore.collection("bigoIds").document(bigoIdLower),
-                currentStepPath
-            )
-            if (bigoSnap != null && bigoSnap.exists() && bigoSnap.getString("uid") != uid) {
+            var bigoSnap: DocumentSnapshot? = null
+            val maxBigoAttempts = if (hasExplicitBigoId) 1 else 5
+            for (attempt in 0 until maxBigoAttempts) {
+                currentStepPath = "bigoIds/$bigoIdLower"
+                bigoSnap = fetchServerDocOrNullOnTransientOffline(
+                    firestore.collection("bigoIds").document(bigoIdLower),
+                    currentStepPath
+                )
+                if (bigoSnap == null || !bigoSnap.exists()) break
+                if (hasExplicitBigoId) {
+                    return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
+                }
+                cleanBigoId = "100${Random.nextInt(100000, 999999)}"
+                bigoIdLower = cleanBigoId.lowercase()
+            }
+            if (bigoSnap != null && bigoSnap.exists()) {
                 return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
             }
 
@@ -557,18 +577,14 @@ class AuthRepository(
             )
             commitBatchWithRetry(uid) {
                 firestore.batch().apply {
-                    if (usernameSnap == null || !usernameSnap.exists()) {
-                        set(
-                            firestore.collection("usernames").document(usernameLower),
-                            mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
-                        )
-                    }
-                    if (bigoSnap == null || !bigoSnap.exists()) {
-                        set(
-                            firestore.collection("bigoIds").document(bigoIdLower),
-                            mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
-                        )
-                    }
+                    set(
+                        firestore.collection("usernames").document(usernameLower),
+                        mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
+                    )
+                    set(
+                        firestore.collection("bigoIds").document(bigoIdLower),
+                        mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
+                    )
                     set(firestore.collection("users").document(uid), userPayload)
                     set(firestore.collection("memberDirectory").document(uid), directoryPayload)
                     set(firestore.collection("wallets").document(uid), walletsPayload)

@@ -4,7 +4,12 @@ import com.example.BuildConfig
 
 object SecretsConfig {
     private fun sanitize(raw: String): String {
-        val trimmed = raw.trim()
+        var trimmed = raw.trim()
+        if ((trimmed.startsWith("\"") && trimmed.endsWith("\"") && trimmed.length >= 2) ||
+            (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+        ) {
+            trimmed = trimmed.substring(1, trimmed.length - 1).trim()
+        }
         return if (trimmed.isBlank() || trimmed.startsWith("YOUR_")) "" else trimmed
     }
 
