@@ -76,6 +76,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -3107,7 +3108,11 @@ internal fun LiveYouTubeSearchSheet(
     onStopYouTube: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = HirayaObsidian,
+        contentColor = Color.White
+    ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
@@ -3120,7 +3125,10 @@ internal fun LiveYouTubeSearchSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Watch Together (YouTube)", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    "Watch Together (YouTube)",
+                    style = MaterialTheme.typography.titleLarge.copy(color = Color.White)
+                )
                 if (room.youtubeVideo != null) {
                     TextButton(onClick = { onStopYouTube(); onDismiss() }) {
                         Text("Stop Current", color = HirayaCrimson)
@@ -3135,8 +3143,20 @@ internal fun LiveYouTubeSearchSheet(
                 OutlinedTextField(
                     value = youtubeQuery,
                     onValueChange = onQueryChange,
-                    placeholder = { Text("Search music videos, karaoke, OPM...") },
+                    placeholder = {
+                        Text(
+                            "Search music videos, karaoke, OPM...",
+                            color = HirayaTextSecondary
+                        )
+                    },
                     singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = HirayaViolet,
+                        unfocusedBorderColor = HirayaBorder,
+                        cursorColor = HirayaGold
+                    ),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("youtube_search_input")
@@ -3205,7 +3225,12 @@ internal fun LiveYouTubeSearchSheet(
                                         .clip(RoundedCornerShape(8.dp))
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(item.title, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        item.title,
+                                        style = MaterialTheme.typography.labelLarge.copy(color = Color.White),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(item.channelTitle, style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary), maxLines = 1)
                                 }
                                 Icon(Icons.Rounded.PlayCircle, contentDescription = "Play", tint = HirayaGold)

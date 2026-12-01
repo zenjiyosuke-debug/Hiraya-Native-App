@@ -664,8 +664,10 @@ private fun AuthenticatedAppShell(
                             coverUri = coverUri,
                             setupConfig = setup
                         ) { roomId ->
-                            navController.popBackStack()
-                            navController.navigate(LiveStageRoute(roomId))
+                            navController.navigate(LiveStageRoute(roomId)) {
+                                popUpTo<LiveSetupRoute> { inclusive = true }
+                                launchSingleTop = true
+                            }
                         }
                     }
                 )

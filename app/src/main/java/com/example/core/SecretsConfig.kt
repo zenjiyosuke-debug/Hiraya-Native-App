@@ -14,10 +14,32 @@ object SecretsConfig {
     }
 
     val hirayaApiBaseUrl: String
-        get() = sanitize(BuildConfig.HIRAYA_API_BASE_URL).trimEnd('/')
+        get() {
+            val cleaned = sanitize(BuildConfig.HIRAYA_API_BASE_URL).trimEnd('/')
+            if (cleaned.isEmpty()) return ""
+            return if (cleaned.startsWith("http://", ignoreCase = true) ||
+                cleaned.startsWith("https://", ignoreCase = true)
+            ) {
+                cleaned
+            } else {
+                "https://$cleaned"
+            }
+        }
 
     val livekitUrl: String
-        get() = sanitize(BuildConfig.LIVEKIT_URL)
+        get() {
+            val cleaned = sanitize(BuildConfig.LIVEKIT_URL).trimEnd('/')
+            if (cleaned.isEmpty()) return ""
+            return when {
+                cleaned.startsWith("wss://", ignoreCase = true) ||
+                    cleaned.startsWith("ws://", ignoreCase = true) -> cleaned
+                cleaned.startsWith("https://", ignoreCase = true) ->
+                    "wss://" + cleaned.substring(8)
+                cleaned.startsWith("http://", ignoreCase = true) ->
+                    "ws://" + cleaned.substring(7)
+                else -> "wss://$cleaned"
+            }
+        }
 
     val cloudinaryCloudName: String
         get() = sanitize(BuildConfig.CLOUDINARY_CLOUD_NAME)

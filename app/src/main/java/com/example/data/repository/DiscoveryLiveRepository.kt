@@ -23,14 +23,19 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
+import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -50,6 +55,7 @@ class DiscoveryLiveRepository(
     private val firestore: FirebaseFirestore,
     private val backendBridge: BackendBridgeClient
 ) {
+    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val androidCertSha1: String? by lazy {
         runCatching {
             val pm = context.packageManager
@@ -155,13 +161,25 @@ class DiscoveryLiveRepository(
                 put("createdAt", ts)
                 put("updatedAt", ts)
             }
-            firestore.collection("liveRooms").document(roomId).set(payload).await()
-            notifyFollowersLiveStarted(
-                hostUid = uid,
-                hostName = account.displayName.ifBlank { "Creator" },
-                roomId = roomId,
-                roomTitle = cleanTitle
-            )
+            val writeTask = firestore.collection("liveRooms").document(roomId).set(payload)
+            val acked = withTimeoutOrNull(6_000L) {
+                writeTask.await()
+                true
+            } ?: false
+            if (!acked) {
+                Log.w("HirayaLiveRepo", "liveRooms/$roomId write queued locally; server ACK still pending after 6s — entering room while Firestore syncs.")
+                backgroundScope.launch {
+                    runCatching { firestore.enableNetwork().await() }
+                }
+            }
+            backgroundScope.launch {
+                notifyFollowersLiveStarted(
+                    hostUid = uid,
+                    hostName = account.displayName.ifBlank { "Creator" },
+                    roomId = roomId,
+                    roomTitle = cleanTitle
+                )
+            }
             Result.success(roomId)
         } catch (e: CancellationException) {
             throw e
@@ -841,6 +859,7 @@ class DiscoveryLiveRepository(
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(cleanQuery, "UTF-8") }
 
         // 1. Prefer HIRAYA backend /api/youtube/search
+        var backendFailureMsg: String? = null
         if (backendBridge.isConfigured) {
             val backendRes = backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
             if (backendRes.isSuccess) {
@@ -852,8 +871,11 @@ class DiscoveryLiveRepository(
                     val results = parseYouTubeSearchArray(arr)
                     return Result.success(results)
                 }
-            } else if (SecretsConfig.youtubeApiKey.isBlank()) {
-                return Result.failure(backendRes.exceptionOrNull() ?: IllegalStateException("YouTube search failed."))
+            } else {
+                backendFailureMsg = backendRes.exceptionOrNull()?.message
+                if (SecretsConfig.youtubeApiKey.isBlank()) {
+                    return Result.failure(IllegalStateException(backendFailureMsg ?: "YouTube search failed."))
+                }
             }
         }
 
@@ -883,9 +905,15 @@ class DiscoveryLiveRepository(
                         val rawMsg = json.optJSONObject("error")?.optString("message")
                             ?.ifBlank { null }
                             ?: "YouTube API returned HTTP ${resp.code}"
-                        val msg = rawMsg.replace(Regex("<[^>]*>"), "").trim()
+                        val cleanMsg = rawMsg.replace(Regex("<[^>]*>"), "").trim()
                             .ifBlank { "YouTube API returned HTTP ${resp.code}" }
-                        return@withContext Result.failure(IllegalStateException(msg))
+                        val guidance = if (resp.code == 403 || cleanMsg.contains("Permission denied", ignoreCase = true)) {
+                            "YouTube Data API v3: $cleanMsg. Enable 'YouTube Data API v3' in Google Cloud Console for your YOUTUBE_API_KEY (and allow ${context.packageName} if Android-restricted)." +
+                                (backendFailureMsg?.let { " Backend fallback also failed: $it" } ?: "")
+                        } else {
+                            cleanMsg
+                        }
+                        return@withContext Result.failure(IllegalStateException(guidance))
                     }
                     val arr = json.optJSONArray("items") ?: return@withContext Result.success(emptyList())
                     Result.success(parseYouTubeSearchArray(arr))

@@ -57,10 +57,7 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
                 httpClient.newCall(builder.build()).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        val errJson = runCatching { JSONObject(raw) }.getOrNull()
-                        val msg = errJson?.optString("error").orEmpty().ifBlank {
-                            "Server returned HTTP ${resp.code}"
-                        }
+                        val msg = extractErrorMessage(resp.code, raw, path)
                         Result.failure(IllegalStateException(msg))
                     } else {
                         Result.success(raw)
@@ -105,14 +102,7 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
                 httpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        val errJson = runCatching { JSONObject(raw) }.getOrNull()
-                        val msg = errJson?.optString("error").orEmpty().ifBlank {
-                            if (looksLikeHtml(raw)) {
-                                "Server returned HTTP ${resp.code} HTML page instead of JSON for $path. Verify HIRAYA_API_BASE_URL."
-                            } else {
-                                "Server returned HTTP ${resp.code}"
-                            }
-                        }
+                        val msg = extractErrorMessage(resp.code, raw, path)
                         Result.failure(IllegalStateException(msg))
                     } else {
                         runCatching { parseJsonPayload(raw, path) }
@@ -123,6 +113,26 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
             } catch (e: Exception) {
                 Result.failure(IllegalStateException(e.localizedMessage ?: "Network request failed.", e))
             }
+        }
+    }
+
+    private fun extractErrorMessage(httpCode: Int, raw: String, path: String): String {
+        val errJson = runCatching { JSONObject(raw) }.getOrNull()
+        val rawErr = errJson?.optString("error").orEmpty().ifBlank {
+            errJson?.optString("message").orEmpty()
+        }
+        if ((httpCode == 401 || httpCode == 403) &&
+            (rawErr.contains("Protected deployment", ignoreCase = true) ||
+                raw.contains("Protected deployment", ignoreCase = true) ||
+                raw.contains("vercel.com/sso-api", ignoreCase = true))
+        ) {
+            return "Backend URL blocked by Vercel Deployment Protection (HTTP $httpCode). Disable Deployment Protection in Vercel Project Settings -> Deployment Protection for HIRAYA_API_BASE_URL."
+        }
+        if (rawErr.isNotBlank()) return rawErr
+        return if (looksLikeHtml(raw)) {
+            "Server returned HTTP $httpCode HTML page instead of JSON for $path. Verify HIRAYA_API_BASE_URL."
+        } else {
+            "Server returned HTTP $httpCode"
         }
     }
 

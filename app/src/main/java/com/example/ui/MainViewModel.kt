@@ -262,8 +262,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Unauthenticated (AuthScreen)")
                 is AccountStreamState.NeedsProfile ->
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=${state.firebaseUser.uid})")
-                is AccountStreamState.Ready ->
+                is AccountStreamState.Ready -> {
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Ready(uid=${state.account.uid}, username=${state.account.username})")
+                    if (_statusIsError.value) {
+                        _statusMessage.value = null
+                    }
+                }
                 is AccountStreamState.Error ->
                     Log.e(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Error(msg=${state.message})")
             }
@@ -1327,82 +1331,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onRoomCreated: (String) -> Unit
     ) {
         val acc = currentAccount.value ?: return
+        if (_isBusy.value) return
         viewModelScope.launch {
             _isBusy.value = true
-            val coverDataUrl = if (coverUri != null) {
-                mediaUploadRepo.uploadImageOrCompressFallback(
-                    uri = coverUri,
-                    folder = "hiraya/covers",
-                    maxWidth = 720,
-                    maxHeight = 720,
-                    maxDataUrlLength = ImageUtils.MAX_COVER_LEN
-                ).getOrElse {
-                    _isBusy.value = false
-                    showBanner(it.message ?: "Cover image is too large.", isError = true)
+            try {
+                val coverDataUrl = if (coverUri != null) {
+                    mediaUploadRepo.uploadImageOrCompressFallback(
+                        uri = coverUri,
+                        folder = "hiraya/covers",
+                        maxWidth = 720,
+                        maxHeight = 720,
+                        maxDataUrlLength = ImageUtils.MAX_COVER_LEN
+                    ).getOrElse {
+                        showBanner(it.message ?: "Cover image is too large.", isError = true)
+                        return@launch
+                    }
+                } else {
+                    ""
+                }
+
+                if (isGuestAccount(acc)) {
+                    val roomId = "debug_guest_room_${System.currentTimeMillis()}"
+                    val now = Timestamp.now()
+                    val newRoom = LiveRoom(
+                        id = roomId,
+                        title = title.ifBlank { "${acc.displayName}'s Room" },
+                        roomType = roomType.value,
+                        hostUid = acc.uid,
+                        hostName = acc.displayName,
+                        hostAvatar = acc.profilePicture,
+                        hostBigoId = acc.bigoId,
+                        maxSeats = maxSeats,
+                        accessMode = accessMode,
+                        isActive = true,
+                        coverUrl = coverDataUrl.ifBlank { "drawable://${setupConfig.backgroundId}" },
+                        category = category,
+                        setupConfig = setupConfig,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                    _guestRooms.update { listOf(newRoom) + it }
+                    _guestRoomMessagesByRoom.update { map ->
+                        map + (roomId to listOf(
+                            LiveRoomMessage(
+                                id = "${roomId}_welcome",
+                                roomId = roomId,
+                                senderUid = acc.uid,
+                                senderName = acc.displayName,
+                                senderAvatar = acc.profilePicture,
+                                senderRole = acc.familyRole,
+                                text = "Debug Guest Live Stage started!",
+                                type = "system",
+                                createdAt = now
+                            )
+                        ))
+                    }
+                    enterRoom(roomId)
+                    onRoomCreated(roomId)
                     return@launch
                 }
-            } else {
-                ""
-            }
 
-            if (isGuestAccount(acc)) {
-                val roomId = "debug_guest_room_${System.currentTimeMillis()}"
-                val now = Timestamp.now()
-                val newRoom = LiveRoom(
-                    id = roomId,
-                    title = title.ifBlank { "${acc.displayName}'s Room" },
-                    roomType = roomType.value,
-                    hostUid = acc.uid,
-                    hostName = acc.displayName,
-                    hostAvatar = acc.profilePicture,
-                    hostBigoId = acc.bigoId,
+                liveRepo.createLiveRoom(
+                    account = acc,
+                    title = title,
+                    roomType = roomType,
                     maxSeats = maxSeats,
                     accessMode = accessMode,
-                    isActive = true,
-                    coverUrl = coverDataUrl.ifBlank { "drawable://${setupConfig.backgroundId}" },
                     category = category,
-                    setupConfig = setupConfig,
-                    createdAt = now,
-                    updatedAt = now
-                )
-                _guestRooms.update { listOf(newRoom) + it }
-                _guestRoomMessagesByRoom.update { map ->
-                    map + (roomId to listOf(
-                        LiveRoomMessage(
-                            id = "${roomId}_welcome",
-                            roomId = roomId,
-                            senderUid = acc.uid,
-                            senderName = acc.displayName,
-                            senderAvatar = acc.profilePicture,
-                            senderRole = acc.familyRole,
-                            text = "Debug Guest Live Stage started!",
-                            type = "system",
-                            createdAt = now
-                        )
-                    ))
+                    coverUrl = coverDataUrl,
+                    setupConfig = setupConfig
+                ).onSuccess { roomId ->
+                    enterRoom(roomId)
+                    onRoomCreated(roomId)
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Unable to start room.", isError = true)
                 }
+            } finally {
                 _isBusy.value = false
-                enterRoom(roomId)
-                onRoomCreated(roomId)
-                return@launch
             }
-
-            liveRepo.createLiveRoom(
-                account = acc,
-                title = title,
-                roomType = roomType,
-                maxSeats = maxSeats,
-                accessMode = accessMode,
-                category = category,
-                coverUrl = coverDataUrl,
-                setupConfig = setupConfig
-            ).onSuccess { roomId ->
-                enterRoom(roomId)
-                onRoomCreated(roomId)
-            }.onFailure { err ->
-                showBanner(err.message ?: "Unable to start room.", isError = true)
-            }
-            _isBusy.value = false
         }
     }
 
