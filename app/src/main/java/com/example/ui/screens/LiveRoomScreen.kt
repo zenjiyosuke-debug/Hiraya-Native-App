@@ -115,6 +115,8 @@ import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.model.GiftTransaction
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
@@ -125,8 +127,21 @@ import com.example.data.model.LiveRoomYouTubeState
 import com.example.data.model.LiveSeatRequest
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.PkBattle
+import com.example.data.model.RankingPeriod
+import com.example.data.model.RankingRulesConfig
+import com.example.data.model.RankingSnapshot
+import com.example.data.model.RoomDailyTaskClaim
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomDailyTaskContributor
+import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskDoc
+import com.example.data.model.RoomRegularTaskDef
+import com.example.data.model.RoomTaskMilestoneConfig
+import com.example.data.model.RoomTaskRewardHistoryEntry
+import com.example.data.model.RoomTaskRewardTypes
+import com.example.data.model.RoomTelemetrySnapshot
 import com.example.data.model.UserAccount
+import com.example.data.model.UserInventoryItem
 import com.example.data.model.VirtualGiftItem
 import com.example.data.repository.YouTubeSearchResult
 import com.example.ui.components.GiftPickerSheet
@@ -135,9 +150,12 @@ import com.example.ui.components.HirayaImage
 import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaCyan
+import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaObsidian
 import com.example.ui.theme.HirayaPkBlue
 import com.example.ui.theme.HirayaPkPink
 import com.example.ui.theme.HirayaTextSecondary
@@ -244,9 +262,37 @@ fun LiveStageScreen(
     onDeclineSeatRequest: (String, LiveSeatRequest) -> Unit = { _, _ -> },
     onNavigateToRoom: (LiveRoom) -> Unit = {},
     isFollowingHost: Boolean = false,
-    onToggleFollowHost: () -> Unit = {}
+    onToggleFollowHost: () -> Unit = {},
+    taskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
+    taskCycle: RoomDailyTaskCycle? = null,
+    historicalCycles: List<RoomDailyTaskCycle> = emptyList(),
+    taskContributors: List<RoomDailyTaskContributor> = emptyList(),
+    userTaskClaims: List<RoomDailyTaskClaim> = emptyList(),
+    userInventory: List<UserInventoryItem> = emptyList(),
+    rewardHistory: List<RoomTaskRewardHistoryEntry> = emptyList(),
+    milestoneCelebrationLevel: Int? = null,
+    onDismissMilestoneCelebration: () -> Unit = {},
+    onClaimContributorMilestone: (RoomDailyTaskCycle, RoomTaskMilestoneConfig) -> Unit = { _, _ -> },
+    onClaimOwnerBonus: (RoomDailyTaskCycle, RoomTaskMilestoneConfig) -> Unit = { _, _ -> },
+    onClaimRegularTask: (RoomDailyTaskCycle, RoomRegularTaskDef, Int) -> Unit = { _, _, _ -> },
+    onLoadMoreContributors: () -> Unit = {},
+    onSendFreeHeatGift: (LiveRoom, UserInventoryItem) -> Unit = { _, _ -> },
+    rankingRulesConfig: RankingRulesConfig = RankingRulesConfig(),
+    serverRankingEntries: List<GlobalRankEntry> = emptyList(),
+    rankingSnapshots: List<RankingSnapshot> = emptyList(),
+    roomTelemetryByRoom: Map<String, RoomTelemetrySnapshot> = emptyMap(),
+    onRefreshGlobalRankings: (GlobalRankCategory, RankingPeriod) -> Unit = { _, _ -> },
+    onRecordHeartInteraction: (String) -> Unit = {},
+    onInspectMember: (MemberDirectoryProfile) -> Unit = {}
 ) {
     BackHandler(onBack = onMinimize)
+
+    LaunchedEffect(milestoneCelebrationLevel) {
+        if (milestoneCelebrationLevel != null) {
+            delay(4500L)
+            onDismissMilestoneCelebration()
+        }
+    }
 
     val context = LocalContext.current
     val isHost = room.hostUid == account.uid
@@ -394,6 +440,7 @@ fun LiveStageScreen(
             }
             heartBurstNonce += 1
             localHeartBonus += 1
+            onRecordHeartInteraction(room.id)
             lastHeartTapMs = System.currentTimeMillis()
             val nextTaps = heartComboTaps + 1
             if (nextTaps >= heartTapTarget) {
@@ -912,6 +959,10 @@ fun LiveStageScreen(
                     giftTransactions = giftTransactions,
                     topSupporters = topSupporters,
                     dailyTask = dailyTask,
+                    taskCycle = taskCycle,
+                    taskConfig = taskConfig,
+                    currentUid = account.uid,
+                    claimedIds = userTaskClaims.map { it.id }.toSet(),
                     localHeartBonus = localHeartBonus,
                     heartTapProgress = heartTapProgress,
                     liveKitStatus = liveKitStatus,
@@ -960,6 +1011,61 @@ fun LiveStageScreen(
                                     style = MaterialTheme.typography.labelLarge.copy(color = HirayaGold),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Milestone Completion Celebration Pill
+                AnimatedVisibility(
+                    visible = milestoneCelebrationLevel != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.padding(horizontal = 12.dp)
+                ) {
+                    milestoneCelebrationLevel?.let { unlockedLevel ->
+                        val msCfg = taskConfig.milestones.firstOrNull { it.level == unlockedLevel }
+                        Surface(
+                            onClick = {
+                                onDismissMilestoneCelebration()
+                                tasksSheetInitialTab = 1
+                                showTasksSheet = true
+                            },
+                            color = HirayaObsidian.copy(alpha = 0.94f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.5.dp, HirayaCyan),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("milestone_celebration_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("\uD83C\uDF89", fontSize = 16.sp)
+                                    Text(
+                                        text = "Milestone Lv.$unlockedLevel Unlocked! ${msCfg?.title.orEmpty()} — Tap to claim",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            color = HirayaCyan,
+                                            fontWeight = FontWeight.ExtraBold
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "Claim",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = HirayaGold,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
                                 )
                             }
                         }
@@ -1410,7 +1516,12 @@ fun LiveStageScreen(
             },
             recipients = giftRecipients,
             initialRecipientUid = activeTargetUid,
-            onSelectRecipient = { giftTargetUid = it }
+            onSelectRecipient = { giftTargetUid = it },
+            freeHeatGifts = userInventory.filter { it.itemType == RoomTaskRewardTypes.FREE_HEAT_GIFT },
+            onSendFreeHeatGift = { item ->
+                showGiftSheet = false
+                onSendFreeHeatGift(room, item)
+            }
         )
     }
 
@@ -1422,6 +1533,13 @@ fun LiveStageScreen(
             liveRooms = otherLiveRooms,
             members = members,
             giftTransactions = giftTransactions,
+            viewers = viewers,
+            roomTelemetry = roomTelemetryByRoom,
+            rulesConfig = rankingRulesConfig,
+            serverEntries = serverRankingEntries,
+            rankingSnapshots = rankingSnapshots,
+            onRefreshRankings = onRefreshGlobalRankings,
+            onInspectMember = onInspectMember,
             onDismiss = { activeRankingTab = null },
             onNavigateToRoom = onNavigateToRoom,
             onOpenGift = { showGiftSheet = true }
@@ -1511,6 +1629,13 @@ fun LiveStageScreen(
             otherLiveRooms = otherLiveRooms,
             isHost = isHost,
             isSeatedGuest = mySeat != null,
+            account = account,
+            taskConfig = taskConfig,
+            taskCycle = taskCycle,
+            historicalCycles = historicalCycles,
+            contributors = taskContributors,
+            userClaims = userTaskClaims,
+            rewardHistory = rewardHistory,
             onOpenGift = {
                 showTasksSheet = false
                 giftTargetUid = if (isHost) {
@@ -1528,6 +1653,10 @@ fun LiveStageScreen(
                 showTasksSheet = false
                 onNavigateToRoom(targetRoom)
             },
+            onClaimContributorMilestone = onClaimContributorMilestone,
+            onClaimOwnerBonus = onClaimOwnerBonus,
+            onClaimRegularTask = onClaimRegularTask,
+            onLoadMoreContributors = onLoadMoreContributors,
             onDismiss = { showTasksSheet = false }
         )
     }

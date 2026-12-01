@@ -153,6 +153,8 @@ data class RoomDailyTaskConfig(
     val giverPointPerUniqueUid: Int = 1,
     @get:PropertyName("excludeHostFromMic") @PropertyName("excludeHostFromMic")
     val excludeHostFromMic: Boolean = true,
+    val postThresholdWindowPolicy: String = "grace_window", // snapshot_at_unlock | grace_window | same_cycle
+    val postThresholdGraceMinutes: Int = 5,
     val milestones: List<RoomTaskMilestoneConfig> = DEFAULT_MILESTONES,
     val regularTasks: List<RoomRegularTaskDef> = DEFAULT_REGULAR_TASKS,
     val mysteryPackPools: Map<String, List<MysteryPackPoolItem>> = DEFAULT_MYSTERY_POOLS,
@@ -171,6 +173,8 @@ data class RoomDailyTaskConfig(
         "micPointPerUniqueUid" to micPointPerUniqueUid,
         "giverPointPerUniqueUid" to giverPointPerUniqueUid,
         "excludeHostFromMic" to excludeHostFromMic,
+        "postThresholdWindowPolicy" to postThresholdWindowPolicy,
+        "postThresholdGraceMinutes" to postThresholdGraceMinutes,
         "milestones" to milestones.map { it.toMap() },
         "regularTasks" to regularTasks.map { it.toMap() },
         "mysteryPackPools" to mysteryPackPools.mapValues { (_, list) -> list.map { it.toMap() } },
@@ -408,6 +412,9 @@ data class RoomDailyTaskCycle(
     val expiresAtMs: Long = 0L,
     val updatedAtMs: Long = 0L
 ) {
+    fun isClaimWindowOpen(nowMs: Long = System.currentTimeMillis()): Boolean =
+        expiresAtMs <= 0L || nowMs <= expiresAtMs
+
     fun toLegacyDoc(): RoomDailyTaskDoc = RoomDailyTaskDoc(
         dateKey = dateKey,
         roomId = roomId,

@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,7 +86,9 @@ fun LiveStreamCard(
     rankNumber: Int? = null,
     hostCity: String = "",
     hostCountry: String = "",
-    showEventBadges: Boolean = true
+    showEventBadges: Boolean = true,
+    isTrending: Boolean = false,
+    reasonTag: String = ""
 ) {
     val roomLabel = when (room.typeEnum) {
         LiveRoomType.VOICE -> "Voice Room"
@@ -100,6 +103,8 @@ fun LiveStreamCard(
     val normCategory = rawCategory.lowercase()
     val isInPk = showEventBadges && (room.pkBattleId.isNotBlank() || normCategory == "pk")
     val isChannel = showEventBadges && (room.activeEventTitle.isNotBlank() || normCategory == "channel")
+    val showTrendingPill = showEventBadges && isTrending
+    val showRisingPill = showEventBadges && !isTrending && reasonTag == "Rising Host"
     val showCategoryPill = showEventBadges &&
         variant == DiscoveryCardVariant.POPULAR &&
         rawCategory.isNotBlank() &&
@@ -382,11 +387,55 @@ fun LiveStreamCard(
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (showRankBadge || isInPk || showCategoryPill) {
+                    if (showRankBadge || showTrendingPill || showRisingPill || isInPk || showCategoryPill) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            if (showTrendingPill) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xFFE11D48).copy(alpha = 0.92f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.TrendingUp,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Text(
+                                            text = "Trending",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = Color.White,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        )
+                                    }
+                                }
+                            } else if (showRisingPill) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(HirayaCyan.copy(alpha = 0.88f))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "Rising",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = HirayaVoid,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    )
+                                }
+                            }
                             if (showRankBadge && rankNumber != null) {
                                 Box(
                                     modifier = Modifier

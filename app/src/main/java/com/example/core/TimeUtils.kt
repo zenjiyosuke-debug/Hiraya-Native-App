@@ -89,4 +89,98 @@ object TimeUtils {
         }
         return fmt.format(Date())
     }
+
+    data class UtcPeriodWindow(
+        val periodValue: String,
+        val periodKey: String,
+        val dateRangeLabel: String,
+        val startsAtMs: Long,
+        val endsAtMs: Long
+    )
+
+    private val utcTz: TimeZone = TimeZone.getTimeZone("UTC")
+
+    fun computeUtcRankingWindow(
+        periodValue: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): UtcPeriodWindow {
+        val normalized = periodValue.trim().lowercase(Locale.US)
+        val cal = java.util.Calendar.getInstance(utcTz, Locale.US).apply {
+            timeInMillis = nowMs
+            firstDayOfWeek = java.util.Calendar.MONDAY
+            minimalDaysInFirstWeek = 4
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
+        val prettyDayFmt = SimpleDateFormat("MMM d, yyyy", Locale.US).apply { timeZone = utcTz }
+        val monthKeyFmt = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = utcTz }
+        val prettyMonthFmt = SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = utcTz }
+
+        return when (normalized) {
+            "weekly" -> {
+                while (cal.get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.MONDAY) {
+                    cal.add(java.util.Calendar.DAY_OF_MONTH, -1)
+                }
+                val startMs = cal.timeInMillis
+                val endCal = (cal.clone() as java.util.Calendar).apply {
+                    add(java.util.Calendar.DAY_OF_MONTH, 7)
+                }
+                val endMs = endCal.timeInMillis
+                val weekYear = cal.weekYear
+                val weekNum = cal.get(java.util.Calendar.WEEK_OF_YEAR)
+                val key = String.format(Locale.US, "%04d-W%02d", weekYear, weekNum)
+                val endDisplayCal = (endCal.clone() as java.util.Calendar).apply {
+                    add(java.util.Calendar.MILLISECOND, -1)
+                }
+                val shortFmt = SimpleDateFormat("MMM d", Locale.US).apply { timeZone = utcTz }
+                val label = "${shortFmt.format(Date(startMs))} – ${prettyDayFmt.format(Date(endDisplayCal.timeInMillis))} UTC"
+                UtcPeriodWindow("weekly", key, label, startMs, endMs)
+            }
+            "monthly" -> {
+                cal.set(java.util.Calendar.DAY_OF_MONTH, 1)
+                val startMs = cal.timeInMillis
+                val endCal = (cal.clone() as java.util.Calendar).apply {
+                    add(java.util.Calendar.MONTH, 1)
+                }
+                val endMs = endCal.timeInMillis
+                val key = monthKeyFmt.format(Date(startMs))
+                val label = "${prettyMonthFmt.format(Date(startMs))} UTC"
+                UtcPeriodWindow("monthly", key, label, startMs, endMs)
+            }
+            else -> {
+                val startMs = cal.timeInMillis
+                val endCal = (cal.clone() as java.util.Calendar).apply {
+                    add(java.util.Calendar.DAY_OF_MONTH, 1)
+                }
+                val endMs = endCal.timeInMillis
+                val key = dayFmt.format(Date(startMs))
+                val label = "${prettyDayFmt.format(Date(startMs))} UTC"
+                UtcPeriodWindow("daily", key, label, startMs, endMs)
+            }
+        }
+    }
+
+    fun previousUtcRankingWindow(
+        periodValue: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): UtcPeriodWindow {
+        val current = computeUtcRankingWindow(periodValue, nowMs)
+        return computeUtcRankingWindow(periodValue, (current.startsAtMs - 1_000L).coerceAtLeast(0L))
+    }
+
+    fun formatUtcResetCountdown(remainingMs: Long): String {
+        val totalSec = (remainingMs / 1000L).coerceAtLeast(0L)
+        val days = totalSec / 86_400L
+        val hours = (totalSec % 86_400L) / 3_600L
+        val mins = (totalSec % 3_600L) / 60L
+        val secs = totalSec % 60L
+        return if (days > 0) {
+            String.format(Locale.US, "%dd %02dh %02dm", days, hours, mins)
+        } else {
+            String.format(Locale.US, "%02d:%02d:%02d", hours, mins, secs)
+        }
+    }
 }

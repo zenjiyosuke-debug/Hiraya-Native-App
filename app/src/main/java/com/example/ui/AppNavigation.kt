@@ -79,6 +79,7 @@ import com.example.ui.screens.EventsMissionsScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
+import com.example.ui.screens.MysteryPackRevealDialog
 import com.example.ui.screens.PartyRoomsScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.SettingsScreen
@@ -270,6 +271,21 @@ private fun AuthenticatedAppShell(
     val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
     val activeRoomSeatRequests by viewModel.activeRoomSeatRequests.collectAsStateWithLifecycle()
     val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
+    val roomTaskConfig by viewModel.roomTaskConfig.collectAsStateWithLifecycle()
+    val activeRoomTaskCycle by viewModel.activeRoomTaskCycle.collectAsStateWithLifecycle()
+    val activeRoomHistoricalCycles by viewModel.activeRoomHistoricalCycles.collectAsStateWithLifecycle()
+    val activeRoomTaskContributors by viewModel.activeRoomTaskContributors.collectAsStateWithLifecycle()
+    val activeRoomUserClaims by viewModel.activeRoomUserClaims.collectAsStateWithLifecycle()
+    val userInventory by viewModel.userInventory.collectAsStateWithLifecycle()
+    val roomTaskRewardHistory by viewModel.roomTaskRewardHistory.collectAsStateWithLifecycle()
+    val roomTaskAuditLogs by viewModel.roomTaskAuditLogs.collectAsStateWithLifecycle()
+    val milestoneCelebration by viewModel.milestoneCelebration.collectAsStateWithLifecycle()
+    val mysteryPackReveal by viewModel.mysteryPackReveal.collectAsStateWithLifecycle()
+    val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+    val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
+    val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
+    val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
+    val discoveryRecommendations by viewModel.discoveryRecommendations.collectAsStateWithLifecycle()
 
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -409,7 +425,8 @@ private fun AuthenticatedAppShell(
                                         onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
                                         onOpenEvents = { navController.navigate(EventsRoute) },
                                         showInlineTabs = useRail,
-                                        nonFeaturedTopPadding = topChromeHeightDp
+                                        nonFeaturedTopPadding = topChromeHeightDp,
+                                        discoveryRecommendations = discoveryRecommendations
                                     )
 
                                     HirayaMainTab.PARTY -> Box(
@@ -419,6 +436,7 @@ private fun AuthenticatedAppShell(
                                     ) {
                                         PartyRoomsScreen(
                                             liveRooms = liveRooms,
+                                            discoveryRecommendations = discoveryRecommendations,
                                             onEnterRoom = { room ->
                                                 if (viewModel.enterRoom(room.id)) {
                                                     navController.navigate(LiveStageRoute(room.id))
@@ -498,7 +516,10 @@ private fun AuthenticatedAppShell(
                                                 }
                                             },
                                             onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
-                                            onSignOut = viewModel::signOut
+                                            onSignOut = viewModel::signOut,
+                                            inventory = userInventory,
+                                            rewardHistory = roomTaskRewardHistory,
+                                            onEquipInventoryItem = viewModel::equipInventoryItem
                                         )
                                     }
                                 }
@@ -672,7 +693,34 @@ private fun AuthenticatedAppShell(
                                     popUpTo(LiveStageRoute(room.id)) { inclusive = true }
                                 }
                             }
-                        }
+                        },
+                        taskConfig = roomTaskConfig,
+                        taskCycle = activeRoomTaskCycle,
+                        historicalCycles = activeRoomHistoricalCycles,
+                        taskContributors = activeRoomTaskContributors,
+                        userTaskClaims = activeRoomUserClaims,
+                        userInventory = userInventory,
+                        rewardHistory = roomTaskRewardHistory,
+                        milestoneCelebrationLevel = milestoneCelebration,
+                        onDismissMilestoneCelebration = viewModel::clearMilestoneCelebration,
+                        onClaimContributorMilestone = { cycle, ms ->
+                            viewModel.claimContributorMilestoneReward(room, cycle, ms)
+                        },
+                        onClaimOwnerBonus = { cycle, ms ->
+                            viewModel.claimOwnerMilestoneBonus(room, cycle, ms)
+                        },
+                        onClaimRegularTask = { cycle, task, occ ->
+                            viewModel.claimRegularTaskReward(room, cycle, task, occ)
+                        },
+                        onLoadMoreContributors = viewModel::loadMoreRoomContributors,
+                        onSendFreeHeatGift = viewModel::sendFreeHeatGift,
+                        rankingRulesConfig = rankingRulesConfig,
+                        serverRankingEntries = serverRankingEntries,
+                        rankingSnapshots = rankingSnapshots,
+                        roomTelemetryByRoom = roomTelemetryByRoom,
+                        onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
+                        onRecordHeartInteraction = viewModel::recordRoomHeartInteraction,
+                        onInspectMember = { m -> inspectedMember = m }
                     )
                 }
             }
@@ -708,7 +756,18 @@ private fun AuthenticatedAppShell(
                     members = members,
                     watchMinutesToday = watchMinutesToday,
                     onBack = { navController.popBackStack() },
-                    onClaimMission = viewModel::claimMissionReward
+                    onClaimMission = viewModel::claimMissionReward,
+                    rankingRulesConfig = rankingRulesConfig,
+                    serverRankingEntries = serverRankingEntries,
+                    rankingSnapshots = rankingSnapshots,
+                    roomTelemetryByRoom = roomTelemetryByRoom,
+                    onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
+                    onEnterRoom = { room ->
+                        if (viewModel.enterRoom(room.id)) {
+                            navController.navigate(LiveStageRoute(room.id))
+                        }
+                    },
+                    onInspectMember = { m -> inspectedMember = m }
                 )
             }
 
@@ -739,7 +798,12 @@ private fun AuthenticatedAppShell(
                     onResolveModeration = viewModel::adminResolveModerationItem,
                     onResolveReport = viewModel::adminUpdateReportStatus,
                     onCreateAnnouncement = viewModel::adminCreateAnnouncement,
-                    onDeleteAnnouncement = viewModel::adminDeleteAnnouncement
+                    onDeleteAnnouncement = viewModel::adminDeleteAnnouncement,
+                    roomTaskConfig = roomTaskConfig,
+                    roomTaskAuditLogs = roomTaskAuditLogs,
+                    onSaveRoomTaskConfig = viewModel::adminSaveRoomTaskConfig,
+                    onToggleRoomTaskPunishment = viewModel::adminToggleRoomTaskPunishment,
+                    onReverseRoomGiftContribution = viewModel::adminReverseRoomGiftContribution
                 )
             }
         }
@@ -796,6 +860,10 @@ private fun AuthenticatedAppShell(
             onToggleFollow = { viewModel.toggleFollow(m.uid) },
             onMessage = {
                 inspectedMember = null
+                if (isImmersiveLiveRoute) {
+                    viewModel.minimizeRoom()
+                    navController.popBackStack()
+                }
                 viewModel.openConversationWithMember(m)
             },
             onReport = {
@@ -829,6 +897,13 @@ private fun AuthenticatedAppShell(
                 reportTarget = null
                 viewModel.submitReport(uid, label, typePair.first, typePair.second, reason)
             }
+        )
+    }
+
+    mysteryPackReveal?.let { reveal ->
+        MysteryPackRevealDialog(
+            reveal = reveal,
+            onDismiss = viewModel::clearMysteryPackReveal
         )
     }
     }

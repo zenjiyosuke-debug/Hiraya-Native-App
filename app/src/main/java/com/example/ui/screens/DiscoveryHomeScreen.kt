@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiscoveryCategory
+import com.example.data.model.DiscoveryRecommendationItem
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.FollowRelation
 import com.example.data.model.LiveRoom
@@ -114,7 +115,8 @@ fun DiscoveryHomeScreen(
     onOpenLiveSetup: () -> Unit,
     onOpenEvents: () -> Unit,
     showInlineTabs: Boolean = false,
-    nonFeaturedTopPadding: Dp = 0.dp
+    nonFeaturedTopPadding: Dp = 0.dp,
+    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList()
 ) {
     val scope = rememberCoroutineScope()
     val tabs = DiscoveryTab.entries
@@ -153,12 +155,22 @@ fun DiscoveryHomeScreen(
         )
     }
     val memberByUid = remember(members) { members.associateBy { it.uid } }
+    val recommendationByRoomId = remember(discoveryRecommendations) {
+        discoveryRecommendations.associateBy { it.room.id }
+    }
 
-    val sortedRooms = remember(liveRooms) {
-        liveRooms.sortedWith(
-            compareByDescending<LiveRoom> { it.heatScore }
-                .thenByDescending { it.diamondScore }
-        )
+    val sortedRooms = remember(liveRooms, discoveryRecommendations) {
+        if (discoveryRecommendations.isNotEmpty()) {
+            val recommendedIds = discoveryRecommendations.map { it.room.id }.toSet()
+            val recommended = discoveryRecommendations.map { it.room }
+            val remainder = liveRooms.filter { it.isActive && it.id !in recommendedIds }
+            recommended + remainder
+        } else {
+            liveRooms.sortedWith(
+                compareByDescending<LiveRoom> { it.heatScore }
+                    .thenByDescending { it.diamondScore }
+            )
+        }
     }
 
     val filteredRooms = remember(sortedRooms, activeCategory) {
@@ -234,6 +246,7 @@ fun DiscoveryHomeScreen(
                         DiscoveryTab.POPULAR -> PopularDiscoveryPage(
                             liveRooms = filteredRooms,
                             memberByUid = memberByUid,
+                            recommendationByRoomId = recommendationByRoomId,
                             activeCategory = activeCategory,
                             onSelectCategory = onSelectCategory,
                             onEnterRoom = onEnterRoom,
@@ -331,6 +344,7 @@ fun DiscoveryHomeScreen(
 private fun PopularDiscoveryPage(
     liveRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
+    recommendationByRoomId: Map<String, DiscoveryRecommendationItem>,
     activeCategory: DiscoveryCategory,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
@@ -451,12 +465,15 @@ private fun PopularDiscoveryPage(
                     ) {
                         rowRooms.forEach { room ->
                             val hostProfile = memberByUid[room.hostUid]
+                            val rec = recommendationByRoomId[room.id]
                             LiveStreamCard(
                                 room = room,
                                 variant = DiscoveryCardVariant.POPULAR,
-                                rankNumber = rankedIds[room.id],
+                                rankNumber = rec?.rankPosition ?: rankedIds[room.id],
                                 hostCity = hostProfile?.city.orEmpty(),
                                 hostCountry = hostProfile?.country.orEmpty(),
+                                isTrending = rec?.isTrending == true,
+                                reasonTag = rec?.reasonTag.orEmpty(),
                                 onClick = { onEnterRoom(room) },
                                 modifier = Modifier.weight(1f)
                             )

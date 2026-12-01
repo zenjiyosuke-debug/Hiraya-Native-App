@@ -28,6 +28,14 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONObject
 import java.util.UUID
 
+data class GiftSendResult(
+    val message: String,
+    val txId: String = "",
+    val diamondCost: Int = 0,
+    val creatorShare: Int = 0,
+    val status: String = "completed"
+)
+
 class EconomyRepository(
     context: Context,
     private val auth: FirebaseAuth,
@@ -394,28 +402,68 @@ class EconomyRepository(
         }
     }
 
+    suspend fun sendVirtualGiftDetailed(
+        receiverUid: String,
+        gift: VirtualGiftItem,
+        quantity: Int = 1,
+        roomId: String = "",
+        pkBattleId: String = ""
+    ): Result<GiftSendResult> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        if (uid == receiverUid) {
+            return Result.failure(IllegalArgumentException("You cannot send a gift to yourself."))
+        }
+        val safeQty = quantity.coerceIn(1, 999)
+        val payload = JSONObject().apply {
+            put("receiverUid", receiverUid)
+            put("giftId", gift.id)
+            put("quantity", safeQty)
+            put("roomId", roomId)
+            put("pkBattleId", pkBattleId)
+        }
+        return backendBridge.postJson("/api/economy/send-gift", payload).map { json ->
+            val txObj = json.optJSONObject("transaction")
+            val txId = json.optString("txId")
+                .ifBlank { json.optString("transactionId") }
+                .ifBlank { txObj?.optString("id").orEmpty() }
+            val fallbackCost = gift.diamonds * safeQty
+            val fallbackShare = gift.creatorShare * safeQty
+            val diamondCost = when {
+                json.has("diamondCost") -> json.optInt("diamondCost", fallbackCost)
+                txObj?.has("diamondCost") == true -> txObj.optInt("diamondCost", fallbackCost)
+                else -> fallbackCost
+            }
+            val creatorShare = when {
+                json.has("creatorShare") -> json.optInt("creatorShare", fallbackShare)
+                txObj?.has("creatorShare") == true -> txObj.optInt("creatorShare", fallbackShare)
+                else -> fallbackShare
+            }
+            val status = json.optString("status")
+                .ifBlank { txObj?.optString("status").orEmpty() }
+                .ifBlank { "completed" }
+            GiftSendResult(
+                message = "${gift.icon} Sent ${gift.name} x$safeQty!",
+                txId = txId,
+                diamondCost = diamondCost,
+                creatorShare = creatorShare,
+                status = status
+            )
+        }
+    }
+
     suspend fun sendVirtualGift(
         receiverUid: String,
         gift: VirtualGiftItem,
         quantity: Int = 1,
         roomId: String = "",
         pkBattleId: String = ""
-    ): Result<String> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
-        if (uid == receiverUid) {
-            return Result.failure(IllegalArgumentException("You cannot send a gift to yourself."))
-        }
-        val payload = JSONObject().apply {
-            put("receiverUid", receiverUid)
-            put("giftId", gift.id)
-            put("quantity", quantity.coerceIn(1, 999))
-            put("roomId", roomId)
-            put("pkBattleId", pkBattleId)
-        }
-        return backendBridge.postJson("/api/economy/send-gift", payload).map {
-            "${gift.icon} Sent ${gift.name} x$quantity!"
-        }
-    }
+    ): Result<String> = sendVirtualGiftDetailed(
+        receiverUid = receiverUid,
+        gift = gift,
+        quantity = quantity,
+        roomId = roomId,
+        pkBattleId = pkBattleId
+    ).map { it.message }
 
     suspend fun claimMissionReward(mission: MissionItem): Result<String> {
         val payload = JSONObject().apply { put("missionId", mission.id) }

@@ -892,5 +892,117 @@ object DebugGuestPreviewData {
             createdAtMs = System.currentTimeMillis() - 7_200_000L
         )
     )
+
+    fun sampleRankingSnapshots(): List<com.example.data.model.RankingSnapshot> {
+        val nowMs = System.currentTimeMillis()
+        val prevDay = TimeUtils.previousUtcRankingWindow("daily", nowMs)
+        val prevWeek = TimeUtils.previousUtcRankingWindow("weekly", nowMs)
+        val prevMonth = TimeUtils.previousUtcRankingWindow("monthly", nowMs)
+        val roomWinners = listOf(
+            com.example.data.model.RankingHistoryWinner(
+                rank = 1,
+                entryType = "room",
+                uid = "debug_mia",
+                username = "mia_hiraya",
+                displayName = "Manila Sunset Acoustic & Chill",
+                roomId = "debug_room_solo_1",
+                roomName = "Manila Sunset Acoustic & Chill",
+                roomThumbnail = "drawable://hiraya_hero_banner_1",
+                hostUid = "debug_mia",
+                hostName = "Mia Reyes",
+                score = 845
+            ),
+            com.example.data.model.RankingHistoryWinner(
+                rank = 2,
+                entryType = "room",
+                uid = "debug_liam",
+                username = "liam_live",
+                displayName = "Late Night Tambayan & Q&A",
+                roomId = "debug_room_multi_2",
+                roomName = "Late Night Tambayan & Q&A",
+                roomThumbnail = "drawable://hiraya_hero_banner_2",
+                hostUid = "debug_liam",
+                hostName = "Liam Cruz",
+                score = 720
+            ),
+            com.example.data.model.RankingHistoryWinner(
+                rank = 3,
+                entryType = "room",
+                uid = "debug_chloe",
+                username = "chloe_sing",
+                displayName = "Boses ng HIRAYA Karaoke Lounge",
+                roomId = "debug_room_voice_3",
+                roomName = "Boses ng HIRAYA Karaoke Lounge",
+                roomThumbnail = "drawable://hiraya_hero_banner_3",
+                hostUid = "debug_chloe",
+                hostName = "Chloe Tan",
+                score = 610
+            )
+        )
+        val richWinners = listOf(
+            com.example.data.model.RankingHistoryWinner(
+                rank = 1,
+                entryType = "user",
+                uid = GUEST_UID,
+                username = "hiraya_guest",
+                displayName = "HIRAYA Guest (Debug)",
+                score = 1850,
+                diamondsSpent = 1850
+            ),
+            com.example.data.model.RankingHistoryWinner(
+                rank = 2,
+                entryType = "user",
+                uid = "debug_marco",
+                username = "marco_gg",
+                displayName = "Marco Santos",
+                score = 1200,
+                diamondsSpent = 1200
+            )
+        )
+        return listOf(
+            com.example.data.model.RankingSnapshot(
+                id = "room_daily_${prevDay.periodKey}",
+                periodDocId = "room_daily_${prevDay.periodKey}",
+                category = "room",
+                period = "daily",
+                periodKey = prevDay.periodKey,
+                periodLabel = prevDay.dateRangeLabel,
+                startsAtMs = prevDay.startsAtMs,
+                endsAtMs = prevDay.endsAtMs,
+                winners = roomWinners,
+                totalParticipants = 4,
+                totalScore = 2175,
+                finalizedAtIso = TimeUtils.nowIso()
+            ),
+            com.example.data.model.RankingSnapshot(
+                id = "popularity_weekly_${prevWeek.periodKey}",
+                periodDocId = "popularity_weekly_${prevWeek.periodKey}",
+                category = "popularity",
+                period = "weekly",
+                periodKey = prevWeek.periodKey,
+                periodLabel = prevWeek.dateRangeLabel,
+                startsAtMs = prevWeek.startsAtMs,
+                endsAtMs = prevWeek.endsAtMs,
+                winners = roomWinners.map { it.copy(displayName = it.hostName) },
+                totalParticipants = 4,
+                totalScore = 2175,
+                finalizedAtIso = TimeUtils.nowIso()
+            ),
+            com.example.data.model.RankingSnapshot(
+                id = "rich_monthly_${prevMonth.periodKey}",
+                periodDocId = "rich_monthly_${prevMonth.periodKey}",
+                category = "rich",
+                period = "monthly",
+                periodKey = prevMonth.periodKey,
+                periodLabel = prevMonth.dateRangeLabel,
+                startsAtMs = prevMonth.startsAtMs,
+                endsAtMs = prevMonth.endsAtMs,
+                winners = richWinners,
+                totalParticipants = 2,
+                totalScore = 3050,
+                finalizedAtIso = TimeUtils.nowIso()
+            )
+        )
+    }
 }
 

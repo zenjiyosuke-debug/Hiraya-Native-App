@@ -88,15 +88,18 @@ import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.CommunityRole
 import com.example.data.model.MemberDirectoryProfile
+import com.example.data.model.UserInventoryItem
 import com.example.data.model.VirtualGiftItem
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldDeep
 import com.example.ui.theme.HirayaGoldLight
+import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveRed
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
@@ -703,7 +706,9 @@ fun GiftPickerSheet(
     onOpenRecharge: () -> Unit,
     recipients: List<Pair<String, String>> = emptyList(),
     initialRecipientUid: String = "",
-    onSelectRecipient: ((String) -> Unit)? = null
+    onSelectRecipient: ((String) -> Unit)? = null,
+    freeHeatGifts: List<UserInventoryItem> = emptyList(),
+    onSendFreeHeatGift: ((UserInventoryItem) -> Unit)? = null
 ) {
     var selectedGift by remember { mutableStateOf(HirayaCatalogs.DEFAULT_VIRTUAL_GIFTS.first()) }
     var quantity by remember { mutableIntStateOf(1) }
@@ -782,6 +787,61 @@ fun GiftPickerSheet(
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            val usableFreeGifts = remember(freeHeatGifts) {
+                freeHeatGifts.filter { it.quantity > 0 && !it.isExpired() }
+            }
+            if (usableFreeGifts.isNotEmpty() && onSendFreeHeatGift != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Free Heat Bag (From Room Daily Tasks)",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = HirayaCyan,
+                            fontWeight = FontWeight.Bold
+                        )
+                    )
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(usableFreeGifts.size) { idx ->
+                            val item = usableFreeGifts[idx]
+                            Surface(
+                                onClick = { onSendFreeHeatGift(item) },
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.65f)),
+                                modifier = Modifier.testTag("free_heat_gift_${item.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(text = item.icon.ifBlank { "\uD83D\uDD25" }, fontSize = 18.sp)
+                                    Column {
+                                        Text(
+                                            text = item.name,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = HirayaTextPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "x${item.quantity} · Free Send",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                color = HirayaCyan,
+                                                fontSize = 10.sp
+                                            )
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

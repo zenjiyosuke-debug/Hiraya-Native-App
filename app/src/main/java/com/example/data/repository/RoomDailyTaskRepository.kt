@@ -1123,6 +1123,7 @@ class RoomDailyTaskRepository(
                     contributor = contrib,
                     beansToDeduct = beansToDeduct,
                     milestones = config.milestones,
+                    pointsPerBean = config.pointsPerBean,
                     nowMs = nowMs
                 )
                 val serverTs = FieldValue.serverTimestamp()
@@ -1130,6 +1131,8 @@ class RoomDailyTaskRepository(
                 if (nextContrib != null) {
                     tx.set(contribRef, contributorToMap(nextContrib, serverTs))
                 }
+                val safeDeductBeans = beansToDeduct.coerceAtLeast(0)
+                val safeDeductPoints = safeDeductBeans * config.pointsPerBean.coerceAtLeast(1)
                 tx.set(
                     logRef,
                     mapOf(
@@ -1139,8 +1142,8 @@ class RoomDailyTaskRepository(
                         "dateKey" to dateKey,
                         "targetUid" to contributorUid,
                         "txId" to txId,
-                        "deltaBeans" to -beansToDeduct.coerceAtLeast(0),
-                        "deltaPoints" to -beansToDeduct.coerceAtLeast(0),
+                        "deltaBeans" to -safeDeductBeans,
+                        "deltaPoints" to -safeDeductPoints,
                         "reason" to reason.ifBlank { "Reversed fraudulent/canceled gift transaction" }.take(400),
                         "actorUid" to admin.uid,
                         "actorName" to admin.displayName.take(60),
@@ -1353,6 +1356,8 @@ class RoomDailyTaskRepository(
             micPointPerUniqueUid = (d.get("micPointPerUniqueUid") as? Number)?.toInt() ?: 1,
             giverPointPerUniqueUid = (d.get("giverPointPerUniqueUid") as? Number)?.toInt() ?: 1,
             excludeHostFromMic = d.getBoolean("excludeHostFromMic") ?: true,
+            postThresholdWindowPolicy = d.getString("postThresholdWindowPolicy") ?: "grace_window",
+            postThresholdGraceMinutes = (d.get("postThresholdGraceMinutes") as? Number)?.toInt() ?: 5,
             milestones = milestones,
             regularTasks = regularTasks,
             mysteryPackPools = pools,

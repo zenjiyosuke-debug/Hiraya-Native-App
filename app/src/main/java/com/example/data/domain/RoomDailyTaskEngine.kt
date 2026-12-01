@@ -7,10 +7,12 @@ import com.example.data.model.RoomDailyTaskConfig
 import com.example.data.model.RoomDailyTaskContributor
 import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskMilestoneSnapshot
+import com.example.data.model.RoomRegularTaskDef
 import com.example.data.model.RoomTaskMilestoneConfig
 import com.example.data.model.RoomTaskRarity
 import com.example.data.model.RoomTaskRewardTypes
 import com.example.data.model.UserAccount
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -48,6 +50,8 @@ data class ClaimValidationResult(
 )
 
 object RoomDailyTaskEngine {
+
+    private val secureRng = SecureRandom()
 
     private val INVALID_GIFT_STATUSES = setOf(
         "failed", "canceled", "cancelled", "reversed", "fraudulent", "pending"
@@ -222,7 +226,9 @@ object RoomDailyTaskEngine {
             milestones = config.milestones,
             newTotalPoints = nextTotalPoints,
             eligibleUids = eligibleUids,
-            nowMs = nowMs
+            nowMs = nowMs,
+            postThresholdWindowPolicy = config.postThresholdWindowPolicy,
+            postThresholdGraceMinutes = config.postThresholdGraceMinutes
         )
 
         val (nextRegProgress, nextRegCompletions) = updateRegularTasksProgress(
@@ -322,7 +328,9 @@ object RoomDailyTaskEngine {
             milestones = config.milestones,
             newTotalPoints = nextTotalPoints,
             eligibleUids = eligibleUids,
-            nowMs = nowMs
+            nowMs = nowMs,
+            postThresholdWindowPolicy = config.postThresholdWindowPolicy,
+            postThresholdGraceMinutes = config.postThresholdGraceMinutes
         )
 
         val (nextRegProgress, nextRegCompletions) = updateRegularTasksProgress(
@@ -360,18 +368,33 @@ object RoomDailyTaskEngine {
         milestones: List<RoomTaskMilestoneConfig>,
         newTotalPoints: Int,
         eligibleUids: List<String>,
-        nowMs: Long
+        nowMs: Long,
+        postThresholdWindowPolicy: String = "grace_window",
+        postThresholdGraceMinutes: Int = 5
     ): Triple<Map<String, RoomDailyTaskMilestoneSnapshot>, List<Int>, Int> {
         val nextMap = existingStates.toMutableMap()
         val newlyUnlocked = mutableListOf<Int>()
         var highestCompleted = 0
+        val policy = postThresholdWindowPolicy.trim().lowercase(Locale.US)
+        val graceMs = postThresholdGraceMinutes.coerceAtLeast(0) * 60_000L
 
         milestones.sortedBy { it.level }.forEach { cfg ->
             val key = cfg.level.toString()
             val prev = nextMap[key]
             val alreadyDone = prev?.completed == true
-            if (alreadyDone) {
+            if (alreadyDone && prev != null) {
                 highestCompleted = maxOf(highestCompleted, cfg.level)
+                val shouldExtendEligibility = when (policy) {
+                    "same_cycle" -> true
+                    "grace_window" -> prev.completedAtMs <= 0L || (nowMs - prev.completedAtMs) <= graceMs
+                    else -> false // snapshot_at_unlock
+                }
+                if (shouldExtendEligibility) {
+                    val mergedEligible = (prev.eligibleContributorUids + eligibleUids).distinct()
+                    if (mergedEligible.size != prev.eligibleContributorUids.size) {
+                        nextMap[key] = prev.copy(eligibleContributorUids = mergedEligible)
+                    }
+                }
             } else if (newTotalPoints >= cfg.threshold) {
                 newlyUnlocked.add(cfg.level)
                 highestCompleted = maxOf(highestCompleted, cfg.level)
@@ -518,11 +541,13 @@ object RoomDailyTaskEngine {
         contributor: RoomDailyTaskContributor?,
         beansToDeduct: Int,
         milestones: List<RoomTaskMilestoneConfig>,
+        pointsPerBean: Int = 1,
         nowMs: Long = System.currentTimeMillis()
     ): Pair<RoomDailyTaskCycle, RoomDailyTaskContributor?> {
         val safeBeans = beansToDeduct.coerceAtLeast(0)
+        val safePointsDelta = safeBeans * pointsPerBean.coerceAtLeast(1)
         val nextBeansReceived = (cycle.beansReceived - safeBeans).coerceAtLeast(0)
-        val nextBeansPoints = (cycle.beansPoints - safeBeans).coerceAtLeast(0)
+        val nextBeansPoints = (cycle.beansPoints - safePointsDelta).coerceAtLeast(0)
         val nextTotalPoints = nextBeansPoints + cycle.micPoints + cycle.giverPoints
         val nextLevel = milestones
             .filter { nextTotalPoints >= it.threshold }
@@ -530,20 +555,46 @@ object RoomDailyTaskEngine {
 
         val updatedContributor = contributor?.let { c ->
             val nextCBeans = (c.beansSent - safeBeans).coerceAtLeast(0)
-            val nextCPoints = (c.beansPoints - safeBeans).coerceAtLeast(0)
+            val nextCPoints = (c.beansPoints - safePointsDelta).coerceAtLeast(0)
+            val nextCTotal = nextCPoints + c.micPoints + c.giverPoints
             c.copy(
                 beansSent = nextCBeans,
                 beansPoints = nextCPoints,
-                totalPoints = nextCPoints + c.micPoints + c.giverPoints,
+                totalPoints = nextCTotal,
                 lastContributionAtMs = nowMs
             )
         }
+
+        val removeUidFromEligibility = updatedContributor != null && updatedContributor.totalPoints <= 0
+        val nextMilestoneStates = cycle.milestoneStates.mapValues { (_, snap) ->
+            val rolledBack = snap.completed && nextTotalPoints < snap.threshold
+            val filteredEligible = if (removeUidFromEligibility) {
+                snap.eligibleContributorUids.filterNot { it == updatedContributor!!.uid }
+            } else {
+                snap.eligibleContributorUids
+            }
+            if (rolledBack) {
+                snap.copy(
+                    completed = false,
+                    completedAtMs = 0L,
+                    eligibleContributorUids = filteredEligible
+                )
+            } else {
+                snap.copy(eligibleContributorUids = filteredEligible)
+            }
+        }
+        val nextCompletedMilestones = nextMilestoneStates.values
+            .filter { it.completed }
+            .map { it.level }
+            .sorted()
 
         val updatedCycle = cycle.copy(
             beansReceived = nextBeansReceived,
             beansPoints = nextBeansPoints,
             totalPoints = nextTotalPoints,
             currentLevel = nextLevel,
+            completedMilestones = nextCompletedMilestones,
+            milestoneStates = nextMilestoneStates,
             updatedAtMs = nowMs
         )
         return updatedCycle to updatedContributor
@@ -553,7 +604,7 @@ object RoomDailyTaskEngine {
         tier: String,
         pools: Map<String, List<MysteryPackPoolItem>>,
         nowMs: Long = System.currentTimeMillis(),
-        randomRoll: () -> Double = { Math.random() }
+        randomRoll: () -> Double = { secureRng.nextDouble() }
     ): MysteryPackRevealResult {
         val normalizedTier = tier.trim().lowercase(Locale.US).ifBlank { "bronze" }
         val pool = pools[normalizedTier]?.filter { it.weight > 0 }

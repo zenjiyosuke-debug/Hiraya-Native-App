@@ -436,6 +436,16 @@ class DiscoveryLiveRepository(
         }
     }
 
+    suspend fun heartbeatViewer(roomId: String, uid: String) {
+        if (roomId.isBlank() || uid.isBlank()) return
+        runCatching {
+            firestore.collection("liveRooms").document(roomId)
+                .collection("viewers").document(uid)
+                .update("lastSeenAt", FieldValue.serverTimestamp())
+                .await()
+        }
+    }
+
     fun observeRoomMessages(roomId: String): Flow<List<LiveRoomMessage>> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(emptyList())

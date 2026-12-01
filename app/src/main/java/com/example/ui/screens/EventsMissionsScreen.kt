@@ -23,21 +23,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.TaskAlt
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,26 +56,34 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.TimeUtils
 import com.example.data.catalog.HirayaCatalogs
+import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.FollowRelation
 import com.example.data.model.GiftTransaction
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
 import com.example.data.model.HirayaEvent
-import com.example.data.model.LeaderboardEntry
 import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.MissionItem
 import com.example.data.model.RankingPeriod
+import com.example.data.model.RankingRulesConfig
+import com.example.data.model.RankingSnapshot
+import com.example.data.model.RoomTelemetrySnapshot
 import com.example.data.model.UserAccount
 import com.example.data.model.UserMissionProgress
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaCardDark
+import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldDeep
@@ -80,6 +96,7 @@ import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.delay
 
 @Composable
 fun EventsMissionsScreen(
@@ -92,16 +109,39 @@ fun EventsMissionsScreen(
     members: List<MemberDirectoryProfile>,
     watchMinutesToday: Int,
     onBack: () -> Unit,
-    onClaimMission: (MissionItem) -> Unit
+    onClaimMission: (MissionItem) -> Unit,
+    rankingRulesConfig: RankingRulesConfig = RankingRulesConfig(),
+    serverRankingEntries: List<GlobalRankEntry> = emptyList(),
+    rankingSnapshots: List<RankingSnapshot> = emptyList(),
+    roomTelemetryByRoom: Map<String, RoomTelemetrySnapshot> = emptyMap(),
+    onRefreshGlobalRankings: (GlobalRankCategory, RankingPeriod) -> Unit = { _, _ -> },
+    onEnterRoom: (LiveRoom) -> Unit = {},
+    onInspectMember: (MemberDirectoryProfile) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
-    var tab by remember { mutableIntStateOf(0) } // 0=Missions & Events, 1=VIP & Levels, 2=Leaderboards
+    var tab by remember { mutableIntStateOf(0) } // 0=Missions & Events, 1=VIP & Levels, 2=Global Rankings
     var rankPeriod by remember { mutableStateOf(RankingPeriod.DAILY) }
-    var rankCategory by remember { mutableIntStateOf(0) } // 0=Creators, 1=Senders, 2=Top Rooms
+    var rankCategory by remember { mutableStateOf(GlobalRankCategory.ROOM) }
+    var showHistoryArchive by remember { mutableStateOf(false) }
+
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(tab, rankPeriod) {
+        if (tab == 2) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
+    }
+    LaunchedEffect(tab, rankCategory, rankPeriod) {
+        if (tab == 2) {
+            onRefreshGlobalRankings(rankCategory, rankPeriod)
+        }
+    }
 
     val dailyStart = remember { TimeUtils.getDailyMissionStartMs() }
-    val weeklyStart = remember { TimeUtils.getWeeklyMissionStartMs() }
     val memberByUid = remember(members) { members.associateBy { it.uid } }
+    val roomsById = remember(liveRooms) { liveRooms.associateBy { it.id } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         HirayaAppBackdrop()
@@ -141,7 +181,7 @@ fun EventsMissionsScreen(
             val tabItems = listOf(
                 Triple(0, "Missions & Rewards", Icons.Rounded.TaskAlt),
                 Triple(1, "VIP & Levels", Icons.Rounded.Star),
-                Triple(2, "Leaderboards", Icons.Rounded.EmojiEvents)
+                Triple(2, "Global Rankings", Icons.Rounded.EmojiEvents)
             )
             tabItems.forEach { (idx, label, icon) ->
                 val selected = tab == idx
@@ -308,7 +348,9 @@ fun EventsMissionsScreen(
                         val progressCount = when (m.id) {
                             "daily_live_watch" -> watchMinutesToday
                             "daily_send_gifts" -> giftTransactions.count {
-                                it.senderUid == account.uid && TimeUtils.parseIsoMillis(it.createdAtIso) >= dailyStart
+                                it.status.equals("completed", ignoreCase = true) &&
+                                    it.senderUid == account.uid &&
+                                    TimeUtils.parseIsoMillis(it.createdAtIso) >= dailyStart
                             }
                             "weekly_follow_creators" -> follows.count { it.followerUid == account.uid }
                             "creator_go_live" -> liveRooms.count { it.hostUid == account.uid }
@@ -547,19 +589,104 @@ fun EventsMissionsScreen(
                 }
 
                 2 -> {
+                    val activeWindow = remember(rankPeriod, nowMs / 60_000L) {
+                        TimeUtils.computeUtcRankingWindow(rankPeriod.value, nowMs)
+                    }
+                    val countdownLabel = remember(activeWindow.endsAtMs, nowMs) {
+                        TimeUtils.formatUtcResetCountdown(activeWindow.endsAtMs - nowMs)
+                    }
+                    val scoreUnit = if (rankCategory == GlobalRankCategory.RICH) "Diamonds" else "pts"
+
+                    val entries: List<GlobalRankEntry> = remember(
+                        rankCategory,
+                        rankPeriod,
+                        activeWindow.periodKey,
+                        liveRooms,
+                        giftTransactions,
+                        memberByUid,
+                        roomTelemetryByRoom,
+                        rankingRulesConfig,
+                        serverRankingEntries
+                    ) {
+                        val matchingServer = serverRankingEntries.filter {
+                            it.category == rankCategory.id &&
+                                it.period == rankPeriod.value &&
+                                (it.periodKey.isBlank() || it.periodKey == activeWindow.periodKey)
+                        }
+                        val fallback = when (rankCategory) {
+                            GlobalRankCategory.ROOM -> GlobalRankingEngine.computeRoomRankEntries(
+                                rooms = liveRooms,
+                                giftTransactions = giftTransactions,
+                                telemetryByRoom = roomTelemetryByRoom,
+                                memberByUid = memberByUid,
+                                rules = rankingRulesConfig,
+                                period = rankPeriod,
+                                nowMs = nowMs
+                            )
+                            GlobalRankCategory.POPULARITY -> GlobalRankingEngine.computePopularityRankEntries(
+                                rooms = liveRooms,
+                                giftTransactions = giftTransactions,
+                                telemetryByRoom = roomTelemetryByRoom,
+                                memberByUid = memberByUid,
+                                rules = rankingRulesConfig,
+                                period = rankPeriod,
+                                nowMs = nowMs
+                            )
+                            GlobalRankCategory.RICH -> GlobalRankingEngine.computeRichRankEntries(
+                                giftTransactions = giftTransactions,
+                                memberByUid = memberByUid,
+                                period = rankPeriod,
+                                nowMs = nowMs
+                            )
+                        }
+                        GlobalRankingEngine.mergeWithServerEntries(matchingServer, fallback, roomsById)
+                    }
+
+                    val myEntry = remember(entries, rankCategory, account.uid) {
+                        when (rankCategory) {
+                            GlobalRankCategory.RICH -> entries.firstOrNull { it.uid == account.uid }
+                            GlobalRankCategory.ROOM, GlobalRankCategory.POPULARITY ->
+                                entries.firstOrNull { it.hostUid == account.uid }
+                        }
+                    }
+
+                    val historySnapshots = remember(rankingSnapshots, rankCategory, rankPeriod) {
+                        rankingSnapshots.filter {
+                            it.category == rankCategory.id && it.period == rankPeriod.value
+                        }
+                    }
+
+                    val onEntryClick: (GlobalRankEntry) -> Unit = { entry ->
+                        if (rankCategory == GlobalRankCategory.RICH) {
+                            val profile = memberByUid[entry.uid] ?: MemberDirectoryProfile(
+                                uid = entry.uid,
+                                username = entry.username.ifBlank { entry.displayName.lowercase().replace(" ", "_") },
+                                displayName = entry.displayName.ifBlank { "Supporter" },
+                                profilePicture = entry.avatarUrl,
+                                userLevel = entry.userLevel,
+                                vipLevel = entry.vipLevel
+                            )
+                            onInspectMember(profile)
+                        } else {
+                            (entry.room ?: roomsById[entry.roomId])?.takeIf { it.isActive }?.let(onEnterRoom)
+                        }
+                    }
+
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Top Creators", "Gift Senders", "Top Rooms").forEachIndexed { idx, label ->
-                                val selected = rankCategory == idx
+                            GlobalRankCategory.entries.forEach { cat ->
+                                val selected = rankCategory == cat
                                 Surface(
-                                    onClick = { rankCategory = idx },
+                                    onClick = { rankCategory = cat },
                                     color = Color.Transparent,
                                     shape = RoundedCornerShape(999.dp),
                                     border = BorderStroke(
                                         1.dp,
                                         if (selected) Color.Transparent else Color.White.copy(alpha = 0.10f)
                                     ),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("events_rank_cat_${cat.id}")
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -572,11 +699,11 @@ fun EventsMissionsScreen(
                                                     Modifier.background(HirayaSurface)
                                                 }
                                             )
-                                            .padding(vertical = 9.dp),
+                                            .padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = label,
+                                            text = cat.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 color = if (selected) Color.White else HirayaTextSecondary,
                                                 fontWeight = FontWeight.Bold
@@ -591,7 +718,11 @@ fun EventsMissionsScreen(
                     }
 
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             RankingPeriod.entries.forEach { p ->
                                 val selected = p == rankPeriod
                                 Surface(
@@ -602,10 +733,12 @@ fun EventsMissionsScreen(
                                         1.dp,
                                         if (selected) HirayaAmber else Color.White.copy(alpha = 0.10f)
                                     ),
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("events_rank_period_${p.value}")
                                 ) {
                                     Box(
-                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        modifier = Modifier.padding(vertical = 9.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
@@ -618,134 +751,441 @@ fun EventsMissionsScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    val periodStartMs = when (rankPeriod) {
-                        RankingPeriod.HOURLY -> System.currentTimeMillis() - 3_600_000L
-                        RankingPeriod.DAILY -> dailyStart
-                        RankingPeriod.WEEKLY -> weeklyStart
-                    }
-                    val periodGifts = giftTransactions.filter { tx ->
-                        val ts = TimeUtils.parseIsoMillis(tx.createdAtIso)
-                        ts <= 0L || ts >= periodStartMs
-                    }
-
-                    val entries: List<LeaderboardEntry> = when (rankCategory) {
-                        0 -> periodGifts.groupBy { it.receiverUid }.entries.map { (uid, txs) ->
-                            val mem = memberByUid[uid]
-                            LeaderboardEntry(
-                                rank = 0,
-                                uid = uid,
-                                displayName = mem?.displayName ?: txs.first().receiverName,
-                                avatarUrl = mem?.profilePicture.orEmpty(),
-                                score = txs.sumOf { it.creatorShare },
-                                secondaryLabel = "Beans Earned"
-                            )
-                        }.sortedByDescending { it.score }.mapIndexed { i, e -> e.copy(rank = i + 1) }
-
-                        1 -> periodGifts.groupBy { it.senderUid }.entries.map { (uid, txs) ->
-                            val mem = memberByUid[uid]
-                            LeaderboardEntry(
-                                rank = 0,
-                                uid = uid,
-                                displayName = mem?.displayName ?: txs.first().senderName,
-                                avatarUrl = mem?.profilePicture.orEmpty(),
-                                score = txs.sumOf { it.diamondCost },
-                                secondaryLabel = "Diamonds Gifted"
-                            )
-                        }.sortedByDescending { it.score }.mapIndexed { i, e -> e.copy(rank = i + 1) }
-
-                        else -> liveRooms.sortedByDescending { it.heatScore }.mapIndexed { i, r ->
-                            LeaderboardEntry(
-                                rank = i + 1,
-                                uid = r.hostUid,
-                                displayName = r.title,
-                                avatarUrl = r.hostAvatar,
-                                score = r.heatScore,
-                                secondaryLabel = "Heat · ${r.hostName}",
-                                roomId = r.id
-                            )
-                        }
-                    }
-
-                    if (entries.isEmpty()) {
-                        item {
                             Surface(
-                                color = HirayaSurface,
-                                shape = RoundedCornerShape(16.dp),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    "No leaderboard entries for this ${rankPeriod.label.lowercase()} window yet.",
-                                    style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
-                                    modifier = Modifier.padding(20.dp)
-                                )
-                            }
-                        }
-                    } else {
-                        items(entries.take(25), key = { "${rankCategory}_${it.rank}_${it.uid}_${it.roomId}" }) { row ->
-                            Surface(
-                                color = HirayaInnerPanel,
-                                shape = RoundedCornerShape(14.dp),
+                                onClick = { showHistoryArchive = !showHistoryArchive },
+                                color = if (showHistoryArchive) HirayaGold.copy(alpha = 0.22f) else HirayaSurface,
+                                shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(
                                     1.dp,
-                                    if (row.rank <= 3) HirayaGold.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.10f)
-                                )
+                                    if (showHistoryArchive) HirayaGold else Color.White.copy(alpha = 0.10f)
+                                ),
+                                modifier = Modifier.testTag("events_rank_history_toggle")
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (row.rank <= 3) {
-                                        Icon(
-                                            Icons.Rounded.EmojiEvents,
-                                            contentDescription = null,
-                                            tint = when (row.rank) {
-                                                1 -> HirayaGold
-                                                2 -> Color(0xFFD6DCE8)
-                                                else -> Color(0xFFD99058)
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                    Text(
-                                        "#${row.rank}",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontFamily = JetBrainsMonoFamily,
-                                            color = HirayaGold,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
+                                    Icon(
+                                        imageVector = Icons.Rounded.History,
+                                        contentDescription = "Ranking History",
+                                        tint = if (showHistoryArchive) HirayaGold else HirayaTextSecondary,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    HirayaAvatar(row.avatarUrl, row.displayName, size = 38.dp)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            row.displayName,
-                                            style = MaterialTheme.typography.titleSmall.copy(color = Color.White, fontWeight = FontWeight.Bold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            row.secondaryLabel,
-                                            style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
-                                        )
-                                    }
                                     Text(
-                                        text = when (rankCategory) {
-                                            0 -> "+${row.score} Beans"
-                                            1 -> "${row.score} \uD83D\uDC8E"
-                                            else -> "${row.score}"
-                                        },
+                                        text = if (showHistoryArchive) "Live" else "History",
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            fontFamily = JetBrainsMonoFamily,
-                                            color = if (rankCategory == 0) HirayaEmerald else HirayaGold,
+                                            color = if (showHistoryArchive) HirayaGold else HirayaTextSecondary,
                                             fontWeight = FontWeight.Bold
                                         )
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    // UTC Window & Reset Countdown
+                    item {
+                        Surface(
+                            color = HirayaInnerPanel,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Global · ${activeWindow.dateRangeLabel}",
+                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Schedule,
+                                        contentDescription = null,
+                                        tint = HirayaCyan,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Resets in $countdownLabel UTC",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = HirayaCyan,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (showHistoryArchive) {
+                        if (historySnapshots.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = HirayaSurface,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No archived ${rankPeriod.label.lowercase()} winners for ${rankCategory.label} yet.",
+                                        style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
+                                        modifier = Modifier.padding(20.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(historySnapshots, key = { it.id }) { snap ->
+                                Surface(
+                                    color = HirayaInnerPanel,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.28f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Previous ${rankPeriod.label} Winners · ${snap.periodLabel}",
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    color = HirayaGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            )
+                                            Text(
+                                                text = "${snap.totalParticipants} ranked",
+                                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextMuted)
+                                            )
+                                        }
+                                        snap.winners.take(3).forEach { w ->
+                                            val wTitle = if (w.entryType == "room") w.roomName.ifBlank { w.displayName } else w.displayName
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        if (rankCategory == GlobalRankCategory.RICH) {
+                                                            val profile = memberByUid[w.uid] ?: MemberDirectoryProfile(
+                                                                uid = w.uid,
+                                                                username = w.username.ifBlank { w.displayName.lowercase().replace(" ", "_") },
+                                                                displayName = w.displayName,
+                                                                profilePicture = w.avatarUrl
+                                                            )
+                                                            onInspectMember(profile)
+                                                        } else {
+                                                            roomsById[w.roomId]?.takeIf { it.isActive }?.let(onEnterRoom)
+                                                        }
+                                                    }
+                                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = "#${w.rank}",
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        color = when (w.rank) {
+                                                            1 -> HirayaGold
+                                                            2 -> Color(0xFF93C5FD)
+                                                            else -> Color(0xFFFB923C)
+                                                        },
+                                                        fontWeight = FontWeight.ExtraBold
+                                                    )
+                                                )
+                                                HirayaAvatar(
+                                                    imageUrl = if (w.entryType == "room") w.roomThumbnail.ifBlank { w.avatarUrl } else w.avatarUrl,
+                                                    displayName = wTitle,
+                                                    size = 34.dp
+                                                )
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = wTitle,
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            color = Color.White,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (w.hostName.isNotBlank() && w.entryType == "room") {
+                                                        Text(
+                                                            text = "Host: ${w.hostName}",
+                                                            style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary),
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "${formatCompactCount(w.score)} $scoreUnit",
+                                                    style = MaterialTheme.typography.labelMedium.copy(
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        color = HirayaGold,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Current User Standing Card
+                        item {
+                            Surface(
+                                color = Color(0xFF21173C),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, HirayaVioletSoft.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = myEntry?.let { "#${it.rank}" } ?: "--",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontFamily = JetBrainsMonoFamily,
+                                            color = HirayaGold,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                    )
+                                    HirayaAvatar(account.profilePicture, account.displayName, size = 34.dp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Your Global ${rankCategory.label}",
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        )
+                                        Text(
+                                            text = myEntry?.let { "${formatCompactCount(it.score)} $scoreUnit" }
+                                                ?: "Unranked in current ${rankPeriod.label.lowercase()} UTC window",
+                                            style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (entries.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = HirayaSurface,
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No ranking entries for this ${rankPeriod.label.lowercase()} UTC window yet.",
+                                        style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted),
+                                        modifier = Modifier.padding(20.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            // Top 3 Podium (2 - 1 - 3)
+                            val podium = entries.take(3)
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Bottom
+                                ) {
+                                    listOf(1, 0, 2).forEach { idx ->
+                                        val entry = podium.getOrNull(idx)
+                                        val rank = idx + 1
+                                        val accent = when (rank) {
+                                            1 -> HirayaGold
+                                            2 -> Color(0xFF93C5FD)
+                                            else -> Color(0xFFFB923C)
+                                        }
+                                        val title = entry?.let {
+                                            if (rankCategory == GlobalRankCategory.RICH) it.displayName else it.roomName.ifBlank { it.displayName }
+                                        }.orEmpty()
+                                        val thumb = entry?.let {
+                                            if (rankCategory == GlobalRankCategory.RICH) it.avatarUrl else it.roomThumbnail.ifBlank { it.avatarUrl }
+                                        }.orEmpty()
+                                        Surface(
+                                            color = HirayaInnerPanel,
+                                            shape = RoundedCornerShape(16.dp),
+                                            border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(if (rank == 1) 158.dp else 142.dp)
+                                                .clickable(enabled = entry != null) { entry?.let(onEntryClick) }
+                                        ) {
+                                            if (entry == null) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "Top $rank",
+                                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextMuted)
+                                                    )
+                                                }
+                                            } else {
+                                                Column(
+                                                    modifier = Modifier.padding(8.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.Center
+                                                ) {
+                                                    if (rank == 1) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.WorkspacePremium,
+                                                            contentDescription = "Rank 1",
+                                                            tint = HirayaGold,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(if (rank == 1) 46.dp else 40.dp)
+                                                            .clip(CircleShape)
+                                                    ) {
+                                                        HirayaAvatar(
+                                                            imageUrl = thumb,
+                                                            displayName = title,
+                                                            size = if (rank == 1) 46.dp else 40.dp
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(4.dp))
+                                                    Text(
+                                                        text = "#$rank $title",
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            color = Color.White,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                    Text(
+                                                        text = "${formatCompactCount(entry.score)} $scoreUnit",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontFamily = JetBrainsMonoFamily,
+                                                            color = accent,
+                                                            fontWeight = FontWeight.Bold
+                                                        ),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(entries.drop(3).take(25), key = { "${rankCategory.id}_${it.id}" }) { row ->
+                                val title = if (rankCategory == GlobalRankCategory.RICH) {
+                                    row.displayName.ifBlank { "Supporter" }
+                                } else {
+                                    row.roomName.ifBlank { row.displayName }
+                                }
+                                val subtitle = when (rankCategory) {
+                                    GlobalRankCategory.RICH -> "${row.supporterTier.ifBlank { "Supporter" }} · Lv.${row.userLevel}"
+                                    GlobalRankCategory.ROOM -> "Host: ${row.hostName} · ${row.uniqueViewers} viewers"
+                                    GlobalRankCategory.POPULARITY -> "${row.hostName} · ${row.qualifiedWatchMinutes}m watch"
+                                }
+                                val thumb = if (rankCategory == GlobalRankCategory.RICH) {
+                                    row.avatarUrl
+                                } else {
+                                    row.roomThumbnail.ifBlank { row.avatarUrl }
+                                }
+
+                                Surface(
+                                    color = HirayaInnerPanel,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onEntryClick(row) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            "#${row.rank}",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = HirayaGold,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        )
+                                        HirayaAvatar(thumb, title, size = 38.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    title,
+                                                    style = MaterialTheme.typography.titleSmall.copy(color = Color.White, fontWeight = FontWeight.Bold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (row.isTrending && rankCategory != GlobalRankCategory.RICH) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.TrendingUp,
+                                                        contentDescription = "Trending",
+                                                        tint = HirayaGold,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                subtitle,
+                                                style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (rankCategory == GlobalRankCategory.RICH) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Diamond,
+                                                    contentDescription = null,
+                                                    tint = HirayaCyan,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = "${formatCompactCount(row.score)} $scoreUnit",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontFamily = JetBrainsMonoFamily,
+                                                    color = HirayaGold,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

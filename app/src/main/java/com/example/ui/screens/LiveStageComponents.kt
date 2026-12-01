@@ -160,6 +160,8 @@ import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.MemberDirectoryProfile
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskDoc
 import com.example.data.model.UserAccount
 import com.example.ui.components.HirayaAvatar
@@ -253,18 +255,28 @@ internal data class LiveDailyTaskMetrics(
     val beansReceived: Int,
     val uniqueGivers: Int,
     val seatedGuests: Int,
-    val starLevel: Int
+    val starLevel: Int,
+    val totalPoints: Int = 0,
+    val nextThreshold: Int = 1_000,
+    val hasUnclaimedReward: Boolean = false,
+    val isDisabledByPunishment: Boolean = false
 )
 
 internal fun computeLiveDailyTaskMetrics(
     room: LiveRoom,
     dailyTask: RoomDailyTaskDoc?,
     giftTransactions: List<GiftTransaction>,
-    seatedGuestCount: Int
+    seatedGuestCount: Int,
+    taskCycle: RoomDailyTaskCycle? = null,
+    taskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
+    currentUid: String = "",
+    claimedIds: Set<String> = emptySet()
 ): LiveDailyTaskMetrics {
     val startMs = TimeUtils.getDailyMissionStartMs()
     val roomGiftTxsToday = giftTransactions.filter { tx ->
-        tx.roomId == room.id && TimeUtils.parseIsoMillis(tx.createdAtIso) >= startMs
+        tx.roomId == room.id &&
+            tx.status.equals("completed", ignoreCase = true) &&
+            TimeUtils.parseIsoMillis(tx.createdAtIso) >= startMs
     }
     val txsBeans = roomGiftTxsToday.sumOf { if (it.creatorShare > 0) it.creatorShare else it.diamondCost }
     val txsGivers = roomGiftTxsToday
@@ -272,25 +284,42 @@ internal fun computeLiveDailyTaskMetrics(
         .distinct()
         .size
 
-    val beans = maxOf(dailyTask?.beansReceived ?: 0, txsBeans)
-    val givers = maxOf(dailyTask?.uniqueGiversCount ?: 0, txsGivers)
-    val guests = maxOf(dailyTask?.uniqueGuestsCount ?: 0, seatedGuestCount)
+    val beans = maxOf(taskCycle?.beansReceived ?: 0, dailyTask?.beansReceived ?: 0, txsBeans)
+    val givers = maxOf(taskCycle?.uniqueGiversCount ?: 0, dailyTask?.uniqueGiversCount ?: 0, txsGivers)
+    val guests = maxOf(taskCycle?.uniqueGuestsCount ?: 0, dailyTask?.uniqueGuestsCount ?: 0, seatedGuestCount)
 
-    val completedCount = (if (beans >= 50) 1 else 0) +
-        (if (givers >= 3) 1 else 0) +
-        (if (guests >= 20) 1 else 0)
-    val level = when {
-        completedCount >= 3 -> 5
-        completedCount == 2 -> 4
-        completedCount == 1 -> 2
-        else -> 1
-    }.coerceIn(1, 5)
+    val totalPts = taskCycle?.totalPoints ?: (beans * taskConfig.pointsPerBean + givers + guests)
+    val sortedMilestones = taskConfig.milestones.sortedBy { it.level }
+    val level = taskCycle?.currentLevel ?: sortedMilestones.count { totalPts >= it.threshold }
+    val nextThreshold = sortedMilestones.firstOrNull { totalPts < it.threshold }?.threshold
+        ?: sortedMilestones.lastOrNull()?.threshold
+        ?: 1_000
+
+    val hasUnclaimed = if (taskCycle != null && currentUid.isNotBlank() && !taskCycle.isDisabledByPunishment) {
+        val contribUnclaimed = taskConfig.milestones.any { m ->
+            val snap = taskCycle.milestoneStates[m.level.toString()]
+            snap != null &&
+                snap.completed &&
+                currentUid in snap.eligibleContributorUids &&
+                "contrib_lv${m.level}_$currentUid" !in claimedIds
+        }
+        val ownerUnclaimed = currentUid == room.hostUid && taskConfig.milestones.any { m ->
+            val snap = taskCycle.milestoneStates[m.level.toString()]
+            snap != null && snap.completed && !snap.ownerClaimed &&
+                "owner_lv${m.level}_$currentUid" !in claimedIds
+        }
+        contribUnclaimed || ownerUnclaimed
+    } else false
 
     return LiveDailyTaskMetrics(
         beansReceived = beans,
         uniqueGivers = givers,
         seatedGuests = guests,
-        starLevel = level
+        starLevel = level.coerceIn(0, 6),
+        totalPoints = totalPts,
+        nextThreshold = nextThreshold,
+        hasUnclaimedReward = hasUnclaimed,
+        isDisabledByPunishment = taskCycle?.isDisabledByPunishment == true || room.isRestricted
     )
 }
 
@@ -307,6 +336,10 @@ internal fun CompactLiveHostHeader(
     giftTransactions: List<GiftTransaction> = emptyList(),
     topSupporters: List<TopRoomSupporter>,
     dailyTask: RoomDailyTaskDoc?,
+    taskCycle: RoomDailyTaskCycle? = null,
+    taskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
+    currentUid: String = "",
+    claimedIds: Set<String> = emptySet(),
     localHeartBonus: Int = 0,
     heartTapProgress: Float = 0f,
     liveKitStatus: LiveKitStatus,
@@ -605,7 +638,7 @@ internal fun CompactLiveHostHeader(
             }
         }
 
-        // Row 2: Static House Regional Room Pill + Animated Showdown / Heat / Daily Task Pill (Left) & Top 3 Avatars + Viewer Count (Right)
+        // Row 2: Static House Room Rank Pill + Animated Showdown / Heat / Daily Task Pill (Left) & Top 3 Avatars + Viewer Count (Right)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -634,7 +667,7 @@ internal fun CompactLiveHostHeader(
                     ) {
                         HeaderHouseRankIcon(modifier = Modifier.size(15.dp))
                         Text(
-                            text = "Regional Room",
+                            text = "Room Rank",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
@@ -646,23 +679,29 @@ internal fun CompactLiveHostHeader(
                     }
                 }
 
-                // Pill 2: Showdown / Real-time Heat / Daily Tasks (30/50 beans, 1/3 givers, 14/20 guests)
+                // Pill 2: Showdown / Real-time Heat / Daily Tasks Points & Milestone Ticker
                 val showdownTitle = room.activeEventTitle.ifBlank { "Micro Seat Showdown" }
-                val taskMetrics = remember(room.id, dailyTask, giftTransactions, seatedGuestCount) {
+                val taskMetrics = remember(room.id, dailyTask, giftTransactions, seatedGuestCount, taskCycle, taskConfig, currentUid, claimedIds) {
                     computeLiveDailyTaskMetrics(
                         room = room,
                         dailyTask = dailyTask,
                         giftTransactions = giftTransactions,
-                        seatedGuestCount = seatedGuestCount
+                        seatedGuestCount = seatedGuestCount,
+                        taskCycle = taskCycle,
+                        taskConfig = taskConfig,
+                        currentUid = currentUid,
+                        claimedIds = claimedIds
                     )
                 }
                 val taskSlides = remember(showdownTitle, room.heatScore, taskMetrics) {
                     listOf(
                         showdownTitle,
                         formatCompactLiveCount(room.heatScore),
-                        "${taskMetrics.beansReceived}/50",
-                        "${taskMetrics.uniqueGivers}/3",
-                        "${taskMetrics.seatedGuests}/20"
+                        if (taskMetrics.isDisabledByPunishment) "Tasks Restricted"
+                        else if (taskMetrics.hasUnclaimedReward) "Claim Lv.${taskMetrics.starLevel}!"
+                        else "Lv.${taskMetrics.starLevel} ${formatCompactLiveCount(taskMetrics.totalPoints)}/${formatCompactLiveCount(taskMetrics.nextThreshold)}",
+                        "${formatCompactLiveCount(taskMetrics.beansReceived)} Beans",
+                        "${taskMetrics.uniqueGivers} Givers · ${taskMetrics.seatedGuests} Mic"
                     )
                 }
                 var taskSlideIdx by remember(room.id) { mutableIntStateOf(0) }
@@ -674,8 +713,10 @@ internal fun CompactLiveHostHeader(
                 }
 
                 Surface(
-                    color = Color.Black.copy(alpha = 0.28f),
+                    color = if (taskMetrics.hasUnclaimedReward && taskSlideIdx >= 2) Color(0xFF451A03).copy(alpha = 0.82f)
+                    else Color.Black.copy(alpha = 0.28f),
                     shape = RoundedCornerShape(999.dp),
+                    border = if (taskMetrics.hasUnclaimedReward) BorderStroke(1.dp, HirayaGold.copy(alpha = 0.85f)) else null,
                     modifier = Modifier
                         .height(29.dp)
                         .clickable {
@@ -715,29 +756,21 @@ internal fun CompactLiveHostHeader(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     HeaderStarLevelBadge(
-                                        level = taskMetrics.starLevel,
+                                        level = taskMetrics.starLevel.coerceAtLeast(1),
+                                        unlocked = taskMetrics.starLevel > 0,
                                         modifier = Modifier.size(15.dp)
                                     )
-                                    BeansMiniIcon(modifier = Modifier.size(12.5.dp))
                                 }
                                 3 -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    HeaderStarLevelBadge(
-                                        level = taskMetrics.starLevel,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    HeaderGiftMiniIcon(modifier = Modifier.size(13.5.dp))
+                                    BeansMiniIcon(modifier = Modifier.size(12.5.dp))
                                 }
                                 else -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    HeaderStarLevelBadge(
-                                        level = taskMetrics.starLevel,
-                                        modifier = Modifier.size(15.dp)
-                                    )
                                     SofaSeatIcon(
                                         tint = Color(0xFFFDE68A),
                                         modifier = Modifier.size(13.5.dp)
@@ -747,7 +780,7 @@ internal fun CompactLiveHostHeader(
                         }
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 48.dp, max = 92.dp)
+                                .widthIn(min = 48.dp, max = 112.dp)
                                 .clipToBounds(),
                             contentAlignment = Alignment.CenterStart
                         ) {
@@ -768,9 +801,11 @@ internal fun CompactLiveHostHeader(
                                 val label = taskSlides.getOrElse(idx) { showdownTitle }
                                 Text(
                                     text = label,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (taskMetrics.hasUnclaimedReward && idx == 2) FontWeight.ExtraBold else FontWeight.Medium,
+                                    color = if (taskMetrics.isDisabledByPunishment && idx == 2) Color(0xFFFCA5A5)
+                                    else if (taskMetrics.hasUnclaimedReward && idx == 2) HirayaGoldLight
+                                    else Color.White,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = if (idx == 0) {
@@ -783,6 +818,14 @@ internal fun CompactLiveHostHeader(
                                     }
                                 )
                             }
+                        }
+                        if (taskMetrics.hasUnclaimedReward) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(HirayaGold)
+                            )
                         }
                     }
                 }

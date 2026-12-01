@@ -41,14 +41,36 @@ import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
 import com.example.data.model.NotificationItem
 import com.example.data.model.NotificationPrefs
+import com.example.data.domain.GlobalRankingEngine
+import com.example.data.domain.LiveDiscoveryEngine
+import com.example.data.domain.RoomDailyTaskEngine
+import com.example.data.model.DiscoveryRecommendationItem
+import com.example.data.model.GlobalRankCategory
+import com.example.data.model.GlobalRankEntry
+import com.example.data.model.MysteryPackRevealResult
 import com.example.data.model.PkBattle
 import com.example.data.model.PlatformSettings
 import com.example.data.model.PrivacyPrefs
+import com.example.data.model.RankingPeriod
+import com.example.data.model.RankingRulesConfig
+import com.example.data.model.RankingSnapshot
 import com.example.data.model.RechargeOrder
 import com.example.data.model.ReportAppeal
+import com.example.data.model.RoomDailyTaskClaim
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomDailyTaskContributor
+import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskDoc
+import com.example.data.model.RoomRegularTaskDef
+import com.example.data.model.RoomTaskAuditLog
+import com.example.data.model.RoomTaskMilestoneConfig
+import com.example.data.model.RoomTaskRarity
+import com.example.data.model.RoomTaskRewardHistoryEntry
+import com.example.data.model.RoomTaskRewardTypes
+import com.example.data.model.RoomTelemetrySnapshot
 import com.example.data.model.SocialLinks
 import com.example.data.model.UserAccount
+import com.example.data.model.UserInventoryItem
 import com.example.data.model.UserMissionProgress
 import com.example.data.model.UserWarning
 import com.example.data.model.VirtualGiftItem
@@ -91,6 +113,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val moderationRepo = container.aiModerationRepository
     private val adminRepo = container.adminRepository
     private val mediaUploadRepo = container.mediaUploadRepository
+    private val roomDailyTaskRepo = container.roomDailyTaskRepository
+    private val rankingRepo = container.globalRankingRepository
     val liveKitController: LiveKitRoomController = container.liveKitController
 
     private var silentSignInJob: Job? = null
@@ -167,6 +191,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestGiftTransactions = MutableStateFlow<List<GiftTransaction>>(emptyList())
     private val _guestUserMissions = MutableStateFlow<List<UserMissionProgress>>(emptyList())
     private val _guestPkBattles = MutableStateFlow<List<PkBattle>>(emptyList())
+    private val _guestRoomTaskConfig = MutableStateFlow(RoomDailyTaskConfig())
+    private val _guestRoomTaskCycles = MutableStateFlow<Map<String, List<RoomDailyTaskCycle>>>(emptyMap())
+    private val _guestRoomTaskContributors = MutableStateFlow<Map<String, List<RoomDailyTaskContributor>>>(emptyMap())
+    private val _guestRoomTaskClaims = MutableStateFlow<Map<String, List<RoomDailyTaskClaim>>>(emptyMap())
+    private val _guestInventory = MutableStateFlow<List<UserInventoryItem>>(emptyList())
+    private val _guestRewardHistory = MutableStateFlow<List<RoomTaskRewardHistoryEntry>>(emptyList())
+    private val _guestAuditLogs = MutableStateFlow<List<RoomTaskAuditLog>>(emptyList())
+    private val _guestRankingSnapshots = MutableStateFlow<List<RankingSnapshot>>(emptyList())
+
+    private val _contributorsLimit = MutableStateFlow(25)
+    private val _milestoneCelebration = MutableStateFlow<Int?>(null)
+    val milestoneCelebration: StateFlow<Int?> = _milestoneCelebration.asStateFlow()
+
+    private val _mysteryPackReveal = MutableStateFlow<MysteryPackRevealResult?>(null)
+    val mysteryPackReveal: StateFlow<MysteryPackRevealResult?> = _mysteryPackReveal.asStateFlow()
 
     private val isDebugGuestActive: Boolean
         get() = BuildConfig.DEBUG && _debugGuestAccount.value != null
@@ -606,6 +645,227 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    val roomTaskConfig: StateFlow<RoomDailyTaskConfig> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(RoomDailyTaskConfig())
+                isGuestAccount(acc) -> _guestRoomTaskConfig
+                else -> roomDailyTaskRepo.observeConfig()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RoomDailyTaskConfig())
+
+    private val activeRoomCyclesList: StateFlow<List<RoomDailyTaskCycle>> = combine(
+        readyAccountFlow,
+        _activeRoomId
+    ) { acc, roomId -> acc to roomId }
+        .flatMapLatest { (acc, roomId) ->
+            when {
+                acc == null || roomId.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRoomTaskCycles.map { it[roomId].orEmpty() }
+                else -> roomDailyTaskRepo.observeRoomHistoricalCycles(roomId)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeRoomTaskCycle: StateFlow<RoomDailyTaskCycle?> = combine(
+        activeRoomCyclesList,
+        roomTaskConfig
+    ) { cycles, cfg ->
+        val todayKey = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = System.currentTimeMillis(),
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        ).dateKey
+        cycles.firstOrNull { it.dateKey == todayKey }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val activeRoomHistoricalCycles: StateFlow<List<RoomDailyTaskCycle>> = combine(
+        activeRoomCyclesList,
+        roomTaskConfig
+    ) { cycles, cfg ->
+        val nowMs = System.currentTimeMillis()
+        val todayKey = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = nowMs,
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        ).dateKey
+        cycles.filter { it.dateKey != todayKey && it.isClaimWindowOpen(nowMs) }
+            .sortedByDescending { it.dateKey }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeRoomTaskContributors: StateFlow<List<RoomDailyTaskContributor>> = combine(
+        readyAccountFlow,
+        _activeRoomId,
+        roomTaskConfig,
+        _contributorsLimit
+    ) { acc, roomId, cfg, limit ->
+        val dateKey = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = System.currentTimeMillis(),
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        ).dateKey
+        Triple(acc, roomId, dateKey to limit)
+    }.flatMapLatest { (acc, roomId, pair) ->
+        val (dateKey, limit) = pair
+        when {
+            acc == null || roomId.isNullOrBlank() -> flowOf(emptyList())
+            isGuestAccount(acc) -> _guestRoomTaskContributors.map { map ->
+                map[roomId].orEmpty().sortedByDescending { it.totalPoints }.take(limit)
+            }
+            else -> roomDailyTaskRepo.observeContributors(roomId, dateKey, limit)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeRoomUserClaims: StateFlow<List<RoomDailyTaskClaim>> = combine(
+        readyAccountFlow,
+        _activeRoomId,
+        roomTaskConfig
+    ) { acc, roomId, cfg ->
+        val dateKey = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = System.currentTimeMillis(),
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        ).dateKey
+        Triple(acc, roomId, dateKey)
+    }.flatMapLatest { (acc, roomId, dateKey) ->
+        when {
+            acc == null || roomId.isNullOrBlank() -> flowOf(emptyList())
+            isGuestAccount(acc) -> _guestRoomTaskClaims.map { map ->
+                map["$roomId|$dateKey"].orEmpty()
+            }
+            else -> roomDailyTaskRepo.observeUserClaimsForCycle(roomId, dateKey, acc.uid)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val userInventory: StateFlow<List<UserInventoryItem>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestInventory
+                else -> roomDailyTaskRepo.observeUserInventory(acc.uid)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val roomTaskRewardHistory: StateFlow<List<RoomTaskRewardHistoryEntry>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRewardHistory
+                else -> roomDailyTaskRepo.observeRewardHistory(acc.uid)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val roomTaskAuditLogs: StateFlow<List<RoomTaskAuditLog>> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestAuditLogs
+                acc.roleEnum.isAdminRole -> roomDailyTaskRepo.observeAuditLogs(isAdmin = true)
+                else -> flowOf(emptyList())
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val rankingRulesConfig: StateFlow<RankingRulesConfig> = readyAccountFlow
+        .flatMapLatest { acc ->
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(RankingRulesConfig())
+                else -> rankingRepo.observeRulesConfig()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), RankingRulesConfig())
+
+    val roomTelemetryByRoom: StateFlow<Map<String, RoomTelemetrySnapshot>> = rankingRepo.roomTelemetry
+
+    val serverRankingEntries: StateFlow<List<GlobalRankEntry>> = combine(
+        readyAccountFlow.flatMapLatest { acc ->
+            when {
+                acc == null || isGuestAccount(acc) -> flowOf(emptyList())
+                else -> rankingRepo.observeServerRankingEntries()
+            }
+        },
+        rankingRepo.backendEntries
+    ) { firestoreEntries, bridgeEntries ->
+        if (bridgeEntries.isEmpty()) firestoreEntries
+        else {
+            val bridgeIds = bridgeEntries.map { it.id }.toSet()
+            bridgeEntries + firestoreEntries.filterNot { it.id in bridgeIds }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val rankingSnapshots: StateFlow<List<RankingSnapshot>> = combine(
+        readyAccountFlow.flatMapLatest { acc ->
+            when {
+                acc == null -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestRankingSnapshots
+                else -> rankingRepo.observeRankingSnapshots()
+            }
+        },
+        rankingRepo.backendSnapshots
+    ) { firestoreSnaps, bridgeSnaps ->
+        val bridgeIds = bridgeSnaps.map { it.id }.toSet()
+        (bridgeSnaps + firestoreSnaps.filterNot { it.id in bridgeIds })
+            .sortedByDescending { it.endsAtMs }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val discoveryRecommendations: StateFlow<List<DiscoveryRecommendationItem>> = combine(
+        combine(liveRooms, readyAccountFlow, follows, _discoveryCategory) { rooms, acc, followList, cat ->
+            listOf(rooms, acc, followList, cat)
+        },
+        combine(giftTransactions, members, rankingRulesConfig, roomTelemetryByRoom) { gifts, mems, rules, telemetry ->
+            listOf(gifts, mems, rules, telemetry)
+        }
+    ) { left, right ->
+        @Suppress("UNCHECKED_CAST")
+        val rooms = left[0] as List<LiveRoom>
+        val acc = left[1] as? UserAccount
+        @Suppress("UNCHECKED_CAST")
+        val followList = left[2] as List<FollowRelation>
+        val activeCategory = left[3] as DiscoveryCategory
+        @Suppress("UNCHECKED_CAST")
+        val gifts = right[0] as List<GiftTransaction>
+        @Suppress("UNCHECKED_CAST")
+        val mems = right[1] as List<MemberDirectoryProfile>
+        val rules = right[2] as RankingRulesConfig
+        @Suppress("UNCHECKED_CAST")
+        val telemetry = right[3] as Map<String, RoomTelemetrySnapshot>
+
+        val uid = acc?.uid.orEmpty()
+        val followedHostUids = followList
+            .asSequence()
+            .filter { it.followerUid == uid }
+            .map { it.targetUid }
+            .toSet()
+        val preferredCats = buildSet {
+            if (activeCategory != DiscoveryCategory.ALL) add(activeCategory.label)
+            rooms.filter { it.hostUid in followedHostUids }.forEach {
+                if (it.category.isNotBlank()) add(it.category)
+            }
+        }
+        LiveDiscoveryEngine.rankDiscoveryFeed(
+            rooms = rooms,
+            currentUid = uid,
+            followedHostUids = followedHostUids,
+            preferredCategories = preferredCats,
+            activeCategory = activeCategory,
+            giftTransactions = gifts,
+            telemetryByRoom = telemetry,
+            memberByUid = mems.associateBy { it.uid },
+            rules = rules
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     fun selectTab(tab: HirayaMainTab) {
         _activeTab.value = tab
     }
@@ -751,6 +1011,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _guestGiftTransactions.value = DebugGuestPreviewData.sampleGiftTransactions()
         _guestUserMissions.value = DebugGuestPreviewData.sampleUserMissions()
         _guestPkBattles.value = DebugGuestPreviewData.samplePkBattles()
+        _guestRoomTaskConfig.value = DebugGuestPreviewData.sampleRoomTaskConfig()
+        _guestRoomTaskCycles.value = DebugGuestPreviewData.sampleRoomTaskCyclesByRoom()
+        _guestRoomTaskContributors.value = DebugGuestPreviewData.sampleRoomContributorsByRoom()
+        _guestRoomTaskClaims.value = emptyMap()
+        _guestInventory.value = DebugGuestPreviewData.sampleInventory()
+        _guestRewardHistory.value = DebugGuestPreviewData.sampleRewardHistory()
+        _guestAuditLogs.value = DebugGuestPreviewData.sampleAuditLogs()
+        _guestRankingSnapshots.value = DebugGuestPreviewData.sampleRankingSnapshots()
         _activeTab.value = HirayaMainTab.LIVE
         _debugGuestAccount.value = DebugGuestPreviewData.createGuestAccount()
         showBanner("Debug Guest session active. Previewing internal screens.", isError = false)
@@ -771,6 +1039,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestGroupMessages.value = emptyList()
             _guestConversations.value = emptyList()
             _guestDirectMessages.value = emptyMap()
+            _guestRoomTaskCycles.value = emptyMap()
+            _guestRoomTaskContributors.value = emptyMap()
+            _guestRoomTaskClaims.value = emptyMap()
+            _guestInventory.value = emptyList()
+            _guestRewardHistory.value = emptyList()
+            _guestAuditLogs.value = emptyList()
+            _guestRankingSnapshots.value = emptyList()
+            _milestoneCelebration.value = null
+            _mysteryPackReveal.value = null
             authRepo.signOut()
         }
     }
@@ -860,6 +1137,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prevRoomId = _activeRoomId.value
         _activeRoomId.value = roomId
         _minimizedRoomId.value = null
+        _contributorsLimit.value = 25
+        _milestoneCelebration.value = null
         inspectedRoomIdFlow.value = roomId
         if (isGuestAccount(acc)) return true
         viewModelScope.launch {
@@ -1131,11 +1410,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid || it.seatIndex == seatIndex }
                 map + (room.id to (others + newSeat).sortedBy { it.seatIndex })
             }
+            recordGuestMicParticipation(room = room, uid = acc.uid, displayName = acc.displayName, avatarUrl = acc.profilePicture)
             return
         }
         viewModelScope.launch {
             liveRepo.joinSeat(room, seatIndex, acc, isCameraOn = withCamera, isMicOn = true)
-                .onSuccess { liveRepo.removeSeatRequest(room.id, acc.uid) }
+                .onSuccess {
+                    liveRepo.removeSeatRequest(room.id, acc.uid)
+                    recordLiveMicContribution(
+                        room = room,
+                        uid = acc.uid,
+                        displayName = acc.displayName,
+                        avatarUrl = acc.profilePicture
+                    )
+                }
                 .onFailure { showBanner(it.message ?: "Unable to take seat.", isError = true) }
         }
     }
@@ -1162,10 +1450,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 map + (roomId to updated)
             }
+            if (micOn) {
+                val room = _guestRooms.value.firstOrNull { it.id == roomId }
+                if (room != null) {
+                    recordGuestMicParticipation(room, seat.uid, seat.displayName, seat.avatarUrl)
+                }
+            }
             return
         }
         viewModelScope.launch {
             liveRepo.toggleSeatMedia(roomId, seat.seatIndex, cameraOn, micOn)
+                .onSuccess {
+                    if (micOn) {
+                        val room = activeRoom.value?.takeIf { it.id == roomId }
+                            ?: liveRooms.value.firstOrNull { it.id == roomId }
+                        if (room != null) {
+                            recordLiveMicContribution(room, seat.uid, seat.displayName, seat.avatarUrl)
+                        }
+                    }
+                }
                 .onFailure { showBanner(it.message ?: "Unable to update media.", isError = true) }
         }
     }
@@ -1277,12 +1580,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val others = map[room.id].orEmpty().filterNot { it.uid == request.uid || it.seatIndex == openSeatIdx }
                 map + (room.id to (others + newSeat).sortedBy { it.seatIndex })
             }
+            recordGuestMicParticipation(room, request.uid, request.displayName, request.avatarUrl)
             showBanner("Approved ${request.displayName} to Seat ${openSeatIdx + 1}!", isError = false)
             return
         }
         viewModelScope.launch {
             liveRepo.approveSeatRequest(room, request, openSeatIdx, withCamera = enableCam)
                 .onSuccess {
+                    recordLiveMicContribution(room, request.uid, request.displayName, request.avatarUrl)
                     showBanner("Approved ${request.displayName} to Seat ${openSeatIdx + 1}!", isError = false)
                 }
                 .onFailure { showBanner(it.message ?: "Unable to approve seat request.", isError = true) }
@@ -1341,9 +1646,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun recordRoomWatchMinute() {
-        val uid = currentAccount.value?.uid ?: return
+        val acc = currentAccount.value ?: return
+        val uid = acc.uid
         economyRepo.recordWatchMinute(uid)
         _watchMinutesToday.value = economyRepo.getWatchMinutesToday(uid)
+        val roomId = _activeRoomId.value
+        if (!roomId.isNullOrBlank()) {
+            viewModelScope.launch {
+                rankingRepo.emitWatchMinuteTelemetry(roomId, uid)
+                if (!isGuestAccount(acc)) {
+                    liveRepo.heartbeatViewer(roomId, uid)
+                }
+            }
+        }
+    }
+
+    fun recordRoomHeartInteraction(roomId: String) {
+        val acc = currentAccount.value ?: return
+        val maxPerMinute = rankingRulesConfig.value.roomRankWeights.spamInteractionCapPerMinute
+        viewModelScope.launch {
+            rankingRepo.emitHeartInteractionTelemetry(roomId, acc.uid, maxPerMinute)
+        }
+        if (isGuestAccount(acc)) {
+            val bursts = rankingRepo.roomTelemetry.value[roomId]?.suspiciousInteractionBursts ?: 0
+            if (bursts == 0) {
+                _guestRooms.update { rooms ->
+                    rooms.map { if (it.id == roomId) it.copy(heartCount = it.heartCount + 1) else it }
+                }
+            }
+        }
+    }
+
+    fun refreshGlobalRankings(category: GlobalRankCategory, period: RankingPeriod) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) return
+        viewModelScope.launch {
+            rankingRepo.refreshFromBackendIfConfigured(category, period)
+        }
     }
 
     fun refreshWatchMinutes() {
@@ -1951,13 +2290,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _guestRoomMessagesByRoom.update { map ->
                     map + (roomId to (map[roomId].orEmpty() + giftMsg))
                 }
+                val guestRoom = _guestRooms.value.firstOrNull { it.id == roomId }
+                if (guestRoom != null) {
+                    recordGuestGiftContribution(
+                        room = guestRoom,
+                        sender = acc,
+                        diamondCost = totalCost,
+                        creatorShare = tx.creatorShare
+                    )
+                }
             }
             showBanner("Sent ${quantity}x ${gift.name} (Debug preview)!", isError = false)
             return
         }
         viewModelScope.launch {
-            economyRepo.sendVirtualGift(receiverUid, gift, quantity, roomId, pkBattleId)
-                .onSuccess { showBanner(it, isError = false) }
+            economyRepo.sendVirtualGiftDetailed(receiverUid, gift, quantity, roomId, pkBattleId)
+                .onSuccess { res ->
+                    showBanner(res.message, isError = false)
+                    if (roomId.isNotBlank() && res.status.equals("completed", ignoreCase = true) && acc != null) {
+                        val room = activeRoom.value?.takeIf { it.id == roomId }
+                            ?: liveRooms.value.firstOrNull { it.id == roomId }
+                        if (room != null) {
+                            roomDailyTaskRepo.recordGiftContribution(
+                                room = room,
+                                sender = acc,
+                                txId = res.txId,
+                                diamondCost = res.diamondCost,
+                                creatorShare = res.creatorShare,
+                                txStatus = res.status,
+                                config = roomTaskConfig.value
+                            ).onSuccess { newlyUnlocked ->
+                                newlyUnlocked.maxOrNull()?.let { _milestoneCelebration.value = it }
+                            }
+                        }
+                    }
+                }
                 .onFailure { showBanner(it.message ?: "Gift could not be sent.", isError = true) }
         }
     }
@@ -2074,6 +2441,534 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             adminRepo.adminSaveEvent(event)
                 .onSuccess { showBanner("Event saved!", isError = false) }
                 .onFailure { showBanner(it.message ?: "Save failed.", isError = true) }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Room Daily Tasks, Contribution Points, Mystery Packs, Inventory & Admin
+    // -------------------------------------------------------------------------
+    fun loadMoreRoomContributors() {
+        _contributorsLimit.update { (it + 25).coerceAtMost(200) }
+    }
+
+    fun clearMilestoneCelebration() {
+        _milestoneCelebration.value = null
+    }
+
+    fun clearMysteryPackReveal() {
+        _mysteryPackReveal.value = null
+    }
+
+    private suspend fun recordLiveMicContribution(
+        room: LiveRoom,
+        uid: String,
+        displayName: String,
+        avatarUrl: String
+    ) {
+        roomDailyTaskRepo.recordMicParticipation(
+            room = room,
+            participantUid = uid,
+            displayName = displayName,
+            avatarUrl = avatarUrl,
+            micActivated = true,
+            config = roomTaskConfig.value
+        ).onSuccess { newlyUnlocked ->
+            newlyUnlocked.maxOrNull()?.let { _milestoneCelebration.value = it }
+        }
+    }
+
+    private fun recordGuestGiftContribution(
+        room: LiveRoom,
+        sender: UserAccount,
+        diamondCost: Int,
+        creatorShare: Int
+    ) {
+        val cfg = _guestRoomTaskConfig.value
+        val nowMs = System.currentTimeMillis()
+        val window = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = nowMs,
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        )
+        val currentList = _guestRoomTaskCycles.value[room.id].orEmpty()
+        val curCycle = currentList.firstOrNull { it.dateKey == window.dateKey }
+            ?: RoomDailyTaskEngine.newEmptyCycle(room.id, room.hostUid, room.roomType, window)
+        val curContribs = _guestRoomTaskContributors.value[room.id].orEmpty()
+        val existingContrib = curContribs.firstOrNull { it.uid == sender.uid }
+        val outcome = RoomDailyTaskEngine.applyGiftContribution(
+            cycle = curCycle,
+            existingContributor = existingContrib,
+            existingContributors = curContribs,
+            senderUid = sender.uid,
+            senderName = sender.displayName,
+            senderAvatar = sender.profilePicture,
+            diamondCost = diamondCost,
+            creatorShare = creatorShare,
+            txStatus = "completed",
+            config = cfg,
+            nowMs = nowMs
+        ).getOrNull() ?: return
+        _guestRoomTaskCycles.update { map ->
+            val others = currentList.filterNot { it.dateKey == window.dateKey }
+            map + (room.id to (listOf(outcome.cycle) + others))
+        }
+        _guestRoomTaskContributors.update { map ->
+            val others = curContribs.filterNot { it.uid == sender.uid }
+            map + (room.id to (others + outcome.contributor).sortedByDescending { it.totalPoints })
+        }
+        outcome.newlyUnlockedLevels.maxOrNull()?.let { _milestoneCelebration.value = it }
+    }
+
+    private fun recordGuestMicParticipation(
+        room: LiveRoom,
+        uid: String,
+        displayName: String,
+        avatarUrl: String
+    ) {
+        val cfg = _guestRoomTaskConfig.value
+        val nowMs = System.currentTimeMillis()
+        val window = RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = nowMs,
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        )
+        val currentList = _guestRoomTaskCycles.value[room.id].orEmpty()
+        val curCycle = currentList.firstOrNull { it.dateKey == window.dateKey }
+            ?: RoomDailyTaskEngine.newEmptyCycle(room.id, room.hostUid, room.roomType, window)
+        val curContribs = _guestRoomTaskContributors.value[room.id].orEmpty()
+        val existingContrib = curContribs.firstOrNull { it.uid == uid }
+        val outcome = RoomDailyTaskEngine.applyMicParticipation(
+            cycle = curCycle,
+            existingContributor = existingContrib,
+            existingContributors = curContribs,
+            uid = uid,
+            displayName = displayName,
+            avatarUrl = avatarUrl,
+            isHost = uid == room.hostUid,
+            micActivated = true,
+            config = cfg,
+            nowMs = nowMs
+        )
+        if (!outcome.awarded) return
+        _guestRoomTaskCycles.update { map ->
+            val others = currentList.filterNot { it.dateKey == window.dateKey }
+            map + (room.id to (listOf(outcome.cycle) + others))
+        }
+        _guestRoomTaskContributors.update { map ->
+            val others = curContribs.filterNot { it.uid == uid }
+            map + (room.id to (others + outcome.contributor).sortedByDescending { it.totalPoints })
+        }
+        outcome.newlyUnlockedLevels.maxOrNull()?.let { _milestoneCelebration.value = it }
+    }
+
+    fun claimContributorMilestoneReward(
+        room: LiveRoom,
+        cycle: RoomDailyTaskCycle,
+        milestone: RoomTaskMilestoneConfig
+    ) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            val nowMs = System.currentTimeMillis()
+            val claimId = RoomDailyTaskEngine.contributorClaimId(milestone.level, acc.uid)
+            val key = "${room.id}|${cycle.dateKey}"
+            val alreadyIds = _guestRoomTaskClaims.value[key].orEmpty().map { it.id }.toSet()
+            val validation = RoomDailyTaskEngine.validateContributorClaim(cycle, milestone.level, acc.uid, alreadyIds, nowMs)
+            if (!validation.allowed) {
+                showBanner(validation.reason, isError = true)
+                return
+            }
+            val cfg = _guestRoomTaskConfig.value
+            val reveal = if (milestone.contributorRewardType == RoomTaskRewardTypes.MYSTERY_PACK || milestone.mysteryPackTier.isNotBlank()) {
+                RoomDailyTaskEngine.rollMysteryPack(
+                    tier = milestone.mysteryPackTier.ifBlank { "bronze" },
+                    pools = cfg.mysteryPackPools,
+                    nowMs = nowMs
+                )
+            } else null
+            val itemId = reveal?.wonItemId ?: milestone.contributorRewardId.ifBlank { "reward_lv${milestone.level}" }
+            val itemName = reveal?.wonItemName ?: milestone.contributorRewardTitle
+            val itemType = reveal?.wonItemType ?: milestone.contributorRewardType
+            val qty = reveal?.quantity ?: milestone.contributorRewardQty.coerceAtLeast(1)
+            val claim = RoomDailyTaskClaim(
+                id = claimId,
+                uid = acc.uid,
+                roomId = room.id,
+                dateKey = cycle.dateKey,
+                claimKind = "contributor_milestone",
+                milestoneLevel = milestone.level,
+                rewardType = itemType,
+                rewardId = itemId,
+                rewardTitle = itemName,
+                rewardQty = qty,
+                mysteryPackResult = reveal,
+                claimedAtMs = nowMs
+            )
+            _guestRoomTaskClaims.update { map -> map + (key to (map[key].orEmpty() + claim)) }
+            grantGuestInventoryAndHistory(acc, room, cycle, claim, reveal, milestone.contributorDurationHours, nowMs)
+            if (reveal != null) _mysteryPackReveal.value = reveal
+            showBanner("Claimed Lv.${milestone.level}: $itemName!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.claimContributorMilestoneReward(room, cycle, milestone, acc, roomTaskConfig.value)
+                .onSuccess { (claim, reveal) ->
+                    if (reveal != null) {
+                        _mysteryPackReveal.value = reveal
+                    }
+                    showBanner("Claimed Lv.${milestone.level}: ${claim.rewardTitle}!", isError = false)
+                }
+                .onFailure { showBanner(it.message ?: "Unable to claim reward.", isError = true) }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimOwnerMilestoneBonus(
+        room: LiveRoom,
+        cycle: RoomDailyTaskCycle,
+        milestone: RoomTaskMilestoneConfig
+    ) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            val nowMs = System.currentTimeMillis()
+            val claimId = RoomDailyTaskEngine.ownerClaimId(milestone.level, acc.uid)
+            val key = "${room.id}|${cycle.dateKey}"
+            val alreadyIds = _guestRoomTaskClaims.value[key].orEmpty().map { it.id }.toSet()
+            val validation = RoomDailyTaskEngine.validateOwnerClaim(cycle, milestone.level, acc.uid, alreadyIds, nowMs)
+            if (!validation.allowed) {
+                showBanner(validation.reason, isError = true)
+                return
+            }
+            val cfg = _guestRoomTaskConfig.value
+            val reveal = if (milestone.ownerBonusType == RoomTaskRewardTypes.MYSTERY_PACK || milestone.ownerBonusMysteryTier.isNotBlank()) {
+                RoomDailyTaskEngine.rollMysteryPack(
+                    tier = milestone.ownerBonusMysteryTier.ifBlank { "silver" },
+                    pools = cfg.mysteryPackPools,
+                    nowMs = nowMs
+                )
+            } else null
+            val itemId = reveal?.wonItemId ?: milestone.ownerBonusId.ifBlank { "owner_lv${milestone.level}" }
+            val itemName = reveal?.wonItemName ?: milestone.ownerBonusTitle
+            val itemType = reveal?.wonItemType ?: milestone.ownerBonusType
+            val qty = reveal?.quantity ?: milestone.ownerBonusQty.coerceAtLeast(1)
+            val claim = RoomDailyTaskClaim(
+                id = claimId,
+                uid = acc.uid,
+                roomId = room.id,
+                dateKey = cycle.dateKey,
+                claimKind = "owner_milestone",
+                milestoneLevel = milestone.level,
+                rewardType = itemType,
+                rewardId = itemId,
+                rewardTitle = itemName,
+                rewardQty = qty,
+                mysteryPackResult = reveal,
+                claimedAtMs = nowMs
+            )
+            _guestRoomTaskClaims.update { map -> map + (key to (map[key].orEmpty() + claim)) }
+            _guestRoomTaskCycles.update { map ->
+                val list = map[room.id].orEmpty().map { c ->
+                    if (c.dateKey == cycle.dateKey) {
+                        val msKey = milestone.level.toString()
+                        val prevSnap = c.milestoneStates[msKey] ?: return@map c
+                        c.copy(
+                            milestoneStates = c.milestoneStates + (msKey to prevSnap.copy(ownerClaimed = true, ownerClaimedAtMs = nowMs)),
+                            hostRewardClaimed = true
+                        )
+                    } else c
+                }
+                map + (room.id to list)
+            }
+            grantGuestInventoryAndHistory(acc, room, cycle, claim, reveal, milestone.ownerBonusDurationHours, nowMs)
+            if (reveal != null) _mysteryPackReveal.value = reveal
+            showBanner("Owner Bonus Claimed: $itemName!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.claimOwnerMilestoneBonus(room, cycle, milestone, acc, roomTaskConfig.value)
+                .onSuccess { (claim, reveal) ->
+                    if (reveal != null) _mysteryPackReveal.value = reveal
+                    showBanner("Owner Bonus Claimed: ${claim.rewardTitle}!", isError = false)
+                }
+                .onFailure { showBanner(it.message ?: "Unable to claim owner bonus.", isError = true) }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimRegularTaskReward(
+        room: LiveRoom,
+        cycle: RoomDailyTaskCycle,
+        task: RoomRegularTaskDef,
+        occurrence: Int
+    ) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            val nowMs = System.currentTimeMillis()
+            val key = "${room.id}|${cycle.dateKey}"
+            val alreadyIds = _guestRoomTaskClaims.value[key].orEmpty().map { it.id }.toSet()
+            val contribPoints = _guestRoomTaskContributors.value[room.id].orEmpty().firstOrNull { it.uid == acc.uid }?.totalPoints ?: 0
+            val (validation, _) = RoomDailyTaskEngine.validateRegularTaskClaim(cycle, task, acc.uid, contribPoints, alreadyIds, nowMs)
+            if (!validation.allowed) {
+                showBanner(validation.reason, isError = true)
+                return
+            }
+            val claim = RoomDailyTaskClaim(
+                id = RoomDailyTaskEngine.regularTaskClaimId(task.id, occurrence, acc.uid),
+                uid = acc.uid,
+                roomId = room.id,
+                dateKey = cycle.dateKey,
+                claimKind = "regular_task",
+                taskId = task.id,
+                occurrence = occurrence,
+                rewardType = task.rewardType,
+                rewardId = task.rewardId.ifBlank { "task_${task.id}" },
+                rewardTitle = task.rewardTitle,
+                rewardQty = task.rewardQty,
+                claimedAtMs = nowMs
+            )
+            _guestRoomTaskClaims.update { map -> map + (key to (map[key].orEmpty() + claim)) }
+            grantGuestInventoryAndHistory(acc, room, cycle, claim, null, task.rewardDurationHours, nowMs)
+            showBanner("Task reward claimed: ${task.rewardTitle}!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.claimRegularTaskReward(room, cycle, task, occurrence, acc)
+                .onSuccess { claim -> showBanner("Task reward claimed: ${claim.rewardTitle}!", isError = false) }
+                .onFailure { showBanner(it.message ?: "Unable to claim task reward.", isError = true) }
+            _isBusy.value = false
+        }
+    }
+
+    private fun grantGuestInventoryAndHistory(
+        acc: UserAccount,
+        room: LiveRoom,
+        cycle: RoomDailyTaskCycle,
+        claim: RoomDailyTaskClaim,
+        reveal: MysteryPackRevealResult?,
+        durationHours: Int,
+        nowMs: Long
+    ) {
+        val docId = claim.rewardId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(100)
+        val hrs = reveal?.durationHours ?: durationHours
+        val isTemp = hrs > 0
+        val icon = reveal?.icon ?: when (claim.rewardType) {
+            RoomTaskRewardTypes.FREE_HEAT_GIFT -> "\uD83D\uDD25"
+            RoomTaskRewardTypes.AVATAR_FRAME -> "\uD83D\uDC51"
+            RoomTaskRewardTypes.PENDANT -> "\uD83E\uDE99"
+            RoomTaskRewardTypes.ENTRANCE_EFFECT -> "\u2728"
+            RoomTaskRewardTypes.MEDAL -> "\uD83C\uDFC5"
+            else -> "\uD83C\uDF81"
+        }
+        val rarity = reveal?.rarity ?: RoomTaskRarity.RARE
+        _guestInventory.update { list ->
+            val existing = list.firstOrNull { it.id == docId }
+            val baseExp = if (existing != null && existing.expiresAtMs > nowMs) existing.expiresAtMs else nowMs
+            val updatedItem = UserInventoryItem(
+                id = docId,
+                uid = acc.uid,
+                itemId = claim.rewardId,
+                name = claim.rewardTitle,
+                itemType = claim.rewardType,
+                rarity = rarity,
+                icon = icon,
+                quantity = (existing?.quantity ?: 0) + claim.rewardQty.coerceAtLeast(1),
+                isEquipped = existing?.isEquipped ?: false,
+                isTemporary = isTemp,
+                expiresAtMs = if (isTemp) baseExp + hrs * 3_600_000L else (existing?.expiresAtMs ?: 0L),
+                sourceRoomId = room.id,
+                sourceDateKey = cycle.dateKey,
+                lastClaimId = claim.id,
+                sourceLabel = room.title,
+                acquiredAtMs = existing?.acquiredAtMs ?: nowMs,
+                updatedAtMs = nowMs
+            )
+            list.filterNot { it.id == docId } + updatedItem
+        }
+        _guestRewardHistory.update { list ->
+            val entry = RoomTaskRewardHistoryEntry(
+                id = "hist_${claim.id}_$nowMs",
+                uid = acc.uid,
+                roomId = room.id,
+                roomTitle = room.title,
+                dateKey = cycle.dateKey,
+                claimKind = claim.claimKind,
+                milestoneLevel = claim.milestoneLevel,
+                taskId = claim.taskId,
+                rewardTitle = claim.rewardTitle,
+                rewardType = claim.rewardType,
+                rarity = rarity,
+                mysteryPackTier = reveal?.packTier.orEmpty(),
+                quantity = claim.rewardQty,
+                claimedAtMs = nowMs
+            )
+            listOf(entry) + list
+        }
+    }
+
+    fun sendFreeHeatGift(room: LiveRoom, item: UserInventoryItem) {
+        val acc = currentAccount.value ?: return
+        val cfg = roomTaskConfig.value
+        val dateKey = activeRoomTaskCycle.value?.dateKey ?: RoomDailyTaskEngine.computeCycleWindow(
+            timezoneId = cfg.timezoneId,
+            resetHour = cfg.resetHour,
+            resetMinute = cfg.resetMinute,
+            claimWindowHours = cfg.claimWindowHours
+        ).dateKey
+        if (isGuestAccount(acc)) {
+            if (item.quantity <= 0) {
+                showBanner("No Free Heat Gifts left.", isError = true)
+                return
+            }
+            _guestInventory.update { list ->
+                list.map { if (it.id == item.id) it.copy(quantity = (it.quantity - 1).coerceAtLeast(0)) else it }
+            }
+            val giftMsg = LiveRoomMessage(
+                id = "debug_free_heat_${System.currentTimeMillis()}",
+                roomId = room.id,
+                senderUid = acc.uid,
+                senderName = acc.displayName,
+                senderAvatar = acc.profilePicture,
+                senderRole = acc.familyRole,
+                text = "sent Free Heat Gift: ${item.name}!",
+                type = "gift",
+                giftId = item.itemId,
+                giftIcon = item.icon.ifBlank { "\uD83D\uDD25" },
+                createdAt = Timestamp.now()
+            )
+            _guestRoomMessagesByRoom.update { map -> map + (room.id to (map[room.id].orEmpty() + giftMsg)) }
+            _guestRoomTaskCycles.update { map ->
+                val list = map[room.id].orEmpty().map { c ->
+                    if (c.dateKey == dateKey) c.copy(heartCount = c.heartCount + 10) else c
+                }
+                map + (room.id to list)
+            }
+            showBanner("${item.icon} Sent ${item.name} (+10 Room Heat)!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            roomDailyTaskRepo.consumeFreeHeatGift(room, item, acc, dateKey)
+                .onSuccess { showBanner(it, isError = false) }
+                .onFailure { showBanner(it.message ?: "Failed to send Free Heat Gift.", isError = true) }
+        }
+    }
+
+    fun equipInventoryItem(item: UserInventoryItem, equip: Boolean) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            _guestInventory.update { list ->
+                list.map {
+                    if (it.itemType == item.itemType) it.copy(isEquipped = equip && it.id == item.id)
+                    else it
+                }
+            }
+            showBanner(if (equip) "Equipped ${item.name}!" else "Unequipped ${item.name}.", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            roomDailyTaskRepo.equipInventoryItem(acc.uid, item, equip)
+                .onSuccess { showBanner(if (equip) "Equipped ${item.name}!" else "Unequipped ${item.name}.", isError = false) }
+                .onFailure { showBanner(it.message ?: "Unable to update equip state.", isError = true) }
+        }
+    }
+
+    fun adminSaveRoomTaskConfig(config: RoomDailyTaskConfig, note: String = "Updated rules") {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            _guestRoomTaskConfig.value = config.copy(updatedAtMs = System.currentTimeMillis(), updatedByUid = acc.uid)
+            _guestAuditLogs.update {
+                listOf(
+                    RoomTaskAuditLog(
+                        id = "rtlog_${System.currentTimeMillis()}",
+                        action = "config_update",
+                        reason = note,
+                        actorUid = acc.uid,
+                        actorName = acc.displayName,
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                ) + it
+            }
+            showBanner("Room Daily Task rules saved (Debug Guest)!", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.adminSaveConfig(config, acc, note)
+                .onSuccess { showBanner("Room Daily Task config saved!", isError = false) }
+                .onFailure { showBanner(it.message ?: "Config save failed.", isError = true) }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminToggleRoomTaskPunishment(room: LiveRoom, dateKey: String, disabled: Boolean, reason: String) {
+        val acc = currentAccount.value ?: return
+        if (isGuestAccount(acc)) {
+            _guestRoomTaskCycles.update { map ->
+                val list = map[room.id].orEmpty().map { c ->
+                    if (c.dateKey == dateKey) c.copy(isDisabledByPunishment = disabled, punishmentReason = reason) else c
+                }
+                map + (room.id to list)
+            }
+            showBanner(if (disabled) "Room Daily Tasks disabled for ${room.title}" else "Room Daily Tasks re-enabled", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.adminTogglePunishmentDisable(room, dateKey, disabled, reason, acc)
+                .onSuccess {
+                    showBanner(
+                        if (disabled) "Room Daily Tasks disabled for ${room.title}." else "Room Daily Tasks re-enabled.",
+                        isError = false
+                    )
+                }
+                .onFailure { showBanner(it.message ?: "Punishment update failed.", isError = true) }
+            _isBusy.value = false
+        }
+    }
+
+    fun adminReverseRoomGiftContribution(
+        roomId: String,
+        dateKey: String,
+        targetUid: String,
+        txId: String,
+        beansToDeduct: Int,
+        reason: String
+    ) {
+        val acc = currentAccount.value ?: return
+        val cfg = roomTaskConfig.value
+        if (isGuestAccount(acc)) {
+            val curList = _guestRoomTaskCycles.value[roomId].orEmpty()
+            val targetCycle = curList.firstOrNull { it.dateKey == dateKey } ?: return
+            val targetContrib = _guestRoomTaskContributors.value[roomId].orEmpty().firstOrNull { it.uid == targetUid }
+            val (nextCycle, nextContrib) = RoomDailyTaskEngine.reverseGiftContribution(
+                cycle = targetCycle,
+                contributor = targetContrib,
+                beansToDeduct = beansToDeduct,
+                milestones = cfg.milestones,
+                pointsPerBean = cfg.pointsPerBean
+            )
+            _guestRoomTaskCycles.update { map ->
+                map + (roomId to (listOf(nextCycle) + curList.filterNot { it.dateKey == dateKey }))
+            }
+            if (nextContrib != null) {
+                _guestRoomTaskContributors.update { map ->
+                    map + (roomId to (_guestRoomTaskContributors.value[roomId].orEmpty().filterNot { it.uid == targetUid } + nextContrib))
+                }
+            }
+            showBanner("Reversed $beansToDeduct Beans contribution (Debug Guest).", isError = false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            roomDailyTaskRepo.adminReverseGiftContribution(roomId, dateKey, targetUid, txId, beansToDeduct, reason, cfg, acc)
+                .onSuccess { showBanner("Reversed $beansToDeduct Beans & logged audit event.", isError = false) }
+                .onFailure { showBanner(it.message ?: "Reversal failed.", isError = true) }
+            _isBusy.value = false
         }
     }
 

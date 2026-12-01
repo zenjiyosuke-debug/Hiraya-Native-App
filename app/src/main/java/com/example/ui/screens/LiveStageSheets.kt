@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,12 +38,14 @@ import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Cameraswitch
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
@@ -55,6 +61,8 @@ import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -100,37 +108,58 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.core.TimeUtils
+import com.example.data.domain.RoomDailyTaskEngine
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomSeat
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveSeatRequest
+import com.example.data.model.MysteryPackRevealResult
+import com.example.data.model.RoomDailyTaskClaim
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomDailyTaskContributor
+import com.example.data.model.RoomDailyTaskCycle
 import com.example.data.model.RoomDailyTaskDoc
+import com.example.data.model.RoomRegularTaskDef
+import com.example.data.model.RoomTaskMilestoneConfig
+import com.example.data.model.RoomTaskRarity
+import com.example.data.model.RoomTaskRewardHistoryEntry
+import com.example.data.model.RoomTaskRewardTypes
+import com.example.data.model.UserAccount
 import com.example.data.repository.YouTubeSearchResult
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.NeonBorderCard
 import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
+import com.example.ui.theme.HirayaCardDark
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
+import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
+import com.example.ui.theme.HirayaTextPrimary
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletBright
+import com.example.ui.theme.HirayaVioletMid
 import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.cos
@@ -1012,24 +1041,25 @@ internal fun LiveDailyTasksSheet(
     otherLiveRooms: List<LiveRoom> = emptyList(),
     isHost: Boolean = false,
     isSeatedGuest: Boolean = false,
+    account: UserAccount? = null,
+    taskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
+    taskCycle: RoomDailyTaskCycle? = null,
+    historicalCycles: List<RoomDailyTaskCycle> = emptyList(),
+    contributors: List<RoomDailyTaskContributor> = emptyList(),
+    userClaims: List<RoomDailyTaskClaim> = emptyList(),
+    rewardHistory: List<RoomTaskRewardHistoryEntry> = emptyList(),
     onOpenGift: () -> Unit = {},
     onJoinSeat: () -> Unit = {},
     onNavigateToRoom: (LiveRoom) -> Unit = {},
+    onClaimContributorMilestone: (RoomDailyTaskCycle, RoomTaskMilestoneConfig) -> Unit = { _, _ -> },
+    onClaimOwnerBonus: (RoomDailyTaskCycle, RoomTaskMilestoneConfig) -> Unit = { _, _ -> },
+    onClaimRegularTask: (RoomDailyTaskCycle, RoomRegularTaskDef, Int) -> Unit = { _, _, _ -> },
+    onLoadMoreContributors: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) }
-    var selectedWeekday by remember { mutableIntStateOf(currentManilaWeekdayIndex()) }
     var showRulesNote by remember { mutableStateOf(false) }
-
-    val metrics = remember(room.id, dailyTask, giftTransactions, seatsCount) {
-        computeLiveDailyTaskMetrics(
-            room = room,
-            dailyTask = dailyTask,
-            giftTransactions = giftTransactions,
-            seatedGuestCount = seatsCount
-        )
-    }
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -1038,10 +1068,78 @@ internal fun LiveDailyTasksSheet(
             nowMs = System.currentTimeMillis()
         }
     }
-    val remainingResetMs = remember(nowMs) {
-        val nextMidnight = TimeUtils.getDailyMissionStartMs(nowMs) + 86_400_000L
-        (nextMidnight - nowMs).coerceAtLeast(0L)
+
+    val cycleWindow = remember(
+        nowMs / 1000L,
+        taskConfig.timezoneId,
+        taskConfig.resetHour,
+        taskConfig.resetMinute,
+        taskConfig.claimWindowHours
+    ) {
+        RoomDailyTaskEngine.computeCycleWindow(
+            nowMs = nowMs,
+            timezoneId = taskConfig.timezoneId,
+            resetHour = taskConfig.resetHour,
+            resetMinute = taskConfig.resetMinute,
+            claimWindowHours = taskConfig.claimWindowHours
+        )
     }
+
+    val effectiveCycle = remember(taskCycle, room, dailyTask, cycleWindow, taskConfig) {
+        taskCycle ?: RoomDailyTaskEngine.newEmptyCycle(
+            roomId = room.id,
+            hostUid = room.hostUid,
+            roomType = room.roomType,
+            window = cycleWindow,
+            isDisabledByPunishment = room.isRestricted,
+            punishmentReason = if (room.isRestricted) "Room restricted by moderation." else ""
+        ).let { base ->
+            val legacyBeans = dailyTask?.beansReceived ?: 0
+            val legacyGivers = dailyTask?.uniqueGiversCount ?: 0
+            val legacyGuests = dailyTask?.uniqueGuestsCount ?: 0
+            val totalPts = legacyBeans * taskConfig.pointsPerBean +
+                legacyGivers * taskConfig.giverPointPerUniqueUid +
+                legacyGuests * taskConfig.micPointPerUniqueUid
+            base.copy(
+                beansReceived = legacyBeans,
+                beansPoints = legacyBeans * taskConfig.pointsPerBean,
+                uniqueGiversCount = legacyGivers,
+                giverPoints = legacyGivers * taskConfig.giverPointPerUniqueUid,
+                uniqueGuestsCount = legacyGuests,
+                micPoints = legacyGuests * taskConfig.micPointPerUniqueUid,
+                totalPoints = totalPts,
+                currentLevel = taskConfig.milestones.count { totalPts >= it.threshold }
+            )
+        }
+    }
+
+    val currentUid = account?.uid.orEmpty()
+    val claimedIds = remember(userClaims) { userClaims.map { it.id }.toSet() }
+
+    val metrics = remember(room.id, dailyTask, giftTransactions, seatsCount, effectiveCycle, taskConfig, currentUid, claimedIds) {
+        computeLiveDailyTaskMetrics(
+            room = room,
+            dailyTask = dailyTask,
+            giftTransactions = giftTransactions,
+            seatedGuestCount = seatsCount,
+            taskCycle = effectiveCycle,
+            taskConfig = taskConfig,
+            currentUid = currentUid,
+            claimedIds = claimedIds
+        )
+    }
+
+    val sortedMilestones = remember(taskConfig.milestones) {
+        taskConfig.milestones.sortedBy { it.level }
+    }
+    val nextMilestone = remember(effectiveCycle.totalPoints, taskConfig.milestones) {
+        RoomDailyTaskEngine.nextMilestone(effectiveCycle, taskConfig)
+    }
+    val progressFraction by animateFloatAsState(
+        targetValue = RoomDailyTaskEngine.progressFractionToNext(effectiveCycle, taskConfig),
+        animationSpec = tween(durationMillis = 420),
+        label = "room_task_progress"
+    )
 
     val rankedHeatRooms = remember(room, otherLiveRooms) {
         (listOf(room) + otherLiveRooms)
@@ -1052,24 +1150,29 @@ internal fun LiveDailyTasksSheet(
         (rankedHeatRooms.indexOfFirst { it.id == room.id } + 1).coerceAtLeast(1)
     }
 
+    val myContribution = remember(contributors, currentUid) {
+        contributors.firstOrNull { it.uid == currentUid }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White,
+        containerColor = HirayaObsidian,
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(
+                    Brush.verticalGradient(listOf(HirayaVoid, HirayaObsidian))
+                )
         ) {
-            // Top Sheet Navigation Bar matching Screenshot 1 & 2:
-            // Showdown | Daily Task | Real-time Heat List [equalizer] + Close X
+            // Top Sheet Navigation Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.White)
+                    .background(HirayaObsidian)
                     .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1090,6 +1193,7 @@ internal fun LiveDailyTasksSheet(
                                     selectedTab = idx
                                     showRulesNote = false
                                 }
+                                .padding(vertical = 4.dp)
                                 .testTag("live_tasks_tab_$idx")
                         ) {
                             Row(
@@ -1100,10 +1204,18 @@ internal fun LiveDailyTasksSheet(
                                     text = label,
                                     fontSize = 14.5.sp,
                                     fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (active) Color(0xFF111827) else Color(0xFF6B7280),
+                                    color = if (active) HirayaGold else HirayaTextSecondary,
                                     maxLines = 1,
                                     softWrap = false
                                 )
+                                if (idx == 1 && metrics.hasUnclaimedReward) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(HirayaMagenta)
+                                    )
+                                }
                                 if (idx == 2 && active) {
                                     HeatEqualizerBarsIcon(modifier = Modifier.size(width = 13.dp, height = 13.dp))
                                 }
@@ -1111,10 +1223,10 @@ internal fun LiveDailyTasksSheet(
                             Spacer(Modifier.height(5.dp))
                             Box(
                                 modifier = Modifier
-                                    .width(16.dp)
+                                    .width(22.dp)
                                     .height(2.5.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) Color(0xFF111827) else Color.Transparent)
+                                    .background(if (active) HirayaGold else Color.Transparent)
                             )
                         }
                     }
@@ -1122,17 +1234,18 @@ internal fun LiveDailyTasksSheet(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .testTag("live_tasks_close_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close",
-                        tint = Color(0xFF111827),
+                        tint = HirayaTextPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
+            HorizontalDivider(color = HirayaBorder, thickness = 1.dp)
 
             when (selectedTab) {
                 // TAB 0: Showdown
@@ -1140,43 +1253,57 @@ internal fun LiveDailyTasksSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xFFF59E0B), Color(0xFFFBBF24), Color(0xFFFEF3C7))
-                                )
-                            )
+                            .heightIn(max = 560.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Surface(
+                            color = HirayaSurface,
+                            shape = RoundedCornerShape(18.dp),
+                            border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                HirayaViolet.copy(alpha = 0.35f),
+                                                HirayaObsidian,
+                                                HirayaGold.copy(alpha = 0.16f)
+                                            )
+                                        )
+                                    )
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = room.activeEventTitle.ifBlank { "Micro Seat Showdown" },
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = "Earn live heat and seat bonuses to unlock room badges!",
-                                    fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.92f)
-                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = room.activeEventTitle.ifBlank { "Room Contribution Showdown" },
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = HirayaTextPrimary
+                                    )
+                                    Text(
+                                        text = "Send gifts and join active mic seats to unlock room milestone rewards and Mystery Gift Packs.",
+                                        fontSize = 12.sp,
+                                        color = HirayaTextSecondary
+                                    )
+                                }
+                                DailyTaskHexEmblem(modifier = Modifier.size(56.dp))
                             }
-                            DailyTaskHexEmblem(modifier = Modifier.size(60.dp))
                         }
 
                         Surface(
-                            color = Color.White,
+                            color = HirayaSurface,
                             shape = RoundedCornerShape(16.dp),
-                            shadowElevation = 2.dp,
+                            border = BorderStroke(1.dp, HirayaBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1203,20 +1330,20 @@ internal fun LiveDailyTasksSheet(
                                                 text = room.hostName,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF111827)
+                                                color = HirayaTextPrimary
                                             )
                                             Text(
-                                                text = "Room Rank #$currentRoomHeatRank",
+                                                text = "Room Rank #$currentRoomHeatRank · ${room.typeEnum.label}",
                                                 fontSize = 11.5.sp,
-                                                color = Color(0xFFD97706),
+                                                color = HirayaGold,
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
                                     Surface(
-                                        color = Color(0xFFFFF7ED),
+                                        color = HirayaInnerPanel,
                                         shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFFED7AA))
+                                        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f))
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1228,7 +1355,7 @@ internal fun LiveDailyTasksSheet(
                                                 text = formatCompactLiveCount(room.heatScore),
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFFEA580C)
+                                                color = HirayaGold
                                             )
                                         }
                                     }
@@ -1238,9 +1365,9 @@ internal fun LiveDailyTasksSheet(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    TaskMetricMini("Room Beans", formatCompactLiveCount(room.diamondScore), Modifier.weight(1f))
-                                    TaskMetricMini("Seated Guests", "$seatsCount/${room.maxSeats.coerceAtLeast(1)}", Modifier.weight(1f))
-                                    TaskMetricMini("Task Star", "Lv.${metrics.starLevel}", Modifier.weight(1f))
+                                    TaskMetricMini("Daily Points", formatCompactLiveCount(effectiveCycle.totalPoints), Modifier.weight(1f))
+                                    TaskMetricMini("Beans", formatCompactLiveCount(effectiveCycle.beansReceived), Modifier.weight(1f))
+                                    TaskMetricMini("Task Level", "Lv.${effectiveCycle.currentLevel}", Modifier.weight(1f))
                                 }
 
                                 Row(
@@ -1250,12 +1377,12 @@ internal fun LiveDailyTasksSheet(
                                     OutlinedButton(
                                         onClick = { selectedTab = 1 },
                                         shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                                        border = BorderStroke(1.dp, HirayaCyan),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
                                             text = "Daily Missions",
-                                            color = Color(0xFFB45309),
+                                            color = HirayaCyan,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.5.sp
                                         )
@@ -1263,7 +1390,7 @@ internal fun LiveDailyTasksSheet(
                                     Button(
                                         onClick = { selectedTab = 2 },
                                         shape = RoundedCornerShape(999.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = HirayaViolet),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
@@ -1280,261 +1407,700 @@ internal fun LiveDailyTasksSheet(
                     }
                 }
 
-                // TAB 1: Daily Task (Matches Screenshot 1)
+                // TAB 1: Production Room Daily Tasks & Contribution Rewards
                 1 -> {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color(0xFFF59E0B),
-                                        Color(0xFFFBBF24),
-                                        Color(0xFFFDE68A),
-                                        Color(0xFFFEF3C7)
-                                    )
-                                )
-                            )
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .heightIn(min = 380.dp, max = 620.dp)
+                            .padding(horizontal = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Top Orange Hero Row
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 4.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Complete missions to get\nroom rewards!",
-                                    fontSize = 18.sp,
-                                    lineHeight = 23.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                DailyTaskHexEmblem(modifier = Modifier.size(68.dp))
+                        item { Spacer(Modifier.height(4.dp)) }
+
+                        // Punishment / Restriction Warning Banner
+                        if (effectiveCycle.isDisabledByPunishment || room.isRestricted) {
+                            item {
+                                Surface(
+                                    color = HirayaCrimson.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.7f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("room_task_punishment_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Warning,
+                                            contentDescription = "Restricted",
+                                            tint = HirayaCrimson,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Room Daily Tasks Disabled",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color.White
+                                            )
+                                            Text(
+                                                text = effectiveCycle.punishmentReason.ifBlank {
+                                                    "This room cycle is restricted due to moderation or policy violation."
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = HirayaTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
                             }
-                            Surface(
-                                color = Color.White.copy(alpha = 0.25f),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(20.dp)
-                                    .clickable { showRulesNote = !showRulesNote }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "?",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
+                        } else if (!RoomDailyTaskEngine.isRoomEligible(room, taskConfig)) {
+                            item {
+                                Surface(
+                                    color = HirayaSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Info, contentDescription = "Info", tint = HirayaCyan)
+                                        Text(
+                                            text = if (!taskConfig.isEnabled) "Room Daily Tasks are currently paused by platform admin."
+                                            else "Room Daily Tasks are not enabled for room type '${room.roomType}'.",
+                                            fontSize = 12.sp,
+                                            color = HirayaTextSecondary
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (showRulesNote) {
+                        // Hero Progress Card
+                        item {
                             Surface(
-                                color = Color.White.copy(alpha = 0.94f),
-                                shape = RoundedCornerShape(10.dp),
+                                color = HirayaSurface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = BorderStroke(1.dp, HirayaVioletBright.copy(alpha = 0.55f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = "Complete Beans (50), Gift-givers (3), and Guest seat (20) targets each day before midnight to level up Stars 1–5 and unlock weekly room rewards.",
-                                    fontSize = 11.5.sp,
-                                    color = Color(0xFF78350F),
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
-
-                        // White Mission Card
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(16.dp),
-                            shadowElevation = 3.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
-                            ) {
-                                // 1..5 Star Milestone Stepper + Treasure Chest
-                                DailyTaskStarStepper(
-                                    currentStarLevel = metrics.starLevel,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                // Task 1: Receiving Beans
-                                DailyTaskMissionRow(
-                                    title = "Receiving Beans",
-                                    current = metrics.beansReceived,
-                                    target = 50,
-                                    actionLabel = null,
-                                    actionEnabled = false,
-                                    onAction = {}
-                                )
-
-                                // Task 2: Number of gift-givers
-                                DailyTaskMissionRow(
-                                    title = "Number of gift-givers",
-                                    current = metrics.uniqueGivers,
-                                    target = 3,
-                                    actionLabel = if (metrics.uniqueGivers >= 3) "Done" else "Send",
-                                    actionEnabled = metrics.uniqueGivers < 3,
-                                    onAction = onOpenGift
-                                )
-
-                                // Task 3: Number of guest
-                                DailyTaskMissionRow(
-                                    title = "Number of guest",
-                                    current = metrics.seatedGuests,
-                                    target = 20,
-                                    actionLabel = when {
-                                        isHost || isSeatedGuest -> "Joined"
-                                        else -> "Join"
-                                    },
-                                    actionEnabled = !isHost && !isSeatedGuest,
-                                    onAction = onJoinSeat
-                                )
-
-                                // Countdown Footer
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    modifier = Modifier.padding(top = 2.dp)
-                                ) {
-                                    Text(
-                                        text = "Points cleared daily:",
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF6B7280)
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Rounded.Schedule,
-                                        contentDescription = null,
-                                        tint = Color(0xFF6B7280),
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = formatDailyCountdown(remainingResetMs),
-                                        fontSize = 11.5.sp,
-                                        fontFamily = JetBrainsMonoFamily,
-                                        color = Color(0xFF4B5563),
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-
-                        // Bottom Card: Task completion reward / Room Rewards
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(16.dp),
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(
                                             Brush.verticalGradient(
-                                                listOf(Color(0xFFFFFBEB), Color(0xFFFFFFFF))
+                                                listOf(
+                                                    HirayaViolet.copy(alpha = 0.28f),
+                                                    HirayaCardDark
+                                                )
                                             )
                                         )
-                                        .padding(vertical = 10.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "Task completion reward",
-                                        fontSize = 14.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF9A3412)
-                                    )
-                                }
-
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                        .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Text(
-                                        text = "Room Rewards",
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF111827)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Surface(
+                                                    color = HirayaGold.copy(alpha = 0.18f),
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.7f))
+                                                ) {
+                                                    Text(
+                                                        text = "Lv.${effectiveCycle.currentLevel}",
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = HirayaGold,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Room Contribution Points",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = HirayaTextSecondary
+                                                )
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = formatTaskNumber(effectiveCycle.totalPoints),
+                                                fontSize = 28.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = HirayaTextPrimary,
+                                                modifier = Modifier.testTag("room_task_total_points")
+                                            )
+                                            Text(
+                                                text = if (nextMilestone != null) {
+                                                    val needed = (nextMilestone.threshold - effectiveCycle.totalPoints).coerceAtLeast(0)
+                                                    "Next: Lv.${nextMilestone.level} (${formatTaskNumber(nextMilestone.threshold)} pts · ${formatTaskNumber(needed)} to go)"
+                                                } else {
+                                                    "All ${sortedMilestones.size} daily milestones unlocked!"
+                                                },
+                                                fontSize = 11.5.sp,
+                                                color = HirayaCyan,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            IconButton(
+                                                onClick = { showRulesNote = !showRulesNote },
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .testTag("room_task_rules_toggle")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Info,
+                                                    contentDescription = "Task rules",
+                                                    tint = HirayaTextSecondary
+                                                )
+                                            }
+                                            DailyTaskHexEmblem(modifier = Modifier.size(48.dp))
+                                        }
+                                    }
+
+                                    LinearProgressIndicator(
+                                        progress = { progressFraction },
+                                        color = HirayaGold,
+                                        trackColor = HirayaInnerPanel,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(9.dp)
+                                            .clip(RoundedCornerShape(999.dp))
                                     )
 
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        WEEKLY_ROOM_REWARD_DAYS.forEachIndexed { idx, day ->
-                                            val active = selectedWeekday == idx
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Schedule,
+                                                contentDescription = "Daily reset countdown",
+                                                tint = HirayaGoldLight,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Resets in ${formatDailyCountdown(cycleWindow.countdownMs)} (${taskConfig.timezoneId})",
+                                                fontSize = 11.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = HirayaTextSecondary
+                                            )
+                                        }
+                                        if (myContribution != null) {
+                                            Text(
+                                                text = "You: +${formatTaskNumber(myContribution.totalPoints)} pts",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HirayaEmerald
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(visible = showRulesNote) {
+                                        Surface(
+                                            color = HirayaInnerPanel,
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, HirayaBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier.clickable { selectedWeekday = idx }
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
-                                                    text = day,
-                                                    fontSize = 12.5.sp,
-                                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (active) Color(0xFF111827) else Color(0xFF6B7280)
+                                                    text = "Contribution Formulas & Rules",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = HirayaGold
                                                 )
-                                                Spacer(Modifier.height(4.dp))
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(44.dp)
-                                                        .height(2.dp)
-                                                        .background(if (active) Color(0xFF111827) else Color.Transparent)
+                                                Text(
+                                                    text = "• Completed Gift Beans: ${taskConfig.pointsPerBean} pt per Bean (failed/canceled/reversed excluded).\n" +
+                                                        "• Mic Participation: +${taskConfig.micPointPerUniqueUid} pt per unique UID (${if (taskConfig.excludeHostFromMic) "host excluded" else "host included"}).\n" +
+                                                        "• Unique Gift Givers: +${taskConfig.giverPointPerUniqueUid} pt per unique UID once per daily cycle.\n" +
+                                                        "• Eligibility: Contributors active before milestone unlock (policy: ${taskConfig.postThresholdWindowPolicy}). Past-cycle rewards remain claimable for ${taskConfig.claimWindowHours}h.",
+                                                    fontSize = 11.sp,
+                                                    color = HirayaTextSecondary,
+                                                    lineHeight = 15.sp
                                                 )
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
 
-                                    val rewardsForDay = remember(selectedWeekday) {
-                                        when (selectedWeekday) {
-                                            0 -> "Audio Live Circle\n5min" to "Sparkle Mic Ring\n10min"
-                                            1 -> "Audio Live Circle\n5min" to "Avatar Frame of multi-guest 5min"
-                                            2 -> "Golden Seat Aura\n10min" to "VIP Entry Banner\n5min"
-                                            3 -> "Neon Stage Tag\n10min" to "Audio Live Circle\n10min"
-                                            4 -> "Showdown Boost\n15min" to "Avatar Frame of multi-guest 10min"
-                                            5 -> "Weekend Crown\n15min" to "Golden Heat Flare\n15min"
-                                            else -> "Sunday Treasure\n20min" to "Royal Room Frame\n15min"
+                        // Milestone Level Stepper (LV 1 -> LV 6)
+                        item {
+                            Surface(
+                                color = HirayaSurface,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, HirayaBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Milestone Progression",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HirayaTextPrimary
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        sortedMilestones.forEachIndexed { idx, m ->
+                                            val snap = effectiveCycle.milestoneStates[m.level.toString()]
+                                            val completed = snap?.completed == true || effectiveCycle.totalPoints >= m.threshold
+                                            val contribClaimed = RoomDailyTaskEngine.contributorClaimId(m.level, currentUid) in claimedIds
+                                            val ownerClaimed = isHost && (snap?.ownerClaimed == true || RoomDailyTaskEngine.ownerClaimId(m.level, currentUid) in claimedIds)
+                                            val isClaimable = completed && !effectiveCycle.isDisabledByPunishment && (
+                                                (currentUid in snap?.eligibleContributorUids.orEmpty() && !contribClaimed) ||
+                                                    (isHost && !ownerClaimed)
+                                                )
+                                            val isActiveNext = nextMilestone?.level == m.level
+
+                                            val pillBorder = when {
+                                                isClaimable -> HirayaMagenta
+                                                completed -> HirayaEmerald
+                                                isActiveNext -> HirayaCyan
+                                                else -> HirayaBorder
+                                            }
+                                            val pillBg = when {
+                                                isClaimable -> HirayaMagenta.copy(alpha = 0.18f)
+                                                completed -> HirayaEmerald.copy(alpha = 0.14f)
+                                                isActiveNext -> HirayaCyan.copy(alpha = 0.12f)
+                                                else -> HirayaInnerPanel
+                                            }
+                                            Surface(
+                                                color = pillBg,
+                                                shape = RoundedCornerShape(12.dp),
+                                                border = BorderStroke(1.2.dp, pillBorder)
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = "LV.${m.level}",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (completed) HirayaGold else HirayaTextPrimary
+                                                    )
+                                                    Text(
+                                                        text = formatCompactLiveCount(m.threshold),
+                                                        fontSize = 10.sp,
+                                                        fontFamily = JetBrainsMonoFamily,
+                                                        color = HirayaTextSecondary
+                                                    )
+                                                    Text(
+                                                        text = when {
+                                                            isClaimable -> "Claim!"
+                                                            completed -> "Done"
+                                                            isActiveNext -> "Active"
+                                                            else -> "Locked"
+                                                        },
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = pillBorder
+                                                    )
+                                                }
+                                            }
+                                            if (idx < sortedMilestones.lastIndex) {
+                                                Text("→", color = HirayaTextMuted, fontSize = 12.sp)
+                                            }
                                         }
                                     }
+                                }
+                            }
+                        }
 
+                        // 3 Contribution Categories
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ContributionCategoryTile(
+                                    title = "Beans",
+                                    points = effectiveCycle.beansPoints,
+                                    subtitle = "${formatCompactLiveCount(effectiveCycle.beansReceived)} Beans (1:1)",
+                                    accent = HirayaGold,
+                                    actionLabel = "Gift",
+                                    onAction = onOpenGift,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ContributionCategoryTile(
+                                    title = "Mic Guests",
+                                    points = effectiveCycle.micPoints,
+                                    subtitle = "${effectiveCycle.uniqueGuestsCount} unique UIDs",
+                                    accent = HirayaCyan,
+                                    actionLabel = if (isHost || isSeatedGuest) "On Mic" else "Join",
+                                    actionEnabled = !isHost && !isSeatedGuest,
+                                    onAction = onJoinSeat,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ContributionCategoryTile(
+                                    title = "Givers",
+                                    points = effectiveCycle.giverPoints,
+                                    subtitle = "${effectiveCycle.uniqueGiversCount} unique UIDs",
+                                    accent = HirayaMagenta,
+                                    actionLabel = "Send",
+                                    onAction = onOpenGift,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // Room Owner Special Bonus Header (visible to Host)
+                        if (isHost) {
+                            item {
+                                val unlockedHostCount = sortedMilestones.count { m ->
+                                    effectiveCycle.milestoneStates[m.level.toString()]?.completed == true
+                                }
+                                val claimedHostCount = sortedMilestones.count { m ->
+                                    val snap = effectiveCycle.milestoneStates[m.level.toString()]
+                                    snap?.ownerClaimed == true || RoomDailyTaskEngine.ownerClaimId(m.level, currentUid) in claimedIds
+                                }
+                                Surface(
+                                    color = HirayaGold.copy(alpha = 0.12f),
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        RoomRewardPreviewTile(
-                                            label = rewardsForDay.first,
-                                            accent = Color(0xFFF59E0B),
-                                            modifier = Modifier.weight(1f)
+                                        Icon(
+                                            imageVector = Icons.Rounded.WorkspacePremium,
+                                            contentDescription = "Host Owner Bonus",
+                                            tint = HirayaGold,
+                                            modifier = Modifier.size(24.dp)
                                         )
-                                        RoomRewardPreviewTile(
-                                            label = rewardsForDay.second,
-                                            accent = Color(0xFF14B8A6),
-                                            modifier = Modifier.weight(1f)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Room Owner Special Rewards",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = HirayaGold
+                                            )
+                                            Text(
+                                                text = "Host bonuses unlocked: $unlockedHostCount/${sortedMilestones.size} · Claimed: $claimedHostCount",
+                                                fontSize = 11.sp,
+                                                color = HirayaTextSecondary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Milestone Rewards Cards (Lv.1-6)
+                        item {
+                            Text(
+                                text = "Milestone Rewards & Mystery Gift Packs",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HirayaTextPrimary
+                            )
+                        }
+
+                        items(sortedMilestones, key = { "ms_${it.level}" }) { milestone ->
+                            val snap = effectiveCycle.milestoneStates[milestone.level.toString()]
+                            val isCompleted = snap?.completed == true || effectiveCycle.totalPoints >= milestone.threshold
+                            val contribClaimId = RoomDailyTaskEngine.contributorClaimId(milestone.level, currentUid)
+                            val contribClaimed = contribClaimId in claimedIds
+                            val isEligibleContributor = currentUid.isNotBlank() &&
+                                currentUid in snap?.eligibleContributorUids.orEmpty()
+                            val canClaimContrib = isCompleted &&
+                                !effectiveCycle.isDisabledByPunishment &&
+                                effectiveCycle.isClaimWindowOpen(nowMs) &&
+                                isEligibleContributor &&
+                                !contribClaimed
+
+                            val ownerClaimId = RoomDailyTaskEngine.ownerClaimId(milestone.level, currentUid)
+                            val ownerClaimed = snap?.ownerClaimed == true || ownerClaimId in claimedIds
+                            val canClaimOwner = isHost &&
+                                isCompleted &&
+                                !effectiveCycle.isDisabledByPunishment &&
+                                effectiveCycle.isClaimWindowOpen(nowMs) &&
+                                !ownerClaimed
+
+                            MilestoneRewardCard(
+                                milestone = milestone,
+                                completed = isCompleted,
+                                completedAtMs = snap?.completedAtMs ?: 0L,
+                                isHost = isHost,
+                                isEligibleContributor = isEligibleContributor,
+                                contributorClaimed = contribClaimed,
+                                canClaimContributor = canClaimContrib,
+                                ownerClaimed = ownerClaimed,
+                                canClaimOwner = canClaimOwner,
+                                disabledByPunishment = effectiveCycle.isDisabledByPunishment,
+                                onClaimContributor = { onClaimContributorMilestone(effectiveCycle, milestone) },
+                                onClaimOwner = { onClaimOwnerBonus(effectiveCycle, milestone) }
+                            )
+                        }
+
+                        // Regular & Recurring Daily Tasks
+                        val activeRegularTasks = taskConfig.regularTasks.filter { it.isEnabled }
+                        if (activeRegularTasks.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "Regular & Recurring Tasks",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = HirayaTextPrimary,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            items(activeRegularTasks, key = { "reg_${it.id}" }) { regTask ->
+                                val myContribPts = myContribution?.totalPoints ?: 0
+                                val (claimCheck, nextOcc) = RoomDailyTaskEngine.validateRegularTaskClaim(
+                                    cycle = effectiveCycle,
+                                    task = regTask,
+                                    uid = currentUid,
+                                    contributorPoints = myContribPts,
+                                    alreadyClaimedIds = claimedIds,
+                                    nowMs = nowMs
+                                )
+                                RegularTaskCard(
+                                    task = regTask,
+                                    progress = effectiveCycle.regularTaskProgress[regTask.id] ?: 0,
+                                    completions = effectiveCycle.regularTaskCompletions[regTask.id] ?: 0,
+                                    canClaim = claimCheck.allowed,
+                                    statusText = if (claimCheck.allowed) "Claim #$nextOcc" else claimCheck.reason,
+                                    onClaim = { onClaimRegularTask(effectiveCycle, regTask, nextOcc) }
+                                )
+                            }
+                        }
+
+                        // Offline / Unclaimed Past Cycles (within claimWindowHours)
+                        val pastClaimableCycles = historicalCycles.filter { past ->
+                            !past.isDisabledByPunishment && past.isClaimWindowOpen(nowMs) &&
+                                sortedMilestones.any { m ->
+                                    val snap = past.milestoneStates[m.level.toString()]
+                                    snap != null && snap.completed && (
+                                        currentUid in snap.eligibleContributorUids ||
+                                            (currentUid == past.hostUid && !snap.ownerClaimed)
+                                        )
+                                }
+                        }
+                        if (pastClaimableCycles.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "Unclaimed Past Daily Cycles (Offline Claim)",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = HirayaCyan,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            items(pastClaimableCycles, key = { "past_${it.dateKey}" }) { pastCycle ->
+                                Surface(
+                                    color = HirayaSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.5f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Cycle ${pastCycle.dateKey} · Lv.${pastCycle.currentLevel}",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HirayaTextPrimary
+                                            )
+                                            Text(
+                                                text = "${formatTaskNumber(pastCycle.totalPoints)} pts",
+                                                fontSize = 11.5.sp,
+                                                fontFamily = JetBrainsMonoFamily,
+                                                color = HirayaGold
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            sortedMilestones.forEach { m ->
+                                                val snap = pastCycle.milestoneStates[m.level.toString()]
+                                                if (snap?.completed == true && currentUid in snap.eligibleContributorUids) {
+                                                    OutlinedButton(
+                                                        onClick = { onClaimContributorMilestone(pastCycle, m) },
+                                                        border = BorderStroke(1.dp, HirayaGold),
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    ) {
+                                                        Text("Claim Lv.${m.level}", fontSize = 11.sp, color = HirayaGold)
+                                                    }
+                                                }
+                                                if (snap?.completed == true && isHost && !snap.ownerClaimed) {
+                                                    Button(
+                                                        onClick = { onClaimOwnerBonus(pastCycle, m) },
+                                                        colors = ButtonDefaults.buttonColors(containerColor = HirayaViolet),
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    ) {
+                                                        Text("Host Lv.${m.level}", fontSize = 11.sp, color = Color.White)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Contributor Leaderboard (Paginated)
+                        item {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Room Contributors (${contributors.size})",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = HirayaTextPrimary
+                                )
+                                Text(
+                                    text = "By Points",
+                                    fontSize = 11.sp,
+                                    color = HirayaTextMuted
+                                )
+                            }
+                        }
+
+                        if (contributors.isEmpty()) {
+                            item {
+                                Surface(
+                                    color = HirayaSurface,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "No contributions recorded in this daily cycle yet. Send a gift or join the mic to earn the first points!",
+                                        fontSize = 12.sp,
+                                        color = HirayaTextSecondary,
+                                        modifier = Modifier.padding(14.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(contributors.size, key = { idx -> "contrib_${contributors[idx].uid}" }) { idx ->
+                                val c = contributors[idx]
+                                ContributorRowCard(rank = idx + 1, contributor = c)
+                            }
+                            if (contributors.size >= 25) {
+                                item {
+                                    OutlinedButton(
+                                        onClick = onLoadMoreContributors,
+                                        border = BorderStroke(1.dp, HirayaVioletMid),
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("load_more_contributors_button")
+                                    ) {
+                                        Text(
+                                            text = "Load More Contributors",
+                                            color = HirayaVioletSoft,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
+
+                        // Recent Reward History Ledger
+                        val roomHist = rewardHistory.filter { it.roomId == room.id }.take(5)
+                        if (roomHist.isNotEmpty()) {
+                            item {
+                                Text(
+                                    text = "Your Recent Room Rewards",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = HirayaTextPrimary,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            items(roomHist, key = { "rhist_${it.id}" }) { entry ->
+                                Surface(
+                                    color = HirayaInnerPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${entry.rewardTitle} x${entry.quantity}",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = HirayaTextPrimary
+                                            )
+                                            Text(
+                                                text = "${entry.dateKey} · ${entry.rarity}",
+                                                fontSize = 10.5.sp,
+                                                color = HirayaTextMuted
+                                            )
+                                        }
+                                        Text(
+                                            text = entry.claimKind.replace("_", " ").uppercase(Locale.US),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = HirayaGold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        item { Spacer(Modifier.height(18.dp)) }
                     }
                 }
 
-                // TAB 2: Real-time Heat List (Matches Screenshot 2)
+                // TAB 2: Real-time Heat List
                 else -> {
                     val topThree = rankedHeatRooms.take(3)
                     val restRooms = rankedHeatRooms.drop(3)
@@ -1542,9 +2108,8 @@ internal fun LiveDailyTasksSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color.White)
+                            .background(HirayaObsidian)
                     ) {
-                        // Subtle "? Rules" top-right action
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1561,18 +2126,18 @@ internal fun LiveDailyTasksSheet(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    border = BorderStroke(1.dp, Color(0xFF9CA3AF)),
+                                    border = BorderStroke(1.dp, HirayaTextMuted),
                                     color = Color.Transparent,
                                     modifier = Modifier.size(14.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("?", fontSize = 9.sp, color = Color(0xFF6B7280), fontWeight = FontWeight.Bold)
+                                        Text("?", fontSize = 9.sp, color = HirayaTextSecondary, fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(
                                     text = "Rules",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFF6B7280),
+                                    color = HirayaTextSecondary,
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -1580,9 +2145,9 @@ internal fun LiveDailyTasksSheet(
 
                         if (showRulesNote) {
                             Surface(
-                                color = Color(0xFFFFF7ED),
+                                color = HirayaSurface,
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color(0xFFFED7AA)),
+                                border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -1590,7 +2155,7 @@ internal fun LiveDailyTasksSheet(
                                 Text(
                                     text = "Real-time Heat List ranks active live rooms by live heat, gifts, taps, and seated guest activity.",
                                     fontSize = 11.5.sp,
-                                    color = Color(0xFF9A3412),
+                                    color = HirayaGold,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -1603,7 +2168,6 @@ internal fun LiveDailyTasksSheet(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             item {
-                                // Top-3 Podium: #2 Left | #1 Center (Taller) | #3 Right
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1650,10 +2214,9 @@ internal fun LiveDailyTasksSheet(
                             }
                         }
 
-                        // Sticky Current Room Footer (matches bottom row `582 [avatar] Vane 🔥 9993`)
-                        HorizontalDivider(color = Color(0xFFF3F4F6), thickness = 1.dp)
+                        HorizontalDivider(color = HirayaBorder, thickness = 1.dp)
                         Surface(
-                            color = Color.White,
+                            color = HirayaSurface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1667,7 +2230,7 @@ internal fun LiveDailyTasksSheet(
                                     text = currentRoomHeatRank.toString(),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF6B7280),
+                                    color = HirayaGold,
                                     modifier = Modifier.width(28.dp),
                                     textAlign = TextAlign.Center
                                 )
@@ -1681,7 +2244,7 @@ internal fun LiveDailyTasksSheet(
                                     text = room.hostName,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF111827),
+                                    color = HirayaTextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -1695,7 +2258,7 @@ internal fun LiveDailyTasksSheet(
                                         text = room.heatScore.toString(),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF374151)
+                                        color = HirayaGold
                                     )
                                 }
                             }
@@ -1707,207 +2270,461 @@ internal fun LiveDailyTasksSheet(
     }
 }
 
-@Composable
-private fun DailyTaskStarStepper(
-    currentStarLevel: Int,
-    modifier: Modifier = Modifier
-) {
-    Box(
-        modifier = modifier.height(38.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        // Track bar connecting stars 1..5 to chest
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(Color(0xFFF3F4F6))
-        ) {
-            val fillFraction = ((currentStarLevel - 1).coerceIn(0, 4) / 5f).coerceIn(0.08f, 1f)
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(fillFraction)
-                    .background(
-                        Brush.horizontalGradient(listOf(Color(0xFFFDE047), Color(0xFFF59E0B)))
-                    )
-            )
-        }
+private fun formatTaskNumber(n: Int): String = String.format(Locale.US, "%,d", n)
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            for (step in 1..5) {
-                val isCurrent = step == currentStarLevel
-                val unlocked = step <= currentStarLevel
-                HeaderStarLevelBadge(
-                    level = step,
-                    unlocked = unlocked,
-                    modifier = Modifier.size(
-                        when {
-                            isCurrent -> 34.dp
-                            unlocked -> 26.dp
-                            else -> 24.dp
-                        }
-                    )
-                )
-            }
-            DailyTaskChestIcon(
-                unlocked = currentStarLevel >= 5,
-                modifier = Modifier.size(30.dp)
-            )
-        }
-    }
+private fun formatShortTime(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    return SimpleDateFormat("HH:mm", Locale.US).format(Date(tsMs))
 }
 
 @Composable
-private fun DailyTaskMissionRow(
+private fun ContributionCategoryTile(
     title: String,
-    current: Int,
-    target: Int,
-    actionLabel: String?,
-    actionEnabled: Boolean,
-    onAction: () -> Unit
-) {
-    val completed = current >= target
-    val progress = (current.toFloat() / target.toFloat()).coerceIn(0f, 1f)
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF78350F)
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFFF3F4F6))
-                ) {
-                    if (progress > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(progress)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(Color(0xFFEA580C), Color(0xFFF59E0B), Color(0xFFFBBF24))
-                                    )
-                                )
-                        )
-                    }
-                }
-                if (completed && actionLabel == null) {
-                    Box(
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFF59E0B)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Completed",
-                            tint = Color.White,
-                            modifier = Modifier.size(11.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = "$current/$target",
-                    fontSize = 11.5.sp,
-                    color = if (current > 0) Color(0xFF78350F) else Color(0xFF9CA3AF),
-                    fontWeight = if (completed) FontWeight.Bold else FontWeight.Medium
-                )
-            }
-        }
-
-        if (actionLabel != null) {
-            Box(
-                modifier = Modifier
-                    .width(74.dp)
-                    .height(30.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        if (actionEnabled) {
-                            Brush.horizontalGradient(listOf(Color(0xFFF59E0B), Color(0xFFEA580C)))
-                        } else {
-                            Brush.horizontalGradient(listOf(Color(0xFFF3F4F6), Color(0xFFF3F4F6)))
-                        }
-                    )
-                    .clickable(enabled = actionEnabled, onClick = onAction),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = actionLabel,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (actionEnabled) Color.White else Color(0xFF9CA3AF)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RoomRewardPreviewTile(
-    label: String,
+    points: Int,
+    subtitle: String,
     accent: Color,
+    actionLabel: String,
+    actionEnabled: Boolean = true,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color(0xFFF8FAFC),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(0.75.dp, Color(0xFFE5E7EB)),
+        color = HirayaSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = modifier
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f))
-                    .border(1.5.dp, accent.copy(alpha = 0.55f), CircleShape),
-                contentAlignment = Alignment.Center
+            Text(
+                text = title,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+            Text(
+                text = "+${formatCompactLiveCount(points)} pts",
+                fontSize = 14.5.sp,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                color = HirayaTextPrimary
+            )
+            Text(
+                text = subtitle,
+                fontSize = 10.sp,
+                color = HirayaTextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Surface(
+                onClick = onAction,
+                enabled = actionEnabled,
+                color = if (actionEnabled) accent.copy(alpha = 0.22f) else HirayaInnerPanel,
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, if (actionEnabled) accent else HirayaBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(16.dp)
+                Box(
+                    modifier = Modifier.padding(vertical = 5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (actionEnabled) Color.White else HirayaTextMuted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MilestoneRewardCard(
+    milestone: RoomTaskMilestoneConfig,
+    completed: Boolean,
+    completedAtMs: Long,
+    isHost: Boolean,
+    isEligibleContributor: Boolean,
+    contributorClaimed: Boolean,
+    canClaimContributor: Boolean,
+    ownerClaimed: Boolean,
+    canClaimOwner: Boolean,
+    disabledByPunishment: Boolean,
+    onClaimContributor: () -> Unit,
+    onClaimOwner: () -> Unit
+) {
+    val borderColor = when {
+        canClaimContributor || canClaimOwner -> HirayaMagenta
+        completed -> HirayaEmerald.copy(alpha = 0.65f)
+        else -> HirayaBorder
+    }
+    Surface(
+        color = HirayaSurface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (completed) HirayaGold.copy(alpha = 0.22f) else HirayaInnerPanel,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, if (completed) HirayaGold else HirayaBorder)
+                    ) {
+                        Text(
+                            text = "LV.${milestone.level}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (completed) HirayaGold else HirayaTextSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = milestone.title,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HirayaTextPrimary
+                        )
+                        Text(
+                            text = "${formatTaskNumber(milestone.threshold)} pts required" +
+                                if (completed && completedAtMs > 0L) " · Unlocked ${formatShortTime(completedAtMs)}" else "",
+                            fontSize = 10.5.sp,
+                            color = if (completed) HirayaEmerald else HirayaTextMuted
+                        )
+                    }
+                }
+                if (milestone.mysteryPackTier.isNotBlank()) {
+                    Surface(
+                        color = HirayaViolet.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, HirayaVioletBright.copy(alpha = 0.7f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CardGiftcard,
+                                contentDescription = "Mystery Pack",
+                                tint = HirayaGold,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = milestone.mysteryPackTier.replaceFirstChar { it.uppercase() },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HirayaGoldLight
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Contributor Reward Row
+            Surface(
+                color = HirayaInnerPanel,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, HirayaBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Contributor Reward: ${milestone.contributorRewardTitle}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HirayaTextPrimary
+                        )
+                        Text(
+                            text = when {
+                                disabledByPunishment -> "Blocked by restriction"
+                                contributorClaimed -> "Reward claimed"
+                                !completed -> "Reach ${formatTaskNumber(milestone.threshold)} pts"
+                                isEligibleContributor -> "Eligible contributor — Ready to claim!"
+                                else -> "Only contributors before unlock are eligible"
+                            },
+                            fontSize = 10.5.sp,
+                            color = when {
+                                canClaimContributor -> HirayaMagenta
+                                contributorClaimed -> HirayaEmerald
+                                else -> HirayaTextMuted
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = onClaimContributor,
+                        enabled = canClaimContributor,
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = HirayaGold,
+                            contentColor = HirayaVoid,
+                            disabledContainerColor = HirayaSurface,
+                            disabledContentColor = HirayaTextMuted
+                        ),
+                        modifier = Modifier.testTag("claim_milestone_lv_${milestone.level}")
+                    ) {
+                        Text(
+                            text = when {
+                                contributorClaimed -> "Claimed"
+                                canClaimContributor -> "Claim"
+                                !completed -> "Locked"
+                                else -> "Ineligible"
+                            },
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+            }
+
+            // Room Owner Special Bonus Row (shown to host)
+            if (isHost && milestone.ownerBonusTitle.isNotBlank()) {
+                Surface(
+                    color = HirayaGold.copy(alpha = 0.09f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.38f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Owner Bonus: ${milestone.ownerBonusTitle}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HirayaGold
+                            )
+                            Text(
+                                text = when {
+                                    ownerClaimed -> "Owner bonus claimed"
+                                    completed -> "Exclusive room owner bonus ready!"
+                                    else -> "Unlocks at Lv.${milestone.level}"
+                                },
+                                fontSize = 10.5.sp,
+                                color = HirayaTextSecondary
+                            )
+                        }
+                        Button(
+                            onClick = onClaimOwner,
+                            enabled = canClaimOwner,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = HirayaViolet,
+                                contentColor = Color.White,
+                                disabledContainerColor = HirayaSurface,
+                                disabledContentColor = HirayaTextMuted
+                            ),
+                            modifier = Modifier.testTag("claim_owner_lv_${milestone.level}")
+                        ) {
+                            Text(
+                                text = when {
+                                    ownerClaimed -> "Claimed"
+                                    canClaimOwner -> "Host Claim"
+                                    else -> "Locked"
+                                },
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RegularTaskCard(
+    task: RoomRegularTaskDef,
+    progress: Int,
+    completions: Int,
+    canClaim: Boolean,
+    statusText: String,
+    onClaim: () -> Unit
+) {
+    val target = task.targetCount.coerceAtLeast(1)
+    val frac = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+    Surface(
+        color = HirayaSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, if (canClaim) HirayaCyan else HirayaBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = task.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HirayaTextPrimary
+                    )
+                    if (task.frequency == "recurring") {
+                        Surface(
+                            color = HirayaCyan.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "$completions/${task.maxCompletions}",
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = HirayaCyan,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = task.description,
+                    fontSize = 11.sp,
+                    color = HirayaTextSecondary
+                )
+                LinearProgressIndicator(
+                    progress = { frac },
+                    color = HirayaCyan,
+                    trackColor = HirayaInnerPanel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+                Text(
+                    text = "${progress}/$target · Reward: ${task.rewardTitle}",
+                    fontSize = 10.5.sp,
+                    color = HirayaGold
+                )
+            }
+            Button(
+                onClick = onClaim,
+                enabled = canClaim,
+                shape = RoundedCornerShape(999.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = HirayaCyan,
+                    contentColor = HirayaVoid,
+                    disabledContainerColor = HirayaInnerPanel,
+                    disabledContentColor = HirayaTextMuted
+                ),
+                modifier = Modifier.testTag("claim_regular_task_${task.id}")
+            ) {
+                Text(
+                    text = if (canClaim) statusText else if (completions > 0) "Done" else "Locked",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContributorRowCard(
+    rank: Int,
+    contributor: RoomDailyTaskContributor
+) {
+    Surface(
+        color = HirayaSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (rank <= 3) HirayaGold.copy(alpha = 0.45f) else HirayaBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "#$rank",
+                fontSize = 12.5.sp,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                color = when (rank) {
+                    1 -> HirayaGold
+                    2 -> HirayaCyan
+                    3 -> HirayaMagenta
+                    else -> HirayaTextMuted
+                },
+                modifier = Modifier.width(28.dp)
+            )
+            HirayaAvatar(
+                imageUrl = contributor.avatarUrl,
+                displayName = contributor.displayName,
+                size = 36.dp,
+                showRing = rank == 1
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = contributor.displayName.ifBlank { "Supporter" },
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = HirayaTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (contributor.isHost) {
+                        Surface(
+                            color = HirayaGold.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "HOST",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = HirayaGold,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Beans ${contributor.beansPoints} · Mic ${contributor.micPoints} · Giver ${contributor.giverPoints}",
+                    fontSize = 10.5.sp,
+                    color = HirayaTextSecondary
                 )
             }
             Text(
-                text = label,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                color = Color(0xFF4B5563),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                text = "${formatTaskNumber(contributor.totalPoints)} pts",
+                fontSize = 13.sp,
+                fontFamily = JetBrainsMonoFamily,
+                fontWeight = FontWeight.ExtraBold,
+                color = HirayaGold
             )
         }
     }
@@ -1925,14 +2742,14 @@ private fun HeatPodiumCard(
     val cardHeight = if (rank == 1) 172.dp else 150.dp
     val avatarSize = if (rank == 1) 66.dp else 54.dp
     val gradientColors = when (rank) {
-        1 -> listOf(Color(0xFFFEF08A).copy(alpha = 0.72f), Color(0xFFFFFBEB), Color.White)
-        2 -> listOf(Color(0xFFDBEAFE).copy(alpha = 0.85f), Color(0xFFF0F7FF), Color.White)
-        else -> listOf(Color(0xFFFFE4D6).copy(alpha = 0.85f), Color(0xFFFFF5EE), Color.White)
+        1 -> listOf(HirayaGold.copy(alpha = 0.28f), HirayaSurface, HirayaInnerPanel)
+        2 -> listOf(HirayaCyan.copy(alpha = 0.24f), HirayaSurface, HirayaInnerPanel)
+        else -> listOf(HirayaMagenta.copy(alpha = 0.22f), HirayaSurface, HirayaInnerPanel)
     }
     val ringColor = when (rank) {
-        1 -> Color(0xFFFACC15)
-        2 -> Color(0xFFCBD5E1)
-        else -> Color(0xFFFDBA74)
+        1 -> HirayaGold
+        2 -> HirayaCyan
+        else -> HirayaMagenta
     }
 
     Box(
@@ -1949,6 +2766,11 @@ private fun HeatPodiumCard(
                 .height(cardHeight)
                 .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 8.dp, bottomEnd = 8.dp))
                 .background(Brush.verticalGradient(gradientColors))
+                .border(
+                    1.dp,
+                    ringColor.copy(alpha = 0.45f),
+                    RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp, bottomStart = 8.dp, bottomEnd = 8.dp)
+                )
                 .padding(top = 24.dp, bottom = 10.dp, start = 6.dp, end = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
@@ -1957,7 +2779,7 @@ private fun HeatPodiumCard(
                 modifier = Modifier
                     .size(avatarSize + 6.dp)
                     .clip(CircleShape)
-                    .background(Color.White)
+                    .background(HirayaVoid)
                     .border(2.5.dp, ringColor, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -1973,7 +2795,7 @@ private fun HeatPodiumCard(
                         text = "-",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF9CA3AF)
+                        color = HirayaTextMuted
                     )
                 }
             }
@@ -1986,7 +2808,7 @@ private fun HeatPodiumCard(
                     text = entry?.hostName ?: "Open Spot",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF111827),
+                    color = HirayaTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1999,7 +2821,7 @@ private fun HeatPodiumCard(
                         text = entry?.let { formatCompactLiveCount(it.heatScore) } ?: "0",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF374151)
+                        color = HirayaGold
                     )
                 }
             }
@@ -2034,7 +2856,6 @@ private fun PodiumHexRankBadge(
             val cy = size.height * 0.5f
             val r = size.height * 0.46f
             if (rank == 1) {
-                // Subtle wing flourishes on #1 badge
                 drawRoundRect(
                     brush = Brush.horizontalGradient(fillColors),
                     topLeft = Offset(cx - r * 1.45f, cy - r * 0.28f),
@@ -2065,7 +2886,7 @@ private fun PodiumHexRankBadge(
             text = rank.toString(),
             fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = Color.White
+            color = HirayaVoid
         )
     }
 }
@@ -2089,7 +2910,7 @@ private fun HeatRankedRoomRow(
             text = rank.toString(),
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
-            color = Color(0xFF6B7280),
+            color = HirayaTextMuted,
             modifier = Modifier.width(28.dp),
             textAlign = TextAlign.Center
         )
@@ -2103,7 +2924,7 @@ private fun HeatRankedRoomRow(
             text = entry.hostName,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = Color(0xFF111827),
+            color = HirayaTextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -2117,7 +2938,7 @@ private fun HeatRankedRoomRow(
                 text = formatCompactLiveCount(entry.heatScore),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF374151)
+                color = HirayaGold
             )
         }
     }
@@ -2422,3 +3243,118 @@ internal fun LiveEventInfoSheet(
         }
     }
 }
+
+@Composable
+internal fun MysteryPackRevealDialog(
+    reveal: MysteryPackRevealResult,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+    val rarityColor = when (reveal.rarity) {
+        RoomTaskRarity.MYTHIC -> HirayaCrimson
+        RoomTaskRarity.LEGENDARY -> HirayaGold
+        RoomTaskRarity.EPIC -> HirayaVioletBright
+        RoomTaskRarity.RARE -> HirayaCyan
+        else -> HirayaEmerald
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        SyncImmersiveDialogWindow()
+        Surface(
+            color = HirayaObsidian,
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(2.dp, rarityColor),
+            shadowElevation = 16.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(rarityColor.copy(alpha = 0.24f), HirayaObsidian)
+                        )
+                    )
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    color = rarityColor.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(1.dp, rarityColor)
+                ) {
+                    Text(
+                        text = "${reveal.rarity.uppercase(Locale.US)} DROP",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = rarityColor,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+
+                Text(
+                    text = reveal.packTitle,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = HirayaTextSecondary
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(HirayaSurface)
+                        .border(2.dp, rarityColor, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = reveal.icon.ifBlank { "\uD83C\uDF81" },
+                        fontSize = 40.sp
+                    )
+                }
+
+                Text(
+                    text = "${reveal.wonItemName} x${reveal.quantity}",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = HirayaTextPrimary,
+                    textAlign = TextAlign.Center
+                )
+
+                val detailText = buildString {
+                    append(reveal.wonItemType.replace("_", " ").replaceFirstChar { it.uppercase() })
+                    if (reveal.durationHours > 0) {
+                        append(" · ${reveal.durationHours}h duration")
+                    } else {
+                        append(" · Added to your Bag")
+                    }
+                }
+                Text(
+                    text = detailText,
+                    fontSize = 12.sp,
+                    color = HirayaTextSecondary,
+                    textAlign = TextAlign.Center
+                )
+
+                Button(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(999.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = rarityColor,
+                        contentColor = HirayaVoid
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("mystery_pack_dismiss_button")
+                ) {
+                    Text(
+                        text = "Awesome! Collect Reward",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 13.5.sp
+                    )
+                }
+            }
+        }
+    }
+}
+

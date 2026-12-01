@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -37,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,12 +46,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.domain.RoomDailyTaskEngine
 import com.example.data.model.Announcement
 import com.example.data.model.LiveRoom
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.ModerationQueueItem
 import com.example.data.model.ModerationReport
+import com.example.data.model.RoomDailyTaskConfig
+import com.example.data.model.RoomTaskAuditLog
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
@@ -58,8 +66,10 @@ import com.example.ui.components.NeonBorderCard
 import com.example.ui.components.RoleBadge
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextSecondary
@@ -79,15 +89,54 @@ fun AdminDashboardScreen(
     onResolveModeration: (String, String) -> Unit,
     onResolveReport: (String, String, String) -> Unit,
     onCreateAnnouncement: (title: String, body: String, category: String, pinned: Boolean) -> Unit,
-    onDeleteAnnouncement: (String) -> Unit
+    onDeleteAnnouncement: (String) -> Unit,
+    roomTaskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
+    roomTaskAuditLogs: List<RoomTaskAuditLog> = emptyList(),
+    onSaveRoomTaskConfig: (RoomDailyTaskConfig, String) -> Unit = { _, _ -> },
+    onToggleRoomTaskPunishment: (LiveRoom, String, Boolean, String) -> Unit = { _, _, _, _ -> },
+    onReverseRoomGiftContribution: (roomId: String, dateKey: String, targetUid: String, txId: String, beansToDeduct: Int, reason: String) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     BackHandler(onBack = onBack)
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Overview", "Members", "Live Rooms", "Moderation", "Announcements")
+    val tabs = listOf("Overview", "Members", "Live Rooms", "Moderation", "Announcements", "Room Tasks")
 
     var annTitle by remember { mutableStateOf("") }
     var annBody by remember { mutableStateOf("") }
     var annPinned by remember { mutableStateOf(true) }
+
+    // Room Tasks Governance State
+    var taskEnabled by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.isEnabled) }
+    var excludeHostMic by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.excludeHostFromMic) }
+    var timezoneInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.timezoneId) }
+    var claimWindowInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.claimWindowHours.toString()) }
+    var pointsPerBeanInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.pointsPerBean.toString()) }
+    var micPointInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.micPointPerUniqueUid.toString()) }
+    var giverPointInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.giverPointPerUniqueUid.toString()) }
+    var policySelected by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.postThresholdWindowPolicy) }
+    var graceMinInput by remember(roomTaskConfig) { mutableStateOf(roomTaskConfig.postThresholdGraceMinutes.toString()) }
+    var eligibleMultiGuest by remember(roomTaskConfig) { mutableStateOf("multi_guest" in roomTaskConfig.eligibleRoomTypes) }
+    var eligibleVoice by remember(roomTaskConfig) { mutableStateOf("voice" in roomTaskConfig.eligibleRoomTypes) }
+    var eligibleVideo by remember(roomTaskConfig) { mutableStateOf("video" in roomTaskConfig.eligibleRoomTypes) }
+    val thresholdInputs = remember(roomTaskConfig) {
+        mutableStateMapOf<Int, String>().apply {
+            roomTaskConfig.milestones.forEach { put(it.level, it.threshold.toString()) }
+        }
+    }
+    var configNote by remember { mutableStateOf("Admin threshold & rules update") }
+    var revRoomId by remember(liveRooms) { mutableStateOf(liveRooms.firstOrNull()?.id.orEmpty()) }
+    var revTargetUid by remember { mutableStateOf("") }
+    var revTxId by remember { mutableStateOf("") }
+    var revBeans by remember { mutableStateOf("") }
+    var revReason by remember { mutableStateOf("Fraudulent / reversed gift transaction") }
+    var punishmentReason by remember { mutableStateOf("Policy violation: suspended daily tasks") }
+    val todayDateKey = remember(roomTaskConfig) {
+        RoomDailyTaskEngine.computeCycleWindow(
+            timezoneId = roomTaskConfig.timezoneId,
+            resetHour = roomTaskConfig.resetHour,
+            resetMinute = roomTaskConfig.resetMinute,
+            claimWindowHours = roomTaskConfig.claimWindowHours
+        ).dateKey
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         HirayaAppBackdrop()
@@ -119,6 +168,7 @@ fun AdminDashboardScreen(
                 Tab(
                     selected = tab == idx,
                     onClick = { tab = idx },
+                    modifier = if (idx == 5) Modifier.testTag("admin_tab_room_tasks") else Modifier,
                     text = {
                         Text(label, style = MaterialTheme.typography.labelLarge.copy(color = if (tab == idx) HirayaGold else HirayaTextSecondary))
                     }
@@ -282,6 +332,280 @@ fun AdminDashboardScreen(
                                 }
                                 IconButton(onClick = { onDeleteAnnouncement(a.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete", tint = HirayaCrimson)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    item {
+                        NeonBorderCard {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Room Daily Tasks Global Config", style = MaterialTheme.typography.titleMedium.copy(color = HirayaGold))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Enable Room Daily Tasks", style = MaterialTheme.typography.bodyMedium)
+                                    Switch(checked = taskEnabled, onCheckedChange = { taskEnabled = it })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Exclude Host From Mic Point", style = MaterialTheme.typography.bodyMedium)
+                                    Switch(checked = excludeHostMic, onCheckedChange = { excludeHostMic = it })
+                                }
+                                Text("Eligible Room Types", style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextSecondary))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        Triple("multi_guest", "Multi-Guest", eligibleMultiGuest to { v: Boolean -> eligibleMultiGuest = v }),
+                                        Triple("voice", "Voice", eligibleVoice to { v: Boolean -> eligibleVoice = v }),
+                                        Triple("video", "Video", eligibleVideo to { v: Boolean -> eligibleVideo = v })
+                                    ).forEach { (_, title, pair) ->
+                                        val (checked, setter) = pair
+                                        OutlinedButton(
+                                            onClick = { setter(!checked) },
+                                            border = BorderStroke(1.dp, if (checked) HirayaCyan else HirayaBorder),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(title, fontSize = 11.sp, color = if (checked) HirayaCyan else HirayaTextMuted)
+                                        }
+                                    }
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = timezoneInput,
+                                        onValueChange = { timezoneInput = it },
+                                        label = { Text("Timezone") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1.3f)
+                                    )
+                                    OutlinedTextField(
+                                        value = claimWindowInput,
+                                        onValueChange = { claimWindowInput = it.filter(Char::isDigit) },
+                                        label = { Text("Claim Hrs") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = pointsPerBeanInput,
+                                        onValueChange = { pointsPerBeanInput = it.filter(Char::isDigit) },
+                                        label = { Text("Pts/Bean") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = micPointInput,
+                                        onValueChange = { micPointInput = it.filter(Char::isDigit) },
+                                        label = { Text("Mic Pt") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(
+                                        value = giverPointInput,
+                                        onValueChange = { giverPointInput = it.filter(Char::isDigit) },
+                                        label = { Text("Giver Pt") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+
+                                Text("Post-Threshold Contributor Window Policy", style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextSecondary))
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    listOf(
+                                        "snapshot_at_unlock" to "Snapshot",
+                                        "grace_window" to "Grace",
+                                        "same_cycle" to "Same Cycle"
+                                    ).forEach { (key, label) ->
+                                        val selected = policySelected == key
+                                        OutlinedButton(
+                                            onClick = { policySelected = key },
+                                            border = BorderStroke(1.dp, if (selected) HirayaGold else HirayaBorder),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(label, fontSize = 11.sp, color = if (selected) HirayaGold else HirayaTextMuted)
+                                        }
+                                    }
+                                }
+                                if (policySelected == "grace_window") {
+                                    OutlinedTextField(
+                                        value = graceMinInput,
+                                        onValueChange = { graceMinInput = it.filter(Char::isDigit) },
+                                        label = { Text("Grace Window (minutes)") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                Text("Milestone Point Thresholds (Lv.1–Lv.6)", style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextSecondary))
+                                roomTaskConfig.milestones.sortedBy { it.level }.chunked(2).forEach { pair ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        pair.forEach { m ->
+                                            OutlinedTextField(
+                                                value = thresholdInputs[m.level] ?: m.threshold.toString(),
+                                                onValueChange = { thresholdInputs[m.level] = it.filter(Char::isDigit) },
+                                                label = { Text("Lv.${m.level} (${m.title})") },
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                singleLine = true,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = configNote,
+                                    onValueChange = { configNote = it },
+                                    label = { Text("Audit Note") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                HirayaGradientButton(
+                                    text = "Save Room Task Config",
+                                    onClick = {
+                                        val types = buildList {
+                                            if (eligibleMultiGuest) add("multi_guest")
+                                            if (eligibleVoice) add("voice")
+                                            if (eligibleVideo) add("video")
+                                        }.ifEmpty { listOf("multi_guest", "voice") }
+                                        val updatedMilestones = roomTaskConfig.milestones.map { m ->
+                                            val parsed = thresholdInputs[m.level]?.toIntOrNull()?.coerceAtLeast(10) ?: m.threshold
+                                            m.copy(threshold = parsed)
+                                        }
+                                        val nextCfg = roomTaskConfig.copy(
+                                            isEnabled = taskEnabled,
+                                            eligibleRoomTypes = types,
+                                            timezoneId = timezoneInput.ifBlank { "Asia/Manila" },
+                                            claimWindowHours = claimWindowInput.toIntOrNull()?.coerceIn(1, 168) ?: 48,
+                                            pointsPerBean = pointsPerBeanInput.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                            micPointPerUniqueUid = micPointInput.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                            giverPointPerUniqueUid = giverPointInput.toIntOrNull()?.coerceAtLeast(1) ?: 1,
+                                            excludeHostFromMic = excludeHostMic,
+                                            postThresholdWindowPolicy = policySelected,
+                                            postThresholdGraceMinutes = graceMinInput.toIntOrNull()?.coerceIn(0, 120) ?: 5,
+                                            milestones = updatedMilestones
+                                        )
+                                        onSaveRoomTaskConfig(nextCfg, configNote.ifBlank { "Admin config update" })
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_save_room_task_config")
+                                )
+                            }
+                        }
+                    }
+
+                    // Active Room Punishment / Disable Controls
+                    item {
+                        NeonBorderCard {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Cycle Punishment & Room Restriction ($todayDateKey)", style = MaterialTheme.typography.titleSmall.copy(color = HirayaCrimson))
+                                OutlinedTextField(
+                                    value = punishmentReason,
+                                    onValueChange = { punishmentReason = it },
+                                    label = { Text("Restriction / Restoration Reason") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (liveRooms.isEmpty()) {
+                                    Text("No live rooms active right now.", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted))
+                                } else {
+                                    liveRooms.forEach { room ->
+                                        Surface(color = HirayaInnerPanel, shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, HirayaBorder)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(room.title, style = MaterialTheme.typography.labelLarge)
+                                                    Text("Host: ${room.hostName} · ${room.id}", style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextMuted))
+                                                }
+                                                Button(
+                                                    onClick = { onToggleRoomTaskPunishment(room, todayDateKey, true, punishmentReason) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = HirayaCrimson)
+                                                ) {
+                                                    Text("Disable", fontSize = 11.sp)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onToggleRoomTaskPunishment(room, todayDateKey, false, punishmentReason) }
+                                                ) {
+                                                    Text("Enable", fontSize = 11.sp, color = HirayaEmerald)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Fraud / Canceled Gift Contribution Reversal
+                    item {
+                        NeonBorderCard {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Reverse Fraudulent / Canceled Gift Contribution", style = MaterialTheme.typography.titleSmall.copy(color = HirayaGold))
+                                OutlinedTextField(value = revRoomId, onValueChange = { revRoomId = it }, label = { Text("Room ID") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(value = revTargetUid, onValueChange = { revTargetUid = it }, label = { Text("Sender UID") }, singleLine = true, modifier = Modifier.weight(1f))
+                                    OutlinedTextField(value = revTxId, onValueChange = { revTxId = it }, label = { Text("Gift Tx ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = revBeans,
+                                        onValueChange = { revBeans = it.filter(Char::isDigit) },
+                                        label = { Text("Beans to Deduct") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    OutlinedTextField(value = revReason, onValueChange = { revReason = it }, label = { Text("Reason") }, singleLine = true, modifier = Modifier.weight(1.4f))
+                                }
+                                Button(
+                                    onClick = {
+                                        val beans = revBeans.toIntOrNull() ?: 0
+                                        if (revRoomId.isNotBlank() && revTargetUid.isNotBlank() && beans > 0) {
+                                            onReverseRoomGiftContribution(revRoomId.trim(), todayDateKey, revTargetUid.trim(), revTxId.trim(), beans, revReason)
+                                            revBeans = ""
+                                            revTxId = ""
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = HirayaCrimson),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("admin_reverse_gift_button")
+                                ) {
+                                    Text("Reverse Gift Points & Audit", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    // Immutable Audit Logs Feed
+                    item {
+                        Text("Room Task Audit Logs (${roomTaskAuditLogs.size})", style = MaterialTheme.typography.titleSmall.copy(color = HirayaCyan))
+                    }
+                    if (roomTaskAuditLogs.isEmpty()) {
+                        item { Text("No Room Daily Task audit events yet.", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted)) }
+                    } else {
+                        items(roomTaskAuditLogs, key = { it.id }) { log ->
+                            Surface(color = HirayaSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, HirayaBorder)) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "${log.action.uppercase()} · ${log.roomId.ifBlank { "global" }} (${log.dateKey.ifBlank { "-" }})",
+                                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold, fontWeight = FontWeight.Bold)
+                                    )
+                                    Text(log.reason, style = MaterialTheme.typography.bodySmall)
+                                    Text(
+                                        text = "Actor: ${log.actorName.ifBlank { log.actorUid }} · ΔBeans ${log.deltaBeans} · ΔPts ${log.deltaPoints}",
+                                        style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                                    )
                                 }
                             }
                         }

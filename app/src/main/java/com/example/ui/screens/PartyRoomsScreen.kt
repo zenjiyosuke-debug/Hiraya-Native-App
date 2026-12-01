@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.DiscoveryRecommendationItem
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
 import com.example.ui.components.DiscoveryCardVariant
@@ -56,19 +57,33 @@ import com.example.ui.theme.HirayaVoid
 fun PartyRoomsScreen(
     liveRooms: List<LiveRoom>,
     onEnterRoom: (LiveRoom) -> Unit,
-    onStartPartyRoom: (LiveRoomType) -> Unit
+    onStartPartyRoom: (LiveRoomType) -> Unit,
+    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList()
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Multi-Guest, 2=Voice
 
-    val multiGuestRooms = remember(liveRooms) {
+    val recIndexByRoomId = remember(discoveryRecommendations) {
+        discoveryRecommendations.mapIndexed { index, item -> item.room.id to index }.toMap()
+    }
+    val recByRoomId = remember(discoveryRecommendations) {
+        discoveryRecommendations.associateBy { it.room.id }
+    }
+
+    val multiGuestRooms = remember(liveRooms, recIndexByRoomId) {
         liveRooms
             .filter { it.isActive && it.typeEnum == LiveRoomType.MULTI_GUEST }
-            .sortedByDescending { it.heatScore }
+            .sortedWith(
+                compareBy<LiveRoom> { recIndexByRoomId[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.heatScore }
+            )
     }
-    val voiceRooms = remember(liveRooms) {
+    val voiceRooms = remember(liveRooms, recIndexByRoomId) {
         liveRooms
             .filter { it.isActive && it.typeEnum == LiveRoomType.VOICE }
-            .sortedByDescending { it.heatScore }
+            .sortedWith(
+                compareBy<LiveRoom> { recIndexByRoomId[it.id] ?: Int.MAX_VALUE }
+                    .thenByDescending { it.heatScore }
+            )
     }
 
     val showMultiGuest = filterTab == 0 || filterTab == 1
@@ -159,10 +174,14 @@ fun PartyRoomsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowRooms.forEach { room ->
+                                val rec = recByRoomId[room.id]
                                 LiveStreamCard(
                                     room = room,
                                     variant = DiscoveryCardVariant.POPULAR,
-                                    showEventBadges = false,
+                                    rankNumber = rec?.rankPosition,
+                                    showEventBadges = true,
+                                    isTrending = rec?.isTrending == true,
+                                    reasonTag = rec?.reasonTag.orEmpty(),
                                     onClick = { onEnterRoom(room) },
                                     modifier = Modifier.weight(1f)
                                 )

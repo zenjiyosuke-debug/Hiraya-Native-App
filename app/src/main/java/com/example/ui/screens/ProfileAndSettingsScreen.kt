@@ -92,8 +92,12 @@ import com.example.data.model.GiftTransaction
 import com.example.data.model.LiveRoom
 import com.example.data.model.MediaPost
 import com.example.data.model.ReportAppeal
+import com.example.data.model.RoomTaskRarity
+import com.example.data.model.RoomTaskRewardHistoryEntry
+import com.example.data.model.RoomTaskRewardTypes
 import com.example.data.model.SocialLinks
 import com.example.data.model.UserAccount
+import com.example.data.model.UserInventoryItem
 import com.example.data.model.UserWarning
 import com.example.data.model.WalletAccount
 import com.example.ui.components.HirayaAppBackdrop
@@ -104,6 +108,7 @@ import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
+import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaGoldLight
@@ -114,6 +119,7 @@ import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextMuted
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
+import com.example.ui.theme.HirayaVioletBright
 import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -136,9 +142,25 @@ fun ProfileScreen(
     onOpenAdmin: () -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenMessages: () -> Unit = {},
-    onSignOut: () -> Unit = {}
+    onSignOut: () -> Unit = {},
+    inventory: List<UserInventoryItem> = emptyList(),
+    rewardHistory: List<RoomTaskRewardHistoryEntry> = emptyList(),
+    onEquipInventoryItem: (UserInventoryItem, Boolean) -> Unit = { _, _ -> }
 ) {
-    var tab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Live, 2=Gifts
+    var tab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Live, 2=Gifts, 3=Bag
+    val equippedFrame = remember(inventory) {
+        inventory.firstOrNull { it.isEquipped && !it.isExpired() && it.itemType == RoomTaskRewardTypes.AVATAR_FRAME }
+    }
+    val equippedAccessory = remember(inventory) {
+        inventory.firstOrNull {
+            it.isEquipped && !it.isExpired() && it.itemType in setOf(
+                RoomTaskRewardTypes.MEDAL,
+                RoomTaskRewardTypes.PENDANT,
+                RoomTaskRewardTypes.ENTRANCE_EFFECT,
+                RoomTaskRewardTypes.CHAT_BUBBLE
+            )
+        }
+    }
     var copiedBigoId by remember { mutableStateOf(false) }
     var copiedUid by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -235,10 +257,14 @@ fun ProfileScreen(
                                         .clip(RoundedCornerShape(16.dp))
                                         .background(
                                             Brush.linearGradient(
-                                                listOf(HirayaViolet, HirayaMagenta, HirayaAmber)
+                                                if (equippedFrame != null) {
+                                                    listOf(HirayaGold, HirayaCyan, HirayaMagenta)
+                                                } else {
+                                                    listOf(HirayaViolet, HirayaMagenta, HirayaAmber)
+                                                }
                                             )
                                         )
-                                        .padding(2.dp)
+                                        .padding(if (equippedFrame != null) 3.dp else 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
                                         .background(HirayaVoid),
                                     contentAlignment = Alignment.Center
@@ -318,6 +344,25 @@ fun ProfileScreen(
                                                 fontSize = 10.sp
                                             )
                                         )
+                                    }
+                                    equippedAccessory?.let { eq ->
+                                        Surface(
+                                            color = HirayaGold.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.65f))
+                                        ) {
+                                            Text(
+                                                text = "${eq.icon} ${eq.name}",
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = HirayaGold,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                                 Row(
@@ -790,7 +835,12 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("Posts (${myPosts.size})", "Live (${myRooms.size})", "Gifts (${myGifts.size})").forEachIndexed { idx, label ->
+                        listOf(
+                            "Posts (${myPosts.size})",
+                            "Live (${myRooms.size})",
+                            "Gifts (${myGifts.size})",
+                            "Bag (${inventory.size})"
+                        ).forEachIndexed { idx, label ->
                             val selected = tab == idx
                             Surface(
                                 onClick = { tab = idx },
@@ -800,7 +850,9 @@ fun ProfileScreen(
                                     1.dp,
                                     if (selected) Color.Transparent else Color.White.copy(alpha = 0.12f)
                                 ),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .then(if (idx == 3) Modifier.testTag("profile_tab_bag") else Modifier)
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -922,6 +974,150 @@ fun ProfileScreen(
                                                 style = MaterialTheme.typography.labelSmall.copy(
                                                     color = HirayaGold,
                                                     fontFamily = JetBrainsMonoFamily
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            if (inventory.isEmpty()) {
+                                Text(
+                                    "Your Bag is empty. Complete Room Daily Tasks or open Mystery Gift Packs to collect cosmetics & Free Heat Gifts!",
+                                    style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted),
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
+                            } else {
+                                val nowMs = System.currentTimeMillis()
+                                inventory.forEach { item ->
+                                    val expired = item.isExpired(nowMs)
+                                    val equipable = item.itemType in RoomTaskRewardTypes.EQUIPABLE_TYPES
+                                    val rarityColor = when (item.rarity) {
+                                        RoomTaskRarity.MYTHIC -> HirayaCrimson
+                                        RoomTaskRarity.LEGENDARY -> HirayaGold
+                                        RoomTaskRarity.EPIC -> HirayaVioletBright
+                                        RoomTaskRarity.RARE -> HirayaCyan
+                                        else -> HirayaEmerald
+                                    }
+                                    val expiryLabel = when {
+                                        expired -> "Expired"
+                                        item.isTemporary && item.expiresAtMs > nowMs -> {
+                                            val hrs = ((item.expiresAtMs - nowMs) / 3_600_000L).coerceAtLeast(1L)
+                                            "${hrs}h left"
+                                        }
+                                        item.itemType == RoomTaskRewardTypes.FREE_HEAT_GIFT -> "Usable in Live Rooms"
+                                        else -> "Permanent"
+                                    }
+                                    Surface(
+                                        color = HirayaInnerPanel,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (item.isEquipped && !expired) HirayaGold else rarityColor.copy(alpha = 0.4f)
+                                        ),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(text = item.icon.ifBlank { "\uD83C\uDF81" }, fontSize = 24.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "${item.name} x${item.quantity}",
+                                                        style = MaterialTheme.typography.titleSmall.copy(color = Color.White),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Surface(
+                                                        color = rarityColor.copy(alpha = 0.16f),
+                                                        shape = RoundedCornerShape(999.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = item.rarity,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                color = rarityColor,
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = "$expiryLabel · ${item.sourceLabel.ifBlank { item.sourceDateKey }}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        color = if (expired) HirayaCrimson else HirayaTextSecondary
+                                                    )
+                                                )
+                                            }
+                                            if (equipable && !expired) {
+                                                Button(
+                                                    onClick = { onEquipInventoryItem(item, !item.isEquipped) },
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = if (item.isEquipped) HirayaSurface else HirayaViolet
+                                                    ),
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    modifier = Modifier.testTag("equip_item_${item.id}")
+                                                ) {
+                                                    Text(
+                                                        text = if (item.isEquipped) "Unequip" else "Equip",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (rewardHistory.isNotEmpty()) {
+                                HorizontalDivider(
+                                    color = Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                                Text(
+                                    text = "Room Task Reward Ledger (${rewardHistory.size})",
+                                    style = MaterialTheme.typography.labelLarge.copy(color = HirayaGold)
+                                )
+                                rewardHistory.take(15).forEach { hist ->
+                                    Surface(
+                                        color = HirayaInnerPanel,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${hist.rewardTitle} x${hist.quantity}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
+                                                )
+                                                Text(
+                                                    text = "${hist.roomTitle.ifBlank { hist.roomId }} · ${hist.dateKey}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextMuted)
+                                                )
+                                            }
+                                            Text(
+                                                text = hist.rarity,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = HirayaCyan,
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             )
                                         }
