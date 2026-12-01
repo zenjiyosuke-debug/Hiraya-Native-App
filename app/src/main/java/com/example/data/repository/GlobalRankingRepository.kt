@@ -353,7 +353,9 @@ class GlobalRankingRepository(
                     }
                 }
             }
-            val err = lbRes.exceptionOrNull() ?: histRes.exceptionOrNull()
+            val rawErr = lbRes.exceptionOrNull() ?: histRes.exceptionOrNull()
+            val isNotImplementedEndpoint = rawErr?.message?.contains("HTTP 404") == true
+            val err = if (isNotImplementedEndpoint) null else rawErr
             _syncState.update {
                 it.copy(
                     isRefreshing = false,

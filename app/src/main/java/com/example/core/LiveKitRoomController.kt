@@ -90,6 +90,7 @@ class LiveKitRoomController(
         val payload = JSONObject().apply {
             put("roomId", roomId)
             put("roomName", roomId)
+            put("wantPublish", canPublish)
             put("canPublish", canPublish)
         }
 

@@ -869,7 +869,9 @@ class DiscoveryLiveRepository(
                     ?: json.optJSONArray("items")
                 if (arr != null) {
                     val results = parseYouTubeSearchArray(arr)
-                    return Result.success(results)
+                    if (results.isNotEmpty() || SecretsConfig.youtubeApiKey.isBlank()) {
+                        return Result.success(results)
+                    }
                 }
             } else {
                 backendFailureMsg = backendRes.exceptionOrNull()?.message
