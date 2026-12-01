@@ -66,7 +66,8 @@ class AppContainer(context: Context) {
     )
     val aiModerationRepository = AiModerationRepository(
         auth = auth,
-        firestore = firestore
+        firestore = firestore,
+        backendBridge = backendBridge
     )
     val adminRepository = AdminRepository(
         auth = auth,

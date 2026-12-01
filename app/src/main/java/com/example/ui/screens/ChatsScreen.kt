@@ -43,6 +43,7 @@ import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -595,7 +596,15 @@ private fun GroupChatPanel(
                         )
                         .testTag("group_chat_send_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White)
+                    if (isBusy) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color.White)
+                    }
                 }
             }
         }
@@ -720,6 +729,51 @@ private fun DirectMessagesPanel(
                 }
             }
 
+            if (dmImage != null) {
+                Surface(
+                    color = HirayaSurfaceElevated,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("dm_attachment_preview")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box {
+                            AsyncImage(
+                                model = dmImage,
+                                contentDescription = "DM photo attachment preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                            IconButton(
+                                onClick = { dmImage = null },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(22.dp)
+                                    .background(Color.Black.copy(0.75f), CircleShape)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = "Remove attached photo",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "Photo ready — tap Send",
+                            style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             Surface(
                 color = HirayaObsidian,
                 border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
@@ -739,6 +793,7 @@ private fun DirectMessagesPanel(
                             .size(42.dp)
                             .clip(CircleShape)
                             .background(HirayaSurface)
+                            .testTag("dm_attach_photo_button")
                     ) {
                         Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach photo", tint = HirayaGold, modifier = Modifier.size(20.dp))
                     }
@@ -756,7 +811,9 @@ private fun DirectMessagesPanel(
                             focusedTextColor = HirayaTextPrimary,
                             unfocusedTextColor = HirayaTextPrimary
                         ),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("dm_input")
                     )
                     IconButton(
                         onClick = {
@@ -770,8 +827,17 @@ private fun DirectMessagesPanel(
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta)))
+                            .testTag("dm_send_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send DM", tint = Color.White)
+                        if (isBusy) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send DM", tint = Color.White)
+                        }
                     }
                 }
             }

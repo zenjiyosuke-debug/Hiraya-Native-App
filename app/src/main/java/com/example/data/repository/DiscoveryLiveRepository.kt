@@ -120,6 +120,16 @@ class DiscoveryLiveRepository(
         emit(null)
     }
 
+    private fun sanitizeRuleImage(raw: String, maxLen: Int): String {
+        val trimmed = raw.trim().take(maxLen)
+        return when {
+            trimmed.isEmpty() -> ""
+            trimmed.startsWith("https://") -> trimmed
+            trimmed.startsWith("data:image/") && trimmed.length >= 22 -> trimmed
+            else -> ""
+        }
+    }
+
     suspend fun createLiveRoom(
         account: UserAccount,
         title: String,
@@ -132,30 +142,36 @@ class DiscoveryLiveRepository(
         knownFollowerUids: List<String> = emptyList()
     ): Result<String> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
-        val cleanTitle = title.trim().ifBlank { "${account.displayName}'s Live" }.take(100)
+        val cleanTitle = title.trim().ifBlank { "${account.displayName.ifBlank { "Creator" }}'s Live" }.take(100)
         if (cleanTitle.length < 2) {
             return Result.failure(IllegalArgumentException("Room title must be at least 2 characters."))
         }
         val roomId = "room_${uid.take(8)}_${System.currentTimeMillis()}"
         val effectiveSeats = maxSeats.coerceIn(0, 12)
-        return try {
+        val cleanHostName = account.displayName.trim()
+            .ifBlank { account.username.trim().ifBlank { "Creator" } }
+            .take(60)
+        val cleanHostAvatar = sanitizeRuleImage(account.profilePicture, 65536)
+        val cleanCoverUrl = sanitizeRuleImage(coverUrl, 131072)
+
+        suspend fun writeRoom(configMap: Map<String, Any>) {
             val ts = FieldValue.serverTimestamp()
             val payload = buildMap<String, Any> {
                 put("id", roomId)
                 put("title", cleanTitle)
                 put("roomType", roomType.value)
                 put("hostUid", uid)
-                put("hostName", account.displayName.take(60))
-                put("hostAvatar", account.profilePicture.take(65536))
+                put("hostName", cleanHostName)
+                put("hostAvatar", cleanHostAvatar)
                 put("hostBigoId", account.bigoId.take(64))
                 put("maxSeats", effectiveSeats)
                 put("lockedSeats", emptyList<Int>())
                 put("accessMode", if (accessMode == "private") "private" else "public")
                 put("isRestricted", false)
                 put("isActive", true)
-                put("coverUrl", coverUrl.take(131072))
+                put("coverUrl", cleanCoverUrl)
                 put("category", category.take(64))
-                put("setupConfig", setupConfig.toMap())
+                put("setupConfig", configMap)
                 put("diamondScore", 0)
                 put("heat_score", 0)
                 put("heartCount", 0)
@@ -198,16 +214,34 @@ class DiscoveryLiveRepository(
                         )
                     )
                     if (restRes.isFailure) {
-                        return Result.failure(
-                            restRes.exceptionOrNull() ?: IllegalStateException("Unable to publish live room to server.")
-                        )
+                        throw (restRes.exceptionOrNull() ?: IllegalStateException("Unable to publish live room to server."))
                     }
+                }
+            }
+        }
+
+        return try {
+            val fullConfig = setupConfig.toMap()
+            val coreConfig = setupConfig.toCoreMap()
+            try {
+                writeRoom(fullConfig)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isPermissionDenied = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
+                if (isPermissionDenied && fullConfig.size > coreConfig.size) {
+                    Log.w("HirayaLiveRepo", "liveRooms/$roomId create denied with extended setupConfig; retrying with core setupConfig.")
+                    writeRoom(coreConfig)
+                } else {
+                    throw e
                 }
             }
             backgroundScope.launch {
                 notifyFollowersLiveStarted(
                     hostUid = uid,
-                    hostName = account.displayName.ifBlank { "Creator" },
+                    hostName = cleanHostName,
                     roomId = roomId,
                     roomTitle = cleanTitle,
                     knownFollowerUids = knownFollowerUids

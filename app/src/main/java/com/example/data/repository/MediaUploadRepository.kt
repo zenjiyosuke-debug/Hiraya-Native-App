@@ -61,7 +61,7 @@ class MediaUploadRepository(
      */
     suspend fun uploadVideo(
         uri: Uri,
-        folder: String = "hiraya/videos"
+        folder: String = "hiraya/media"
     ): Result<String> {
         return tryCloudinaryUpload(
             uri = uri,
@@ -70,11 +70,17 @@ class MediaUploadRepository(
         )
     }
 
+    private fun normalizeAllowedFolder(folder: String): String = when (folder) {
+        "hiraya/avatars", "hiraya/covers", "hiraya/media", "hiraya/chat", "hiraya/live-covers" -> folder
+        else -> "hiraya/media"
+    }
+
     private suspend fun tryCloudinaryUpload(
         uri: Uri,
         folder: String,
         resourceType: String
     ): Result<String> = withContext(Dispatchers.IO) {
+        val targetFolder = normalizeAllowedFolder(folder)
         val tempFile = copyUriToTempFile(uri, resourceType)
             ?: return@withContext Result.failure(IllegalStateException("Unable to read selected $resourceType file."))
 
@@ -82,7 +88,7 @@ class MediaUploadRepository(
             // 1. Try signed Cloudinary upload via HIRAYA backend
             if (backendBridge.isConfigured) {
                 val signPayload = JSONObject().apply {
-                    put("folder", folder)
+                    put("folder", targetFolder)
                     put("resourceType", resourceType)
                 }
                 val signRes = backendBridge.postJson("/api/cloudinary/sign", signPayload)
@@ -92,7 +98,7 @@ class MediaUploadRepository(
                     val apiKey = signJson.optString("apiKey")
                     val signature = signJson.optString("signature")
                     val timestamp = signJson.optString("timestamp")
-                    val signedFolder = signJson.optString("folder", folder)
+                    val signedFolder = signJson.optString("folder", targetFolder)
                     val uploadPreset = signJson.optString("uploadPreset")
 
                     if (cloudName.isNotBlank() && signature.isNotBlank() && apiKey.isNotBlank()) {

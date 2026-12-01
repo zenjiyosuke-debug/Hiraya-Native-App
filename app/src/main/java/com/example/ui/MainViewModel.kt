@@ -2169,7 +2169,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val dataUrl = if (imageUri != null) {
                 mediaUploadRepo.uploadImageOrCompressFallback(
                     uri = imageUri,
-                    folder = "hiraya/posts",
+                    folder = "hiraya/media",
                     maxWidth = 840,
                     maxHeight = 840,
                     maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
@@ -2185,7 +2185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val uploadedVideoUrl = if (videoUri != null) {
                 mediaUploadRepo.uploadVideo(
                     uri = videoUri,
-                    folder = "hiraya/videos"
+                    folder = "hiraya/media"
                 ).getOrElse {
                     _isBusy.value = false
                     showBanner(it.message ?: "Video upload failed.", isError = true)

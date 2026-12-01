@@ -37,7 +37,7 @@ data class LiveRoomSetupConfig(
     val hashtags: List<String> = emptyList(),
     val selectedGame: String = ""
 ) {
-    fun toMap(): Map<String, Any> = buildMap {
+    fun toCoreMap(): Map<String, Any> = buildMap {
         put("themeId", themeId.take(40))
         put("backgroundId", backgroundId.take(48))
         put("multiGuestLayout", if (multiGuestLayout == "equal") "equal" else "asymmetric")
@@ -49,7 +49,11 @@ data class LiveRoomSetupConfig(
         )
         put("micDecorId", micDecorId.takeIf { it in setOf("plus", "sofa", "heart", "crown") } ?: "plus")
         put("voiceWaveId", voiceWaveId.take(40))
-        put("seatJoinMode", if (seatJoinMode == "invitation") "invitation" else "open")
+    }
+
+    fun toMap(): Map<String, Any> = buildMap {
+        putAll(toCoreMap())
+        if (seatJoinMode == "invitation") put("seatJoinMode", "invitation")
         if (announcement.isNotBlank()) put("announcement", announcement.take(280))
         if (hashtags.isNotEmpty()) put("hashtags", hashtags.take(8).map { it.take(36) })
         if (selectedGame.isNotBlank()) put("selectedGame", selectedGame.take(80))

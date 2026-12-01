@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.graphics.Bitmap
+import android.util.Base64
 import android.util.Log
 import com.example.core.TimeUtils
 import com.example.data.model.ModerationAnalysisResult
@@ -16,11 +17,13 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 class AiModerationRepository(
     private val auth: FirebaseAuth,
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    private val backendBridge: BackendBridgeClient? = null
 ) {
     companion object {
         private const val TAG = "HirayaAiModeration"
@@ -125,8 +128,96 @@ class AiModerationRepository(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Gemini moderation failed", e)
-            Result.failure(IllegalStateException(e.localizedMessage ?: "AI moderation check failed.", e))
+            val msg = e.localizedMessage.orEmpty()
+            val isAppCheckOrAttestation = msg.contains("App Check", ignoreCase = true) ||
+                msg.contains("appcheck", ignoreCase = true) ||
+                msg.contains("attestation", ignoreCase = true) ||
+                msg.contains("403", ignoreCase = true)
+
+            if (isAppCheckOrAttestation) {
+                val backendVerdict = tryBackendModeration(
+                    cleanText = cleanText,
+                    imageBitmap = imageBitmap,
+                    contextType = contextType,
+                    authorName = authorName
+                )
+                if (backendVerdict != null) {
+                    return Result.success(backendVerdict)
+                }
+
+                // Sideloaded debug APKs without an AI Studio launch intent cannot attest App Check
+                // for Firebase.ai; queue the post for moderator review so media publishing is not blocked.
+                val reviewReason = "Pending community moderator review (device App Check unavailable)."
+                logModerationQueueItem(
+                    contextType = contextType,
+                    contentText = cleanText,
+                    decision = "review",
+                    reason = reviewReason,
+                    targetName = authorName
+                )
+                return Result.success(
+                    ModerationAnalysisResult(
+                        configured = false,
+                        decision = "review",
+                        blocked = false,
+                        confidence = 0.5,
+                        reason = reviewReason
+                    )
+                )
+            }
+
+            Result.failure(IllegalStateException(msg.ifBlank { "AI moderation check failed." }, e))
         }
+    }
+
+    private suspend fun tryBackendModeration(
+        cleanText: String,
+        imageBitmap: Bitmap?,
+        contextType: String,
+        authorName: String
+    ): ModerationAnalysisResult? {
+        val bridge = backendBridge ?: return null
+        if (!bridge.isConfigured) return null
+        val payload = JSONObject().apply {
+            put("text", cleanText)
+            put("contextType", contextType)
+            if (imageBitmap != null) {
+                runCatching {
+                    val out = ByteArrayOutputStream()
+                    imageBitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                    val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                    put("imageDataUrl", "data:image/jpeg;base64,$b64")
+                }
+            }
+        }
+        val res = bridge.postJson("/api/moderation/analyze", payload)
+            .let { first ->
+                if (first.isSuccess) first else bridge.postJson("/api/moderation", payload)
+            }
+        val json = res.getOrNull() ?: return null
+        val decision = json.optString("decision", "allow").let {
+            if (it == "block" || it == "review") it else "allow"
+        }
+        val blocked = decision == "block" || json.optBoolean("blocked", false)
+        val confidence = json.optDouble("confidence", 0.85).coerceIn(0.0, 1.0)
+        val reason = json.optString("reason", "Checked by HIRAYA server moderation.")
+            .ifBlank { "Checked by HIRAYA server moderation." }
+        if (decision == "review" || decision == "block") {
+            logModerationQueueItem(
+                contextType = contextType,
+                contentText = cleanText,
+                decision = decision,
+                reason = reason,
+                targetName = authorName
+            )
+        }
+        return ModerationAnalysisResult(
+            configured = json.optBoolean("configured", true),
+            decision = decision,
+            blocked = blocked,
+            confidence = confidence,
+            reason = reason
+        )
     }
 
     private suspend fun logModerationQueueItem(
