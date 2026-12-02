@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.net.Uri
 import android.util.Log
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -130,14 +131,15 @@ import com.google.firebase.auth.FirebaseUser
 @Composable
 fun HirayaLaunchSplashScreen(
     modifier: Modifier = Modifier,
-    showProgress: Boolean = true
+    showProgress: Boolean = true,
+    durationMillis: Int = 3_200
 ) {
     val progress = remember { Animatable(0f) }
-    LaunchedEffect(showProgress) {
+    LaunchedEffect(showProgress, durationMillis) {
         if (showProgress) {
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 2_600, easing = LinearEasing)
+                animationSpec = tween(durationMillis = durationMillis.coerceAtLeast(800), easing = LinearEasing)
             )
         }
     }
@@ -145,7 +147,7 @@ fun HirayaLaunchSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF292826))
             .testTag("launch_splash_screen")
     ) {
         Image(
@@ -161,7 +163,7 @@ fun HirayaLaunchSplashScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 18.dp)
+                    .padding(bottom = 22.dp)
                     .fillMaxWidth(0.36f)
                     .height(3.dp)
                     .clip(RoundedCornerShape(999.dp))
@@ -185,13 +187,14 @@ fun HirayaLaunchSplashScreen(
 
 @OptIn(UnstableApi::class)
 @Composable
-fun HirayaPromoVideoScreen(
-    onFinish: () -> Unit,
-    modifier: Modifier = Modifier
-) {
+fun rememberPrebufferedPromoPlayer(
+    onFirstFrameRendered: () -> Unit,
+    onFinishedOrError: () -> Unit
+): ExoPlayer {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val currentOnFinish by rememberUpdatedState(onFinish)
+    val currentOnFirstFrame by rememberUpdatedState(onFirstFrameRendered)
+    val currentOnFinish by rememberUpdatedState(onFinishedOrError)
 
     val promoUri = remember(context.packageName) {
         Uri.parse("android.resource://${context.packageName}/${R.raw.promo_intro}")
@@ -208,15 +211,21 @@ fun HirayaPromoVideoScreen(
             setMediaItem(MediaItem.fromUri(promoUri))
             repeatMode = Player.REPEAT_MODE_OFF
             volume = 1f
-            playWhenReady = true
+            playWhenReady = false
             prepare()
         }
     }
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                currentOnFirstFrame()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY) {
+                    currentOnFirstFrame()
+                } else if (playbackState == Player.STATE_ENDED) {
                     currentOnFinish()
                 }
             }
@@ -237,7 +246,11 @@ fun HirayaPromoVideoScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> exoPlayer.pause()
-                Lifecycle.Event.ON_RESUME -> exoPlayer.play()
+                Lifecycle.Event.ON_RESUME -> {
+                    if (exoPlayer.playWhenReady) {
+                        exoPlayer.play()
+                    }
+                }
                 else -> Unit
             }
         }
@@ -247,6 +260,19 @@ fun HirayaPromoVideoScreen(
         }
     }
 
+    return exoPlayer
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+fun HirayaPromoVideoScreen(
+    exoPlayer: ExoPlayer,
+    showSkipButton: Boolean,
+    onSkip: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentOnSkip by rememberUpdatedState(onSkip)
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -255,14 +281,14 @@ fun HirayaPromoVideoScreen(
     ) {
         AndroidView(
             factory = { ctx ->
-                PlayerView(ctx).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.view_promo_player, null, false) as PlayerView).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    setShutterBackgroundColor(android.graphics.Color.parseColor("#0B0A0C"))
+                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
                     player = exoPlayer
                 }
             },
@@ -274,42 +300,44 @@ fun HirayaPromoVideoScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Small Skip icon button on the top-right corner
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 10.dp, end = 12.dp)
-                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .clickable(role = Role.Button, onClickLabel = "Skip intro video") {
-                    currentOnFinish()
-                }
-                .testTag("promo_video_skip_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                color = Color(0x88141216),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(0.75.dp, Color(0x8CE7C067))
+        if (showSkipButton) {
+            // Small Skip icon button on the top-right corner
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 10.dp, end = 12.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(role = Role.Button, onClickLabel = "Skip intro video") {
+                        currentOnSkip()
+                    }
+                    .testTag("promo_video_skip_button"),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                Surface(
+                    color = Color(0x88141216),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.75.dp, Color(0x8CE7C067))
                 ) {
-                    Text(
-                        text = "Skip",
-                        color = Color(0xFFFFF4DC),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.SkipNext,
-                        contentDescription = "Skip",
-                        tint = Color(0xFFF5CA69),
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Skip",
+                            color = Color(0xFFFFF4DC),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.SkipNext,
+                            contentDescription = "Skip",
+                            tint = Color(0xFFF5CA69),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -324,12 +352,15 @@ fun AuthScreen(
     onDismissBanner: () -> Unit,
     onGoogleSignIn: () -> Unit,
     onAttemptSilentSignIn: () -> Unit,
+    attemptSilentSignInOnEnter: Boolean = true,
     showDebugGuestButton: Boolean = BuildConfig.DEBUG,
     onDebugGuestSignIn: () -> Unit = {}
 ) {
-    LaunchedEffect(Unit) {
-        Log.i(AuthRepository.DIAG_TAG, "[Stage 8] AuthScreen entered; triggering silent sign-in check")
-        onAttemptSilentSignIn()
+    LaunchedEffect(attemptSilentSignInOnEnter) {
+        if (attemptSilentSignInOnEnter) {
+            Log.i(AuthRepository.DIAG_TAG, "[Stage 8] AuthScreen entered; triggering silent sign-in check")
+            onAttemptSilentSignIn()
+        }
     }
     LaunchedEffect(statusMessage, statusIsError, isSigningIn) {
         if (!statusMessage.isNullOrBlank()) {
