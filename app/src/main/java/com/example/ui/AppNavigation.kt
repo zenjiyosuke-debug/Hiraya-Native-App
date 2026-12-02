@@ -94,6 +94,7 @@ import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
 import com.example.ui.screens.EventsMissionsScreen
 import com.example.ui.screens.HirayaLaunchSplashScreen
+import com.example.ui.screens.HirayaPromoVideoScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
@@ -131,6 +132,12 @@ object SettingsRoute
 @Serializable
 object AdminRoute
 
+private enum class LaunchIntroStage {
+    SPLASH_IMAGE,
+    PROMO_VIDEO,
+    APP_READY
+}
+
 @Composable
 fun HirayaAppRoot(viewModel: MainViewModel) {
     val context = LocalContext.current
@@ -140,28 +147,35 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
-    var splashHoldComplete by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!splashHoldComplete) {
-            delay(5_000L)
-            splashHoldComplete = true
+    var launchStage by rememberSaveable { mutableStateOf(LaunchIntroStage.SPLASH_IMAGE) }
+    LaunchedEffect(launchStage) {
+        if (launchStage == LaunchIntroStage.SPLASH_IMAGE) {
+            delay(2_600L)
+            launchStage = LaunchIntroStage.PROMO_VIDEO
         }
     }
 
-    val showLaunchSplash = !splashHoldComplete || accountState is AccountStreamState.Loading
-
     Crossfade(
-        targetState = showLaunchSplash,
-        animationSpec = tween(durationMillis = 450),
-        label = "hiraya_launch_splash_crossfade"
-    ) { isShowingSplash ->
-        if (isShowingSplash) {
-            HirayaLaunchSplashScreen()
-        } else {
-            when (val state = accountState) {
-                AccountStreamState.Loading -> {
-                    HirayaLaunchSplashScreen()
-                }
+        targetState = launchStage,
+        animationSpec = tween(durationMillis = 380),
+        label = "hiraya_launch_intro_crossfade"
+    ) { stage ->
+        when (stage) {
+            LaunchIntroStage.SPLASH_IMAGE -> {
+                HirayaLaunchSplashScreen(showProgress = true)
+            }
+
+            LaunchIntroStage.PROMO_VIDEO -> {
+                HirayaPromoVideoScreen(
+                    onFinish = { launchStage = LaunchIntroStage.APP_READY }
+                )
+            }
+
+            LaunchIntroStage.APP_READY -> {
+                when (val state = accountState) {
+                    AccountStreamState.Loading -> {
+                        HirayaLaunchSplashScreen(showProgress = false)
+                    }
 
                 AccountStreamState.Unauthenticated -> {
                     AuthScreen(
@@ -225,6 +239,7 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
             }
         }
     }
+}
 }
 
 @Composable
