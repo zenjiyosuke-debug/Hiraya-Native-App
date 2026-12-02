@@ -1,32 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root_intro_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#292826">
 
-    <!-- Layer 0: Main Jetpack Compose app shell (mounted seamlessly underneath) -->
-    <androidx.compose.ui.platform.ComposeView
-        android:id="@+id/compose_app_view"
+    <!-- Layer 0: Empty framework container; ComposeView is mounted lazily after splash Frame 1 -->
+    <FrameLayout
+        android:id="@+id/compose_host_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- Layer 1: Fullscreen TextureView promo video + top-right Skip pill -->
+    <!-- Layer 1: Pure framework TextureView promo video + top-right Skip pill -->
     <FrameLayout
         android:id="@+id/promo_video_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:background="#0B0A0C">
 
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/promo_player_view"
+        <TextureView
+            android:id="@+id/promo_texture_view"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            app:resize_mode="zoom"
-            app:shutter_background_color="@android:color/transparent"
-            app:surface_type="texture_view"
-            app:use_controller="false" />
+            android:layout_height="match_parent" />
 
         <FrameLayout
             android:id="@+id/promo_skip_button"
@@ -72,7 +67,7 @@
         </FrameLayout>
     </FrameLayout>
 
-    <!-- Layer 2: Instant Zygote-rendered fullscreen splash image -->
+    <!-- Layer 2: Instant framework fullscreen splash image + progress bar -->
     <FrameLayout
         android:id="@+id/splash_overlay_container"
         android:layout_width="match_parent"
