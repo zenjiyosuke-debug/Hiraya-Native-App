@@ -9,6 +9,8 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +42,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +93,7 @@ import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
 import com.example.ui.screens.EventsMissionsScreen
+import com.example.ui.screens.HirayaLaunchSplashScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
@@ -136,94 +140,88 @@ fun HirayaAppRoot(viewModel: MainViewModel) {
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
-    when (val state = accountState) {
-        AccountStreamState.Loading -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(HirayaVoid)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    color = HirayaSurface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
-                    shadowElevation = 12.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    var splashHoldComplete by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!splashHoldComplete) {
+            delay(5_000L)
+            splashHoldComplete = true
+        }
+    }
+
+    val showLaunchSplash = !splashHoldComplete || accountState is AccountStreamState.Loading
+
+    Crossfade(
+        targetState = showLaunchSplash,
+        animationSpec = tween(durationMillis = 450),
+        label = "hiraya_launch_splash_crossfade"
+    ) { isShowingSplash ->
+        if (isShowingSplash) {
+            HirayaLaunchSplashScreen()
+        } else {
+            when (val state = accountState) {
+                AccountStreamState.Loading -> {
+                    HirayaLaunchSplashScreen()
+                }
+
+                AccountStreamState.Unauthenticated -> {
+                    AuthScreen(
+                        isSigningIn = isSigningIn,
+                        statusMessage = statusMessage,
+                        statusIsError = statusIsError,
+                        onDismissBanner = viewModel::clearBanner,
+                        onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                        onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
+                        onDebugGuestSignIn = viewModel::enterDebugGuestMode
+                    )
+                }
+
+                is AccountStreamState.NeedsProfile -> {
+                    CompleteProfileScreen(
+                        firebaseUser = state.firebaseUser,
+                        isBusy = isBusy,
+                        statusMessage = statusMessage,
+                        statusIsError = statusIsError,
+                        onDismissBanner = viewModel::clearBanner,
+                        onSubmitProfile = viewModel::completeProfile,
+                        onSignOut = viewModel::signOut
+                    )
+                }
+
+                is AccountStreamState.Error -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(HirayaVoid)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        HirayaLogoWordmark(fontSizeSp = 28, vibrantCompact = true)
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = HirayaPink
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.widthIn(max = 420.dp)
+                        ) {
+                            Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
+                            Text(
+                                text = state.message,
+                                style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                            HirayaGradientButton(
+                                text = "Sign Out & Retry",
+                                onClick = viewModel::signOut,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                is AccountStreamState.Ready -> {
+                    key(state.account.uid) {
+                        AuthenticatedAppShell(
+                            account = state.account,
+                            viewModel = viewModel
                         )
                     }
                 }
-            }
-        }
-
-        AccountStreamState.Unauthenticated -> {
-            AuthScreen(
-                isSigningIn = isSigningIn,
-                statusMessage = statusMessage,
-                statusIsError = statusIsError,
-                onDismissBanner = viewModel::clearBanner,
-                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
-                onDebugGuestSignIn = viewModel::enterDebugGuestMode
-            )
-        }
-
-        is AccountStreamState.NeedsProfile -> {
-            CompleteProfileScreen(
-                firebaseUser = state.firebaseUser,
-                isBusy = isBusy,
-                statusMessage = statusMessage,
-                statusIsError = statusIsError,
-                onDismissBanner = viewModel::clearBanner,
-                onSubmitProfile = viewModel::completeProfile,
-                onSignOut = viewModel::signOut
-            )
-        }
-
-        is AccountStreamState.Error -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(HirayaVoid)
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.widthIn(max = 420.dp)
-                ) {
-                    Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
-                    Text(
-                        text = state.message,
-                        style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-                    HirayaGradientButton(
-                        text = "Sign Out & Retry",
-                        onClick = viewModel::signOut,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        }
-
-        is AccountStreamState.Ready -> {
-            key(state.account.uid) {
-                AuthenticatedAppShell(
-                    account = state.account,
-                    viewModel = viewModel
-                )
             }
         }
     }
@@ -452,13 +450,14 @@ private fun AuthenticatedAppShell(
                         }
 
                         Scaffold(
-                            containerColor = HirayaVoid,
+                            containerColor = if (isDiscoveryHome && !isFeaturedDiscoveryMode) Color(0xFF2E2E30) else HirayaVoid,
                             bottomBar = {
                                 if (!useRail && !isFeedFullscreen) {
                                     HirayaBottomNavBar(
                                         activeTab = activeTab,
                                         unreadChatsCount = unreadChats,
                                         onSelectTab = viewModel::selectTab,
+                                        isDiscoveryHome = isDiscoveryHome,
                                         isFeaturedMode = isFeaturedDiscoveryMode,
                                         hasActiveLiveRoom = hasActivePartyRoom
                                     )
@@ -898,6 +897,7 @@ private fun AuthenticatedAppShell(
                             navController.popBackStack()
                         },
                         onJoinSeat = viewModel::joinSeat,
+                        onMoveSeat = viewModel::moveSeat,
                         onLeaveSeat = viewModel::leaveSeat,
                         onToggleSeatMedia = viewModel::toggleSeatMedia,
                         onToggleSeatLock = viewModel::toggleSeatLock,

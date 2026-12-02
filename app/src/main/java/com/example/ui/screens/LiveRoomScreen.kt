@@ -258,6 +258,7 @@ fun LiveStageScreen(
     onLeave: () -> Unit,
     onEndRoom: (String) -> Unit,
     onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
+    onMoveSeat: (LiveRoom, Int, Int, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
     onLeaveSeat: (String, Int) -> Unit,
     onToggleSeatMedia: (String, LiveRoomSeat, Boolean, Boolean) -> Unit,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
@@ -518,7 +519,7 @@ fun LiveStageScreen(
             ).coerceAtLeast(2048)
             val recorder = runCatching {
                 AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.MIC,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
@@ -768,7 +769,7 @@ fun LiveStageScreen(
         }
     }
 
-    LaunchedEffect(room.id, isHost, mySeat?.seatIndex, canPublishLive) {
+    LaunchedEffect(room.id, isHost, canPublishLive) {
         onConnectLiveKit(
             room,
             canPublishLive,
@@ -860,14 +861,27 @@ fun LiveStageScreen(
     }
 
     val openJoinModePromptOrRequest: (Int?) -> Unit = { preferredSeatIdx ->
-        val targetIdx = preferredSeatIdx ?: firstOpenSeatIndex
-        if (room.isInvitationMode) {
-            onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
-        } else if (targetIdx != null) {
-            promptTargetSeatIndex = targetIdx
-            showAutoJoinPrompt = true
+        val currentSeat = mySeat
+        if (!isHost && currentSeat != null && preferredSeatIdx != null) {
+            if (preferredSeatIdx != currentSeat.seatIndex) {
+                onMoveSeat(
+                    room,
+                    currentSeat.seatIndex,
+                    preferredSeatIdx,
+                    if (room.typeEnum.isVoiceOnly) false else cameraEnabled,
+                    micEnabled
+                )
+            }
         } else {
-            showRequestsSheet = true
+            val targetIdx = preferredSeatIdx ?: firstOpenSeatIndex
+            if (room.isInvitationMode) {
+                onRequestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
+            } else if (targetIdx != null) {
+                promptTargetSeatIndex = targetIdx
+                showAutoJoinPrompt = true
+            } else {
+                showRequestsSheet = true
+            }
         }
     }
 
@@ -1099,6 +1113,7 @@ fun LiveStageScreen(
                 androidx.compose.runtime.key(room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostVideoTrack,
+                        mirror = isHost && useFrontCamera,
                         onInitRenderer = onInitLiveKitRenderer,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -2255,6 +2270,7 @@ private fun LiveFloatingHeartsOverlay(
 @Composable
 internal fun LiveKitVideoRendererView(
     track: VideoTrack,
+    mirror: Boolean = false,
     onInitRenderer: (TextureViewRenderer) -> Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -2267,7 +2283,7 @@ internal fun LiveKitVideoRendererView(
             if (!rendererInitialized) {
                 rendererInitialized = onInitRenderer(renderer)
             }
-            runCatching { renderer.setMirror(false) }
+            runCatching { renderer.setMirror(mirror) }
             runCatching { renderer.setEnableHardwareScaler(true) }
             runCatching { track.addRenderer(renderer) }
         }
@@ -2286,7 +2302,7 @@ internal fun LiveKitVideoRendererView(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 rendererInitialized = onInitRenderer(this)
-                runCatching { setMirror(false) }
+                runCatching { setMirror(mirror) }
                 runCatching { setEnableHardwareScaler(true) }
                 rendererRef = this
             }
@@ -2299,6 +2315,12 @@ internal fun LiveKitVideoRendererView(
                 clipToPadding = true
                 clipToOutline = true
                 addView(renderer)
+            }
+        },
+        update = { container ->
+            val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
+            if (renderer != null) {
+                runCatching { renderer.setMirror(mirror) }
             }
         },
         onRelease = { container ->

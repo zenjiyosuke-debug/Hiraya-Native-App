@@ -1849,6 +1849,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun moveSeat(
+        room: LiveRoom,
+        fromSeatIndex: Int,
+        toSeatIndex: Int,
+        isCameraOn: Boolean,
+        isMicOn: Boolean
+    ) {
+        val acc = currentAccount.value ?: return
+        if (acc.uid == room.hostUid || fromSeatIndex == toSeatIndex) return
+        if (toSeatIndex in room.lockedSeats) {
+            showBanner("Seat ${toSeatIndex + 1} is locked.", isError = true)
+            return
+        }
+        if (activeRoomSeats.value.any { it.seatIndex == toSeatIndex }) {
+            showBanner("Seat ${toSeatIndex + 1} is already occupied.", isError = true)
+            return
+        }
+        val effectiveCam = isCameraOn && !room.typeEnum.isVoiceOnly
+        if (isGuestAccount(acc)) {
+            val movedSeat = LiveRoomSeat(
+                id = toSeatIndex.toString(),
+                roomId = room.id,
+                seatIndex = toSeatIndex,
+                uid = acc.uid,
+                username = acc.username,
+                displayName = acc.displayName,
+                avatarUrl = acc.profilePicture,
+                bigoId = acc.bigoId,
+                familyRole = acc.familyRole,
+                isCameraOn = effectiveCam,
+                isMicOn = isMicOn,
+                joinedAt = Timestamp.now()
+            )
+            _guestSeatsByRoom.update { map ->
+                val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid || it.seatIndex == toSeatIndex }
+                map + (room.id to (others + movedSeat).sortedBy { it.seatIndex })
+            }
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.moveSeat(
+                room = room,
+                fromSeatIndex = fromSeatIndex,
+                toSeatIndex = toSeatIndex,
+                account = acc,
+                isCameraOn = effectiveCam,
+                isMicOn = isMicOn
+            ).onFailure { showBanner(it.message ?: "Unable to switch seat.", isError = true) }
+        }
+    }
+
     fun leaveSeat(roomId: String, seatIndex: Int) {
         if (isDebugGuestActive) {
             _guestSeatsByRoom.update { map ->

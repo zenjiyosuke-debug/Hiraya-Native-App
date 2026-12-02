@@ -189,9 +189,10 @@ val LIVE_STAGE_STICKERS = listOf(
 )
 
 @OptIn(ExperimentalCamera2Interop::class)
-private fun resolvePreferredHighFpsRange(
+fun resolvePreferredHighFpsRange(
     context: Context,
-    useFrontCamera: Boolean
+    useFrontCamera: Boolean,
+    targetMaxFps: Int = 120
 ): Range<Int>? = runCatching {
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
     val targetFacing = if (useFrontCamera) {
@@ -203,14 +204,25 @@ private fun resolvePreferredHighFpsRange(
         val chars = manager.getCameraCharacteristics(id)
         if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
-        val best = ranges
-            .filter { it.upper >= 30 }
-            .maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { it.upper })
-            ?: ranges.maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
+        val withinTarget = ranges.filter { it.upper in 30..targetMaxFps }
+        val best = withinTarget
+            .maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
+            ?: ranges.maxWithOrNull(
+                compareBy<Range<Int>> { it.upper.coerceAtMost(targetMaxFps) }.thenBy { it.lower }
+            )
         if (best != null) return best
     }
     null
 }.getOrNull()
+
+fun resolveOptimalCameraMaxFps(
+    context: Context,
+    useFrontCamera: Boolean,
+    targetMaxFps: Int = 120
+): Int {
+    val rangeMax = resolvePreferredHighFpsRange(context, useFrontCamera, targetMaxFps)?.upper
+    return (rangeMax ?: 60).coerceIn(30, targetMaxFps)
+}
 
 @OptIn(ExperimentalCamera2Interop::class)
 @Composable
@@ -246,20 +258,16 @@ fun LiveCameraPreviewSurface(
                         clipToOutline = true
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                        scaleX = if (useFrontCamera) -1f else 1f
                         previewViewRef = this
-                    }
-                },
-                update = { view ->
-                    // Un-mirror front camera preview so orientation matches true non-mirrored video
-                    val targetScaleX = if (useFrontCamera) -1f else 1f
-                    if (view.scaleX != targetScaleX) {
-                        view.scaleX = targetScaleX
                     }
                 },
                 modifier = Modifier
                     .fillMaxSize()
                     .clipToBounds()
+                    .graphicsLayer {
+                        // Un-mirror front camera preview around center so orientation matches true non-mirrored video
+                        scaleX = if (useFrontCamera) -1f else 1f
+                    }
             )
 
             DisposableEffect(previewViewRef, useFrontCamera, cameraEnabled, hasCameraPermission) {

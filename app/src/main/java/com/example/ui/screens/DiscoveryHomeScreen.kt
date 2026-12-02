@@ -4,6 +4,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -33,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Group
@@ -58,12 +58,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -230,8 +235,13 @@ fun DiscoveryHomeScreen(
                                 Text(
                                     text = tab.label,
                                     style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) HirayaPink else HirayaTextSecondary
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = when {
+                                            activeTab == DiscoveryTab.FEATURED && selected -> HirayaPink
+                                            activeTab == DiscoveryTab.FEATURED -> HirayaTextSecondary
+                                            selected -> Color(0xFFFFF4DC)
+                                            else -> Color(0xFFCBBFA9)
+                                        }
                                     )
                                 )
                             }
@@ -322,36 +332,98 @@ fun DiscoveryHomeScreen(
             }
         }
 
-        // Circular Pastel Pink-to-Sky-Blue Floating Go Live CTA (matches mockup bottom-right circle)
+        // Circular Obsidian & Champagne-Gold Crown + Star Sparkle Go Live CTA matching the top artwork
         if (activeTab != DiscoveryTab.FEATURED) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 14.dp, bottom = 14.dp)
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF7CB9FF), Color(0xFFBAACFF), Color(0xFFFF86C2))
+                            listOf(Color(0xFFFFF2C8), Color(0xFFE7B54F), Color(0xFFB37B21))
                         )
                     )
-                    .padding(2.5.dp)
+                    .padding(2.4.dp)
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFFF6CBE5), Color(0xFFCBD9FF), Color(0xFF8EC2FF))
+                            listOf(Color(0xFF2B2724), Color(0xFF131215))
                         )
                     )
                     .clickable(onClick = onOpenLiveSetup)
+                    .semantics { contentDescription = "Go Live" }
                     .testTag("go_live_fab"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.CardGiftcard,
-                    contentDescription = "Go Live",
-                    tint = Color(0xFFD93F8E),
-                    modifier = Modifier.size(25.dp)
-                )
+                Canvas(modifier = Modifier.size(26.dp)) {
+                    val sx = size.width / 24f
+                    val sy = size.height / 24f
+
+                    val wingBrush = Brush.linearGradient(
+                        colors = listOf(Color(0xFFFFF6DA), Color(0xFFF3C35F), Color(0xFFC58A2A)),
+                        start = Offset(3f * sx, 6f * sy),
+                        end = Offset(21f * sx, 20f * sy)
+                    )
+
+                    // Upper golden butterfly wings echoing the glowing butterflies in the Discover artwork
+                    val upperLeftWing = Path().apply {
+                        moveTo(11.5f * sx, 12.6f * sy)
+                        cubicTo(8.0f * sx, 6.4f * sy, 2.2f * sx, 7.2f * sy, 3.4f * sx, 12.0f * sy)
+                        cubicTo(4.0f * sx, 14.4f * sy, 8.2f * sx, 14.4f * sy, 11.5f * sx, 13.2f * sy)
+                        close()
+                    }
+                    drawPath(upperLeftWing, brush = wingBrush)
+
+                    val upperRightWing = Path().apply {
+                        moveTo(12.5f * sx, 12.6f * sy)
+                        cubicTo(16.0f * sx, 6.4f * sy, 21.8f * sx, 7.2f * sy, 20.6f * sx, 12.0f * sy)
+                        cubicTo(20.0f * sx, 14.4f * sy, 15.8f * sx, 14.4f * sy, 12.5f * sx, 13.2f * sy)
+                        close()
+                    }
+                    drawPath(upperRightWing, brush = wingBrush)
+
+                    // Lower butterfly wings
+                    val lowerLeftWing = Path().apply {
+                        moveTo(11.5f * sx, 13.6f * sy)
+                        cubicTo(7.4f * sx, 14.2f * sy, 5.0f * sx, 17.2f * sy, 7.2f * sx, 19.4f * sy)
+                        cubicTo(9.0f * sx, 20.8f * sy, 11.2f * sx, 17.8f * sy, 11.5f * sx, 14.2f * sy)
+                        close()
+                    }
+                    drawPath(lowerLeftWing, color = Color(0xFFE7B34E))
+
+                    val lowerRightWing = Path().apply {
+                        moveTo(12.5f * sx, 13.6f * sy)
+                        cubicTo(16.6f * sx, 14.2f * sy, 19.0f * sx, 17.2f * sy, 16.8f * sx, 19.4f * sy)
+                        cubicTo(15.0f * sx, 20.8f * sy, 12.8f * sx, 17.8f * sy, 12.5f * sx, 14.2f * sy)
+                        close()
+                    }
+                    drawPath(lowerRightWing, color = Color(0xFFE7B34E))
+
+                    // Delicate golden butterfly body
+                    drawLine(
+                        color = Color(0xFFFFF4D2),
+                        start = Offset(12f * sx, 10.2f * sy),
+                        end = Offset(12f * sx, 17.6f * sy),
+                        strokeWidth = 1.6f * sx,
+                        cap = StrokeCap.Round
+                    )
+
+                    // 4-point golden star sparkle above butterfly
+                    val sparkle = Path().apply {
+                        moveTo(12f * sx, 2.8f * sy)
+                        lineTo(12.8f * sx, 5.1f * sy)
+                        lineTo(15.1f * sx, 5.9f * sy)
+                        lineTo(12.8f * sx, 6.7f * sy)
+                        lineTo(12f * sx, 9.0f * sy)
+                        lineTo(11.2f * sx, 6.7f * sy)
+                        lineTo(8.9f * sx, 5.9f * sy)
+                        lineTo(11.2f * sx, 5.1f * sy)
+                        close()
+                    }
+                    drawPath(sparkle, color = Color(0xFFFFF4D2))
+                }
             }
         }
     }

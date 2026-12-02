@@ -1977,6 +1977,7 @@ private fun StageHostVideoTile(
                 key(room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostTrack,
+                        mirror = isHost && useFrontCamera,
                         onInitRenderer = onInitLiveKitRenderer,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -2256,6 +2257,7 @@ private fun StageMultiGuestSeatCard(
                     key(occupant?.uid ?: seatIdx) {
                         LiveKitVideoRendererView(
                             track = guestTrack,
+                            mirror = isLocalGuest && useFrontCamera,
                             onInitRenderer = onInitLiveKitRenderer,
                             modifier = Modifier.fillMaxSize()
                         )

@@ -639,6 +639,56 @@ class DiscoveryLiveRepository(
         }
     }
 
+    suspend fun moveSeat(
+        room: LiveRoom,
+        fromSeatIndex: Int,
+        toSeatIndex: Int,
+        account: UserAccount,
+        isCameraOn: Boolean,
+        isMicOn: Boolean
+    ): Result<Unit> {
+        if (account.uid == room.hostUid) {
+            return Result.failure(IllegalArgumentException("Host already holds the main stage."))
+        }
+        if (fromSeatIndex == toSeatIndex) return Result.success(Unit)
+        return try {
+            val ts = FieldValue.serverTimestamp()
+            val seatsCol = firestore.collection("liveRooms").document(room.id).collection("seats")
+            val payload = buildMap<String, Any> {
+                put("roomId", room.id)
+                put("seatIndex", toSeatIndex)
+                put("uid", account.uid)
+                put("username", account.username.take(32))
+                put("displayName", account.displayName.take(60))
+                put("avatarUrl", account.profilePicture.take(65536))
+                put("bigoId", account.bigoId.take(64))
+                put("familyRole", account.familyRole.take(32))
+                put("isCameraOn", isCameraOn)
+                put("isMicOn", isMicOn)
+                put("networkStatus", "stable")
+                if (room.isInvitationMode) {
+                    put("movedFromSeatIndex", fromSeatIndex)
+                }
+                put("joinedAt", ts)
+                put("updatedAt", ts)
+            }
+            val batch = firestore.batch()
+            batch.delete(seatsCol.document(fromSeatIndex.toString()))
+            batch.set(seatsCol.document(toSeatIndex.toString()), payload)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(e, OperationType.WRITE, "liveRooms/${room.id}/seats/$toSeatIndex"),
+                    e
+                )
+            )
+        }
+    }
+
     suspend fun toggleSeatMedia(
         roomId: String,
         seatIndex: Int,

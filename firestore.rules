@@ -1209,7 +1209,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomId', 'seatIndex', 'uid', 'username', 'displayName',
           'avatarUrl', 'bigoId', 'familyRole', 'isCameraOn', 'isMicOn',
-          'networkStatus', 'joinedAt', 'updatedAt'
+          'networkStatus', 'movedFromSeatIndex', 'joinedAt', 'updatedAt'
         ])
         && data.roomId == roomId
         && data.seatIndex is int && data.seatIndex >= 0 && data.seatIndex <= 11
@@ -1222,7 +1222,8 @@ service cloud.firestore {
         && data.familyRole is string && data.familyRole.size() >= 2 && data.familyRole.size() <= 32
         && data.isCameraOn is bool
         && data.isMicOn is bool
-        && (!('networkStatus' in data) || data.networkStatus in ['stable', 'weak', 'connecting']);
+        && (!('networkStatus' in data) || data.networkStatus in ['stable', 'weak', 'connecting'])
+        && (!('movedFromSeatIndex' in data) || (data.movedFromSeatIndex is int && data.movedFromSeatIndex >= 0 && data.movedFromSeatIndex <= 11 && data.movedFromSeatIndex != data.seatIndex));
     }
 
     function isValidLiveRoomViewer(data, roomId, viewerUid) {
@@ -1269,6 +1270,12 @@ service cloud.firestore {
               !('setupConfig' in roomData)
               || roomData.setupConfig == null
               || roomData.setupConfig.get('seatJoinMode', 'open') != 'invitation'
+              || (
+                'movedFromSeatIndex' in seatData
+                && exists(/databases/$(database)/documents/liveRooms/$(roomId)/seats/$(string(seatData.movedFromSeatIndex)))
+                && get(/databases/$(database)/documents/liveRooms/$(roomId)/seats/$(string(seatData.movedFromSeatIndex))).data.uid == request.auth.uid
+                && !existsAfter(/databases/$(database)/documents/liveRooms/$(roomId)/seats/$(string(seatData.movedFromSeatIndex)))
+              )
             )
           )
         );

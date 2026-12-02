@@ -581,6 +581,47 @@ test("Invitation mode blocks direct guest seat join and allows host or room admi
   });
   approveBatch.delete(aliceDb.collection("liveRooms").doc(roomId).collection("seatRequests").doc(BOB_UID));
   await assertSucceeds(approveBatch.commit());
+
+  // Non-atomic spoofed move without deleting source seat fails
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("2").set({
+      roomId,
+      seatIndex: 2,
+      uid: BOB_UID,
+      username: "bob",
+      displayName: "Display bob",
+      avatarUrl: "",
+      bigoId: "100333444",
+      familyRole: "Member",
+      isCameraOn: true,
+      isMicOn: true,
+      networkStatus: "stable",
+      movedFromSeatIndex: 0,
+      joinedAt: bobTs,
+      updatedAt: bobTs,
+    })
+  );
+
+  // Seated guest can atomically move from seat 0 to unlocked seat 2
+  const moveBatch = bobDb.batch();
+  moveBatch.delete(bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("0"));
+  moveBatch.set(bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("2"), {
+    roomId,
+    seatIndex: 2,
+    uid: BOB_UID,
+    username: "bob",
+    displayName: "Display bob",
+    avatarUrl: "",
+    bigoId: "100333444",
+    familyRole: "Member",
+    isCameraOn: true,
+    isMicOn: true,
+    networkStatus: "stable",
+    movedFromSeatIndex: 0,
+    joinedAt: bobTs,
+    updatedAt: bobTs,
+  });
+  await assertSucceeds(moveBatch.commit());
 });
 
 test("Room Daily Tasks: gift/mic contributions, milestone claims, inventory grants, and punishment locks", async () => {
