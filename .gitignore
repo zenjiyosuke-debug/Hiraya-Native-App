@@ -1,5 +1,14 @@
 node_modules/
 build/
+.gradle/
+.kotlin/
+.build-outputs/
+.cxx/
+.idea/
+*.iml
+*.apk
+*.aab
+local.properties
 coverage/
 .DS_Store
 *.log
@@ -7,3 +16,4 @@ coverage/
 .env*
 !.env.example
 .hiraya-data/
+
