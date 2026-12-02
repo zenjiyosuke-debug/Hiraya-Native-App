@@ -1,0 +1,546 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Flare
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.model.BeautyAdjustState
+import com.example.ui.screens.BeautyFilterPreset
+import com.example.ui.screens.ClickBouncePresetBox
+import com.example.ui.screens.LIVE_BEAUTY_FILTERS
+import com.example.ui.screens.resolveBeautyPreset
+import com.example.ui.theme.HirayaBorder
+import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaInnerPanel
+import com.example.ui.theme.HirayaLiveCtaCyan
+import com.example.ui.theme.HirayaPink
+import com.example.ui.theme.HirayaPinkDeep
+import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaSurfaceElevated
+import com.example.ui.theme.HirayaTextMuted
+import com.example.ui.theme.HirayaTextSecondary
+import com.example.ui.theme.HirayaViolet
+
+@Composable
+fun BeautyFilterControlPanel(
+    filterId: String,
+    beautyAdjust: BeautyAdjustState,
+    fillLightMode: String,
+    onSelectPreset: (BeautyFilterPreset) -> Unit,
+    onUpdateAdjust: (BeautyAdjustState) -> Unit,
+    onSelectFillLight: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    title: String = "Preset Filters & Beauty",
+    showFillLight: Boolean = true
+) {
+    val activePreset = remember(filterId) { resolveBeautyPreset(filterId) }
+    val presetDefaults = remember(activePreset.id) { activePreset.defaultAdjustState() }
+    val isModifiedFromPreset = beautyAdjust != presetDefaults
+    var showAdjustDrawer by remember { mutableStateOf(false) }
+
+    val activeRingBrush = remember {
+        Brush.linearGradient(
+            colors = listOf(HirayaPink, Color(0xFFEC4899), HirayaLiveCtaCyan)
+        )
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Header Row: Title + Active Preset Chip + Adjust Toggle + Reset
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (activePreset.id == "none" && !beautyAdjust.hasAnyAdjustment) {
+                            "Original Camera"
+                        } else if (isModifiedFromPreset) {
+                            "${activePreset.label} · Custom"
+                        } else {
+                            "${activePreset.label} · ${activePreset.subtitle}"
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (activePreset.id == "none" && !beautyAdjust.hasAnyAdjustment) {
+                            HirayaTextSecondary
+                        } else {
+                            HirayaPinkSoft
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (activePreset.id != "none" || beautyAdjust.hasAnyAdjustment) {
+                    Surface(
+                        color = HirayaInnerPanel,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, HirayaBorder),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                onSelectPreset(resolveBeautyPreset("none"))
+                            }
+                            .testTag("beauty_reset_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = "Reset filter to Original",
+                                tint = HirayaTextSecondary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Reset",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HirayaTextSecondary
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = if (showAdjustDrawer) HirayaPinkDeep else HirayaInnerPanel,
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (showAdjustDrawer) HirayaPinkSoft else HirayaBorder
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { showAdjustDrawer = !showAdjustDrawer }
+                        .testTag("beauty_adjust_toggle_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Toggle Adjust beauty sliders",
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (showAdjustDrawer) "Hide Adjust" else "Adjust",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bigo/TikTok-style Horizontal Circular Preset Bar
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            items(LIVE_BEAUTY_FILTERS, key = { it.id }) { preset ->
+                val selected = filterId == preset.id
+                BeautyPresetOrbItem(
+                    preset = preset,
+                    selected = selected,
+                    activeRingBrush = activeRingBrush,
+                    onClick = { onSelectPreset(preset) }
+                )
+            }
+        }
+
+        // Expandable Adjust Slider Drawer (0% - 100%)
+        AnimatedVisibility(
+            visible = showAdjustDrawer,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(
+                color = HirayaInnerPanel,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, HirayaBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Fine-Tune Preset (0–100%)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = HirayaGold
+                        )
+                        if (isModifiedFromPreset) {
+                            Text(
+                                text = "Restore Preset",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = HirayaLiveCtaCyan,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onUpdateAdjust(presetDefaults) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .testTag("beauty_restore_preset_defaults")
+                            )
+                        }
+                    }
+
+                    BeautyAdjustSliderRow(
+                        label = "Slim Face",
+                        value = beautyAdjust.slimFace,
+                        icon = Icons.Rounded.FaceRetouchingNatural,
+                        testTag = "beauty_slider_slim_face",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(slimFace = it)) }
+                    )
+                    BeautyAdjustSliderRow(
+                        label = "Nose",
+                        value = beautyAdjust.noseSlim,
+                        icon = Icons.Rounded.AutoAwesome,
+                        testTag = "beauty_slider_nose",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(noseSlim = it)) }
+                    )
+                    BeautyAdjustSliderRow(
+                        label = "Eyes",
+                        value = beautyAdjust.eyeEnlarge,
+                        icon = Icons.Rounded.Visibility,
+                        testTag = "beauty_slider_eyes",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(eyeEnlarge = it)) }
+                    )
+                    BeautyAdjustSliderRow(
+                        label = "Lipstick",
+                        value = beautyAdjust.lipstick,
+                        icon = Icons.Rounded.Favorite,
+                        testTag = "beauty_slider_lipstick",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(lipstick = it)) }
+                    )
+                    BeautyAdjustSliderRow(
+                        label = "Skin Smooth",
+                        value = beautyAdjust.skinSmooth,
+                        icon = Icons.Rounded.AutoAwesome,
+                        testTag = "beauty_slider_skin_smooth",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(skinSmooth = it)) }
+                    )
+                    BeautyAdjustSliderRow(
+                        label = "Glow Bright",
+                        value = beautyAdjust.skinBright,
+                        icon = Icons.Rounded.Flare,
+                        testTag = "beauty_slider_skin_bright",
+                        onValueChange = { onUpdateAdjust(beautyAdjust.copy(skinBright = it)) }
+                    )
+                }
+            }
+        }
+
+        // Fill Light Rim Mode
+        if (showFillLight) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Ring Fill Light",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = HirayaGold,
+                        fontWeight = FontWeight.Bold
+                    )
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    listOf(
+                        "off" to "Off",
+                        "soft" to "Soft White",
+                        "warm" to "Warm Halo"
+                    ).forEach { (mode, label) ->
+                        val selected = fillLightMode == mode
+                        ClickBouncePresetBox(
+                            onClick = { onSelectFillLight(mode) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("fill_light_mode_$mode")
+                        ) {
+                            Surface(
+                                color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (selected) HirayaLiveCtaCyan else HirayaBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 44.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Flare,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = label,
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BeautyPresetOrbItem(
+    preset: BeautyFilterPreset,
+    selected: Boolean,
+    activeRingBrush: Brush,
+    onClick: () -> Unit
+) {
+    ClickBouncePresetBox(
+        onClick = onClick,
+        modifier = Modifier
+            .width(66.dp)
+            .testTag("beauty_preset_${preset.id}")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .then(
+                        if (selected) {
+                            Modifier.border(
+                                width = 2.5.dp,
+                                brush = activeRingBrush,
+                                shape = CircleShape
+                            )
+                        } else {
+                            Modifier.border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.18f),
+                                shape = CircleShape
+                            )
+                        }
+                    )
+                    .padding(4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(preset.orbGradient)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    // Glossy highlight sheen
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.White.copy(alpha = 0.28f), Color.Transparent)
+                                )
+                            )
+                    )
+                    Text(
+                        text = preset.badgeGlyph,
+                        fontSize = if (preset.badgeGlyph.length == 1 && preset.badgeGlyph[0].isLetter()) 18.sp else 17.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                }
+
+                if (selected) {
+                    Surface(
+                        color = HirayaPink,
+                        shape = CircleShape,
+                        border = BorderStroke(1.5.dp, Color(0xFF131726)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(18.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "${preset.label} active",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = preset.label,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) HirayaPinkSoft else HirayaTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun BeautyAdjustSliderRow(
+    label: String,
+    value: Int,
+    icon: ImageVector,
+    testTag: String,
+    onValueChange: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (value > 0) HirayaPinkSoft else HirayaTextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+            Text(
+                text = "$value%",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (value > 0) HirayaPinkSoft else HirayaTextMuted
+            )
+        }
+
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.toInt().coerceIn(0, 100)) },
+            valueRange = 0f..100f,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = HirayaPink,
+                inactiveTrackColor = HirayaSurfaceElevated
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .testTag(testTag)
+        )
+    }
+}

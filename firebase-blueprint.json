@@ -612,6 +612,41 @@
         "lastSeenAt"
       ]
     },
+    "LiveSeatReaction": {
+      "title": "LiveSeatReaction",
+      "description": "Real-time animated seat emoji reaction triggered by the room host (seatIndex -1) or a seated guest (seatIndex 0..11).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "seatIndex": { "type": "integer" },
+        "emojiId": {
+          "type": "string",
+          "enum": [
+            "squinting_tongue",
+            "joy",
+            "partying_face",
+            "heart_face",
+            "head_shake",
+            "grin",
+            "loudly_crying",
+            "holding_back_tears"
+          ]
+        },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "nonce": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "roomId",
+        "seatIndex",
+        "emojiId",
+        "displayName",
+        "nonce",
+        "updatedAt"
+      ]
+    },
     "RoomDailyTask": {
       "title": "RoomDailyTask",
       "description": "Configurable-timezone daily task cycle aggregate document keyed by YYYY-MM-DD under liveRooms/{roomId}/daily_tasks.",
@@ -1094,6 +1129,10 @@
     },
     "/liveRooms/{roomId}/seatRequests/{reqUid}": {
       "description": "Guest seat join requests inside multi-guest, voice, or video rooms."
+    },
+    "/liveRooms/{roomId}/seatReactions/{reactorUid}": {
+      "schema": { "$ref": "#/entities/LiveSeatReaction" },
+      "description": "Real-time animated emoji popups displayed over the active user's host or guest seat box."
     },
     "/users/{userId}/inventory/{itemId}": {
       "schema": { "$ref": "#/entities/UserInventoryItem" },

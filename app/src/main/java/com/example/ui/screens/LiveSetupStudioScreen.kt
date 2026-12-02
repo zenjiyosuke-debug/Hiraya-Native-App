@@ -138,13 +138,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import androidx.compose.material3.BottomSheetDefaults
 import com.example.core.PermissionUtils
 import com.example.data.catalog.HirayaCatalogs
+import com.example.data.model.BeautyAdjustState
 import com.example.data.model.HirayaEvent
 import com.example.data.model.HostInitialLiveMedia
 import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.UserAccount
+import com.example.ui.components.BeautyFilterControlPanel
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.SyncImmersiveDialogWindow
@@ -264,6 +267,7 @@ fun LiveSetupStudioScreen(
     var previewCamOn by remember { mutableStateOf(true) }
     var useFrontCamera by remember { mutableStateOf(true) }
     var filterId by remember { mutableStateOf("none") }
+    var beautyAdjust by remember { mutableStateOf(BeautyAdjustState()) }
     var fillLightMode by remember { mutableStateOf("off") }
     var effectId by remember { mutableStateOf("none") }
     var gamePlatform by remember { mutableStateOf("phone") }
@@ -374,7 +378,8 @@ fun LiveSetupStudioScreen(
                 useFrontCamera = useFrontCamera,
                 filterId = filterId,
                 fillLightMode = fillLightMode,
-                effectId = effectId
+                effectId = effectId,
+                beautyAdjust = beautyAdjust
             )
         )
     }
@@ -417,6 +422,7 @@ fun LiveSetupStudioScreen(
                 filterId = filterId,
                 fillLightMode = fillLightMode,
                 effectId = effectId,
+                beautyAdjust = beautyAdjust,
                 onRequestCameraPermission = {
                     if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
                     else camPermLauncher.launch(Manifest.permission.CAMERA)
@@ -1039,6 +1045,7 @@ fun LiveSetupStudioScreen(
                                         hasCameraPermission = hasCameraPermission,
                                         filterId = filterId,
                                         fillLightMode = fillLightMode,
+                                        beautyAdjust = beautyAdjust,
                                         onRequestCameraPermission = { camPermLauncher.launch(Manifest.permission.CAMERA) },
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -1141,7 +1148,7 @@ fun LiveSetupStudioScreen(
                         expanded = isLiveToolsExpanded,
                         cameraOn = previewCamOn && hasCameraPermission,
                         fillLightOn = fillLightMode != "off",
-                        hasBeautyOrFilter = filterId != "none",
+                        hasBeautyOrFilter = filterId != "none" || beautyAdjust.hasAnyAdjustment,
                         hasMagic = effectId != "none",
                         onFlipCamera = { useFrontCamera = !useFrontCamera },
                         onOpenBeauty = { activeSheet = StudioToolSheet.BEAUTY },
@@ -1180,7 +1187,7 @@ fun LiveSetupStudioScreen(
                     // Mode-Adaptive 5-Icon Studio Toolbar
                     StudioBottomToolbarRow(
                         selectedType = selectedType,
-                        hasBeautyOrFilter = filterId != "none" || fillLightMode != "off",
+                        hasBeautyOrFilter = filterId != "none" || beautyAdjust.hasAnyAdjustment || fillLightMode != "off",
                         hasMagic = effectId != "none",
                         onFlipCamera = { useFrontCamera = !useFrontCamera },
                         onOpenSheet = { activeSheet = it }
@@ -1403,6 +1410,7 @@ fun LiveSetupStudioScreen(
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
             containerColor = if (isWhiteSheet) Color.White else HirayaSurface,
+            scrimColor = if (sheet == StudioToolSheet.BEAUTY) Color.Black.copy(alpha = 0.14f) else BottomSheetDefaults.ScrimColor,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             dragHandle = if (sheet == StudioToolSheet.SEATS) null else {
                 {
@@ -2062,54 +2070,17 @@ fun LiveSetupStudioScreen(
                     }
 
                     StudioToolSheet.BEAUTY -> {
-                        Text("Camera Beauty & Filter", style = MaterialTheme.typography.titleMedium.copy(color = Color.White, fontWeight = FontWeight.Bold))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(LIVE_BEAUTY_FILTERS, key = { it.id }) { preset ->
-                                val selected = filterId == preset.id
-                                ClickBouncePresetBox(onClick = { filterId = preset.id }) {
-                                    Surface(
-                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(12.dp)
-                                                    .clip(CircleShape)
-                                                    .background(preset.accentHex)
-                                            )
-                                            Text(preset.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Text("Fill Light Rim", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf("off" to "Off", "soft" to "Soft White", "warm" to "Warm Halo").forEach { (mode, label) ->
-                                val selected = fillLightMode == mode
-                                ClickBouncePresetBox(
-                                    onClick = { fillLightMode = mode },
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Surface(
-                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        BeautyFilterControlPanel(
+                            filterId = filterId,
+                            beautyAdjust = beautyAdjust,
+                            fillLightMode = fillLightMode,
+                            onSelectPreset = { preset ->
+                                filterId = preset.id
+                                beautyAdjust = preset.defaultAdjustState()
+                            },
+                            onUpdateAdjust = { beautyAdjust = it },
+                            onSelectFillLight = { fillLightMode = it }
+                        )
                     }
 
                     StudioToolSheet.MAGIC -> {

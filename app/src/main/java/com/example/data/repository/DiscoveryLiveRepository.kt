@@ -16,6 +16,7 @@ import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveRoomYouTubeState
+import com.example.data.model.LiveSeatReaction
 import com.example.data.model.LiveSeatRequest
 import com.example.data.model.PkBattle
 import com.example.data.model.RoomDailyTaskDoc
@@ -918,6 +919,79 @@ class DiscoveryLiveRepository(
     }.catch { e ->
         if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
         emit(emptyList())
+    }
+
+    fun observeSeatReactions(roomId: String): Flow<List<LiveSeatReaction>> = callbackFlow {
+        if (roomId.isBlank()) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val reg = firestore.collection("liveRooms").document(roomId)
+            .collection("seatReactions")
+            .addSnapshotListener { snap, error ->
+                if (error != null) {
+                    FirestoreErrorHandler.handle(error, OperationType.LIST, "liveRooms/$roomId/seatReactions")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val list = snap?.documents?.mapNotNull { d ->
+                    val emojiId = d.getString("emojiId").orEmpty()
+                    if (emojiId.isBlank()) return@mapNotNull null
+                    LiveSeatReaction(
+                        uid = d.getString("uid") ?: d.id,
+                        roomId = d.getString("roomId") ?: roomId,
+                        seatIndex = (d.get("seatIndex") as? Number)?.toInt() ?: -1,
+                        emojiId = emojiId,
+                        displayName = d.getString("displayName") ?: "Member",
+                        nonce = (d.get("nonce") as? Number)?.toLong() ?: 0L,
+                        updatedAt = d.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    )
+                }.orEmpty()
+                trySend(list)
+            }
+        awaitClose { reg.remove() }
+    }.catch { e ->
+        if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
+        emit(emptyList())
+    }
+
+    suspend fun sendSeatReaction(
+        roomId: String,
+        seatIndex: Int,
+        emojiId: String,
+        account: UserAccount
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
+        if (roomId.isBlank()) return Result.failure(IllegalArgumentException("Room unavailable."))
+        if (seatIndex !in -1..11) return Result.failure(IllegalArgumentException("Invalid seat position."))
+        val safeName = account.displayName.trim().ifBlank { account.username.ifBlank { "Member" } }.take(60)
+        val nonce = System.currentTimeMillis().coerceAtLeast(1L)
+        return try {
+            val payload = mapOf(
+                "uid" to uid,
+                "roomId" to roomId,
+                "seatIndex" to seatIndex,
+                "emojiId" to emojiId,
+                "displayName" to safeName,
+                "nonce" to nonce,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            firestore.collection("liveRooms").document(roomId)
+                .collection("seatReactions").document(uid)
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(e, OperationType.WRITE, "liveRooms/$roomId/seatReactions/$uid"),
+                    e
+                )
+            )
+        }
     }
 
     suspend fun requestSeat(roomId: String, account: UserAccount, mode: String = "voice"): Result<Unit> {

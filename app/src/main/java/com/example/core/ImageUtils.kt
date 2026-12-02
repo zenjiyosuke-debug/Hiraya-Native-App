@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
+import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -15,6 +16,26 @@ object ImageUtils {
     const val MAX_COVER_LEN = 131072
     const val MAX_PROFILE_COVER_LEN = 204800
     const val MAX_FEED_IMAGE_LEN = 262144
+
+    private val decodedDataUrlCache = object : LruCache<String, ByteArray>(4 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray): Int = value.size.coerceAtLeast(1)
+    }
+
+    fun dataUrlCacheKey(dataUrl: String): String = "data_${dataUrl.length}_${dataUrl.hashCode()}"
+
+    fun getCachedDataUrlBytes(dataUrl: String): ByteArray? {
+        if (!dataUrl.startsWith("data:image/")) return null
+        return decodedDataUrlCache.get(dataUrlCacheKey(dataUrl))
+    }
+
+    suspend fun decodeDataUrlToBytesAsync(dataUrl: String): ByteArray? {
+        if (!dataUrl.startsWith("data:image/")) return null
+        val cacheKey = dataUrlCacheKey(dataUrl)
+        decodedDataUrlCache.get(cacheKey)?.let { return it }
+        return withContext(Dispatchers.Default) {
+            decodeDataUrlToBytes(dataUrl)
+        }
+    }
 
     suspend fun compressUriToDataUrl(
         context: Context,
@@ -64,10 +85,16 @@ object ImageUtils {
 
     fun decodeDataUrlToBytes(dataUrl: String): ByteArray? {
         if (!dataUrl.startsWith("data:image/")) return null
+        val cacheKey = dataUrlCacheKey(dataUrl)
+        decodedDataUrlCache.get(cacheKey)?.let { return it }
         val commaIdx = dataUrl.indexOf(',')
         if (commaIdx <= 0) return null
         val b64 = dataUrl.substring(commaIdx + 1)
-        return runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
+        val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull() ?: return null
+        if (bytes.size <= 1024 * 1024) {
+            decodedDataUrlCache.put(cacheKey, bytes)
+        }
+        return bytes
     }
 
     private fun decodeScaledBitmap(

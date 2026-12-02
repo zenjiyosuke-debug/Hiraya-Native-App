@@ -1540,6 +1540,171 @@ test("Atomic virtual gift transactions: valid wallet transfer + room score succe
   await assertFails(bobDb.collection("wallets").doc(ALICE_UID).get());
 });
 
+test("Seat reactions: host and seated guests broadcast in real time while unseated viewers and spoofed writes fail", async () => {
+  await seedApprovedUser(ALICE_UID, "alice", "100111222");
+  await seedApprovedUser(BOB_UID, "bob", "100333444");
+  const VIEWER_UID = "viewer_hiraya_004";
+  await seedApprovedUser(VIEWER_UID, "viewer", "100999000");
+
+  const unauthDb = getDb(testEnv.unauthenticatedContext());
+  const aliceDb = getDb(testEnv.authenticatedContext(ALICE_UID));
+  const bobDb = getDb(testEnv.authenticatedContext(BOB_UID));
+  const viewerDb = getDb(testEnv.authenticatedContext(VIEWER_UID));
+
+  const roomId = "room_seat_emoji_01";
+  const aliceTs = serverTimestamp(aliceDb);
+  const bobTs = serverTimestamp(bobDb);
+
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).set({
+      id: roomId,
+      title: "Emoji Stage",
+      roomType: "voice",
+      hostUid: ALICE_UID,
+      hostName: "Display alice",
+      hostAvatar: "",
+      hostBigoId: "100111222",
+      maxSeats: 9,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Chat",
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [],
+      hostNetworkStatus: "stable",
+      createdAt: aliceTs,
+      updatedAt: aliceTs,
+    })
+  );
+
+  // Bob takes seat 2
+  await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("2").set({
+      roomId,
+      seatIndex: 2,
+      uid: BOB_UID,
+      username: "bob",
+      displayName: "Display bob",
+      avatarUrl: "",
+      bigoId: "100333444",
+      familyRole: "Member",
+      isCameraOn: false,
+      isMicOn: true,
+      networkStatus: "stable",
+      joinedAt: bobTs,
+      updatedAt: bobTs,
+    })
+  );
+
+  // Host Alice triggers seat reaction on host cell (seatIndex -1) and updates it
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      roomId,
+      seatIndex: -1,
+      emojiId: "partying_face",
+      displayName: "Display alice",
+      nonce: 1001,
+      updatedAt: aliceTs,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(ALICE_UID).update({
+      emojiId: "heart_face",
+      nonce: 1002,
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Seated guest Bob triggers seat reaction on seat 2
+  await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(BOB_UID).set({
+      uid: BOB_UID,
+      roomId,
+      seatIndex: 2,
+      emojiId: "joy",
+      displayName: "Display bob",
+      nonce: 2001,
+      updatedAt: bobTs,
+    })
+  );
+
+  // Viewer in room can list/read seat reactions in real time
+  await assertSucceeds(
+    viewerDb.collection("liveRooms").doc(roomId).collection("seatReactions").get()
+  );
+
+  // Unauthenticated users cannot read seat reactions
+  await assertFails(
+    unauthDb.collection("liveRooms").doc(roomId).collection("seatReactions").get()
+  );
+
+  // Unseated viewer cannot trigger a seat reaction on seat 1 or host seat -1
+  await assertFails(
+    viewerDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(VIEWER_UID).set({
+      uid: VIEWER_UID,
+      roomId,
+      seatIndex: 1,
+      emojiId: "grin",
+      displayName: "Display viewer",
+      nonce: 3001,
+      updatedAt: serverTimestamp(viewerDb),
+    })
+  );
+  await assertFails(
+    viewerDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(VIEWER_UID).set({
+      uid: VIEWER_UID,
+      roomId,
+      seatIndex: -1,
+      emojiId: "grin",
+      displayName: "Display viewer",
+      nonce: 3002,
+      updatedAt: serverTimestamp(viewerDb),
+    })
+  );
+
+  // Seated guest Bob cannot forge a reaction on another seat (seat 3) or invalid emojiId or ghost field
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(BOB_UID).set({
+      uid: BOB_UID,
+      roomId,
+      seatIndex: 3,
+      emojiId: "joy",
+      displayName: "Display bob",
+      nonce: 2002,
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(BOB_UID).set({
+      uid: BOB_UID,
+      roomId,
+      seatIndex: 2,
+      emojiId: "unknown_emoji",
+      displayName: "Display bob",
+      nonce: 2003,
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(BOB_UID).set({
+      uid: BOB_UID,
+      roomId,
+      seatIndex: 2,
+      emojiId: "joy",
+      displayName: "Display bob",
+      nonce: 2004,
+      updatedAt: new Date(Date.now() + 120000),
+    })
+  );
+});
+
+
 
 
 

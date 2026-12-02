@@ -88,6 +88,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -126,6 +127,7 @@ import com.example.core.PermissionUtils
 import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.catalog.HirayaDrawables
+import com.example.data.model.BeautyAdjustState
 import com.example.data.model.GiftTransaction
 import com.example.data.model.GlobalRankCategory
 import com.example.data.model.GlobalRankEntry
@@ -138,6 +140,7 @@ import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveRoomYouTubeState
+import com.example.data.model.LiveSeatReaction
 import com.example.data.model.LiveSeatRequest
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.PkBattle
@@ -162,6 +165,7 @@ import com.example.data.repository.YouTubeSearchResult
 import com.example.ui.components.GiftPickerSheet
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.SeatAnimatedEmojiPreset
 import com.example.ui.components.SyncImmersiveDialogWindow
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
@@ -264,6 +268,8 @@ fun LiveStageScreen(
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onRequestSeat: (String, String) -> Unit,
     onSendChat: (String, String) -> Unit,
+    seatReactions: List<LiveSeatReaction> = emptyList(),
+    onSendSeatEmoji: (SeatAnimatedEmojiPreset) -> Unit = {},
     onSendGift: (receiverUid: String, VirtualGiftItem, Int, String, String) -> Unit,
     onCreatePkChallenge: (String, LiveRoom) -> Unit,
     onRespondPk: (PkBattle, Boolean) -> Unit,
@@ -341,6 +347,15 @@ fun LiveStageScreen(
     }
     var filterId by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.filterId ?: "none") else "none")
+    }
+    var beautyAdjust by remember(room.id) {
+        mutableStateOf(
+            if (isHost) {
+                initialHostMedia?.beautyAdjust ?: resolveBeautyPreset(filterId).defaultAdjustState()
+            } else {
+                BeautyAdjustState()
+            }
+        )
     }
     var fillLightMode by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.fillLightMode ?: "off") else "off")
@@ -803,6 +818,27 @@ fun LiveStageScreen(
         }
     }
 
+    val roomEnteredAtMs = remember(room.id) { System.currentTimeMillis() }
+    val consumedReactionKeys = remember(room.id) { mutableSetOf<String>() }
+    val visibleSeatReactionsByUid = remember(room.id) { mutableStateMapOf<String, LiveSeatReaction>() }
+    val reactionScope = rememberCoroutineScope()
+
+    LaunchedEffect(room.id, seatReactions) {
+        seatReactions.forEach { reaction ->
+            val key = "${reaction.uid}:${reaction.nonce}:${reaction.emojiId}"
+            val tsMs = reaction.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+            if (tsMs >= roomEnteredAtMs - 5_000L && consumedReactionKeys.add(key)) {
+                reactionScope.launch {
+                    visibleSeatReactionsByUid[reaction.uid] = reaction
+                    delay(3_800L)
+                    if (visibleSeatReactionsByUid[reaction.uid]?.nonce == reaction.nonce) {
+                        visibleSeatReactionsByUid.remove(reaction.uid)
+                    }
+                }
+            }
+        }
+    }
+
     val activePk = pkBattles.firstOrNull {
         it.status in setOf("pending", "active") && (
             it.id == room.pkBattleId ||
@@ -1114,6 +1150,9 @@ fun LiveStageScreen(
                     LiveKitVideoRendererView(
                         track = hostVideoTrack,
                         mirror = isHost && useFrontCamera,
+                        filterId = if (isHost) filterId else "none",
+                        beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                        fillLightMode = if (isHost) fillLightMode else "off",
                         onInitRenderer = onInitLiveKitRenderer,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1138,6 +1177,7 @@ fun LiveStageScreen(
                     filterId = filterId,
                     fillLightMode = fillLightMode,
                     effectId = "none",
+                    beautyAdjust = beautyAdjust,
                     onRequestCameraPermission = { camPermLauncher.launch(Manifest.permission.CAMERA) },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1389,6 +1429,7 @@ fun LiveStageScreen(
                                     account = account,
                                     isHost = isHost,
                                     seats = seats,
+                                    seatReactionsByUid = visibleSeatReactionsByUid,
                                     giftTransactions = giftTransactions,
                                     liveKitStatus = liveKitStatus,
                                     liveKitTracks = liveKitTracks,
@@ -1402,6 +1443,7 @@ fun LiveStageScreen(
                                     hasAudioPermission = hasAudioPermission,
                                     useFrontCamera = useFrontCamera,
                                     filterId = filterId,
+                                    beautyAdjust = beautyAdjust,
                                     fillLightMode = fillLightMode,
                                     hostLevel = hostMember?.userLevel ?: account.userLevel,
                                     onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1422,6 +1464,7 @@ fun LiveStageScreen(
                             account = account,
                             isHost = isHost,
                             seats = seats,
+                            seatReactionsByUid = visibleSeatReactionsByUid,
                             giftTransactions = giftTransactions,
                             liveKitStatus = liveKitStatus,
                             liveKitTracks = liveKitTracks,
@@ -1435,6 +1478,7 @@ fun LiveStageScreen(
                             hasAudioPermission = hasAudioPermission,
                             useFrontCamera = useFrontCamera,
                             filterId = filterId,
+                            beautyAdjust = beautyAdjust,
                             fillLightMode = fillLightMode,
                             hostLevel = hostMember?.userLevel ?: account.userLevel,
                             onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1892,7 +1936,7 @@ fun LiveStageScreen(
             micEnabled = micEnabled,
             cameraEnabled = cameraEnabled,
             pendingRequestsCount = seatRequests.size,
-            hasActiveBeautyOrEffect = filterId != "none" || fillLightMode != "off" || effectId != "none",
+            hasActiveBeautyOrEffect = filterId != "none" || beautyAdjust.hasAnyAdjustment || fillLightMode != "off" || effectId != "none",
             onDismiss = { showMenuSheet = false },
             onToggleMic = toggleMicAction,
             onToggleCamera = toggleCameraAction,
@@ -1912,13 +1956,22 @@ fun LiveStageScreen(
     }
 
     if (showStickersSheet) {
+        val currentSeatLabel = when {
+            isHost && room.maxSeats > 0 -> "Host Stage"
+            mySeat != null -> "Seat #${mySeat.seatIndex + 1}"
+            else -> null
+        }
         LiveStickersBottomSheet(
+            isSeatedOrHost = isHost || mySeat != null,
+            hasSeatGrid = room.maxSeats > 0,
+            seatLabel = currentSeatLabel,
             onDismiss = { showStickersSheet = false },
             onPickSticker = { sticker ->
                 activeStickerEmoji = sticker.emoji
                 stickerBurstNonce += 1
                 onSendChat(room.id, "${sticker.emoji} ${sticker.label}")
-            }
+            },
+            onPickSeatEmoji = onSendSeatEmoji
         )
     }
 
@@ -1928,9 +1981,11 @@ fun LiveStageScreen(
             room = room,
             isVoiceOnly = room.typeEnum.isVoiceOnly,
             filterId = filterId,
+            beautyAdjust = beautyAdjust,
             fillLightMode = fillLightMode,
             effectId = effectId,
             onSelectFilter = { filterId = it },
+            onUpdateBeautyAdjust = { beautyAdjust = it },
             onSelectFillLight = { fillLightMode = it },
             onSelectEffect = { effectId = it },
             onUpdateRoomSetup = onUpdateRoomSetup,
@@ -2271,11 +2326,15 @@ private fun LiveFloatingHeartsOverlay(
 internal fun LiveKitVideoRendererView(
     track: VideoTrack,
     mirror: Boolean = false,
+    filterId: String = "none",
+    beautyAdjust: BeautyAdjustState = BeautyAdjustState(),
+    fillLightMode: String = "off",
     onInitRenderer: (TextureViewRenderer) -> Boolean,
     modifier: Modifier = Modifier
 ) {
     var rendererRef by remember { mutableStateOf<TextureViewRenderer?>(null) }
     var rendererInitialized by remember { mutableStateOf(false) }
+    val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
 
     DisposableEffect(track, rendererRef) {
         val renderer = rendererRef
@@ -2294,46 +2353,61 @@ internal fun LiveKitVideoRendererView(
         }
     }
 
-    AndroidView(
-        factory = { ctx ->
-            val renderer = TextureViewRenderer(ctx).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                rendererInitialized = onInitRenderer(this)
-                runCatching { setMirror(mirror) }
-                runCatching { setEnableHardwareScaler(true) }
-                rendererRef = this
-            }
-            FrameLayout(ctx).apply {
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                clipChildren = true
-                clipToPadding = true
-                clipToOutline = true
-                addView(renderer)
-            }
-        },
-        update = { container ->
-            val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
-            if (renderer != null) {
-                runCatching { renderer.setMirror(mirror) }
-            }
-        },
-        onRelease = { container ->
-            val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
-            if (renderer != null) {
-                runCatching { track.removeRenderer(renderer) }
-                runCatching { renderer.release() }
-            }
-            rendererRef = null
-            rendererInitialized = false
-        },
-        modifier = modifier.clipToBounds()
-    )
+    Box(modifier = modifier.clipToBounds()) {
+        AndroidView(
+            factory = { ctx ->
+                val renderer = TextureViewRenderer(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    rendererInitialized = onInitRenderer(this)
+                    runCatching { setMirror(mirror) }
+                    runCatching { setEnableHardwareScaler(true) }
+                    rendererRef = this
+                }
+                FrameLayout(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    clipChildren = true
+                    clipToPadding = true
+                    clipToOutline = true
+                    addView(renderer)
+                }
+            },
+            update = { container ->
+                val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
+                if (renderer != null) {
+                    runCatching { renderer.setMirror(mirror) }
+                }
+            },
+            onRelease = { container ->
+                val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
+                if (renderer != null) {
+                    runCatching { track.removeRenderer(renderer) }
+                    runCatching { renderer.release() }
+                }
+                rendererRef = null
+                rendererInitialized = false
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .graphicsLayer {
+                    renderEffect = beautyRenderEffect
+                }
+        )
+        if (filterId != "none" || beautyAdjust.hasAnyAdjustment || fillLightMode != "off") {
+            LiveBeautyFilterVisualLayer(
+                filterId = filterId,
+                beautyAdjust = beautyAdjust,
+                fillLightMode = fillLightMode,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled")

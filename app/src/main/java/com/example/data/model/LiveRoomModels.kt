@@ -79,13 +79,27 @@ data class LiveRoomSetupConfig(
     }
 }
 
+@Keep
+data class BeautyAdjustState(
+    val slimFace: Int = 0,
+    val noseSlim: Int = 0,
+    val eyeEnlarge: Int = 0,
+    val skinSmooth: Int = 0,
+    val skinBright: Int = 0,
+    val lipstick: Int = 0
+) {
+    val hasAnyAdjustment: Boolean
+        get() = slimFace > 0 || noseSlim > 0 || eyeEnlarge > 0 || skinSmooth > 0 || skinBright > 0 || lipstick > 0
+}
+
 data class HostInitialLiveMedia(
     val cameraEnabled: Boolean = true,
     val micEnabled: Boolean = true,
     val useFrontCamera: Boolean = true,
     val filterId: String = "none",
     val fillLightMode: String = "off",
-    val effectId: String = "none"
+    val effectId: String = "none",
+    val beautyAdjust: BeautyAdjustState = BeautyAdjustState()
 )
 
 @Keep
@@ -206,6 +220,18 @@ data class LiveSeatRequest(
     val requestMode: String = "voice",
     val status: String = "pending",
     val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class LiveSeatReaction(
+    val uid: String = "",
+    val roomId: String = "",
+    val seatIndex: Int = -1,
+    val emojiId: String = "",
+    val displayName: String = "",
+    val nonce: Long = 0L,
+    val updatedAt: Timestamp? = null
 )
 
 @Keep

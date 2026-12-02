@@ -41,6 +41,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,6 +76,21 @@ enum class DiscoveryCardVariant {
     EXPLORE,
     NEARBY
 }
+
+private val ExploreScrimBrush = Brush.verticalGradient(
+    0.0f to Color.Transparent,
+    0.5f to Color.Black.copy(alpha = 0.35f),
+    1.0f to Color.Black.copy(alpha = 0.82f)
+)
+
+private val CardBottomScrimBrush = Brush.verticalGradient(
+    0.0f to Color.Transparent,
+    0.48f to Color.Black.copy(alpha = 0.30f),
+    1.0f to Color(0xCC0D101B)
+)
+
+private val VoiceJoinGoldBrush = Brush.horizontalGradient(listOf(HirayaPink, HirayaSkyBlue))
+private val VoiceJoinBlueBrush = Brush.horizontalGradient(listOf(HirayaSkyBlue, HirayaPink))
 
 fun formatCompactCount(value: Int): String {
     val safe = value.coerceAtLeast(0)
@@ -126,16 +142,20 @@ fun LiveStreamCard(
         rankNumber != null &&
         rankNumber in 1..3
 
-    val (countryCode, countryLabel) = HirayaExploreCountries.inferCountryCode(
-        "$hostCountry $hostCity ${room.category}"
-    )
+    val (countryCode, countryLabel) = remember(room.id, hostCountry, hostCity, room.category) {
+        HirayaExploreCountries.inferCountryCode(
+            "$hostCountry $hostCity ${room.category}"
+        )
+    }
     val locationLabel = hostCity.trim().ifBlank { countryLabel }
 
-    val fallbackCoverRes = when (abs(room.id.hashCode()) % 4) {
-        0 -> com.example.R.drawable.img_live_cover_1_1796155464852
-        1 -> com.example.R.drawable.img_live_cover_2_1796155464963
-        2 -> com.example.R.drawable.img_live_cover_3_1796155465182
-        else -> com.example.R.drawable.img_live_cover_4_1796155466033
+    val fallbackCoverRes = remember(room.id) {
+        when (abs(room.id.hashCode()) % 4) {
+            0 -> com.example.R.drawable.img_live_cover_1_1796155464852
+            1 -> com.example.R.drawable.img_live_cover_2_1796155464963
+            2 -> com.example.R.drawable.img_live_cover_3_1796155465182
+            else -> com.example.R.drawable.img_live_cover_4_1796155466033
+        }
     }
 
     if (variant == DiscoveryCardVariant.EXPLORE) {
@@ -154,6 +174,7 @@ fun LiveStreamCard(
                     urlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
                     contentDescription = room.title.ifBlank { room.hostName },
                     fallbackDrawableRes = fallbackCoverRes,
+                    maxDecodePx = 420,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -161,13 +182,7 @@ fun LiveStreamCard(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .height(56.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                0.0f to Color.Transparent,
-                                0.5f to Color.Black.copy(alpha = 0.35f),
-                                1.0f to Color.Black.copy(alpha = 0.82f)
-                            )
-                        )
+                        .background(ExploreScrimBrush)
                 )
                 if (isChannel) {
                     Surface(
@@ -231,6 +246,7 @@ fun LiveStreamCard(
                 urlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
                 contentDescription = room.title.ifBlank { room.hostName },
                 fallbackDrawableRes = fallbackCoverRes,
+                maxDecodePx = 540,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -240,13 +256,7 @@ fun LiveStreamCard(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .fillMaxHeight(0.42f)
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to Color.Transparent,
-                            0.48f to Color.Black.copy(alpha = 0.30f),
-                            1.0f to Color(0xCC0D101B)
-                        )
-                    )
+                    .background(CardBottomScrimBrush)
             )
 
             // Top row: Mockup Dual-Layer Frosted Capsule + Circular Colored Icon Disc (Left) | Viewer Pill (Right)
@@ -670,12 +680,7 @@ fun VoiceRoomCard(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    if (isGoldVariant) listOf(HirayaPink, HirayaSkyBlue)
-                                    else listOf(HirayaSkyBlue, HirayaPink)
-                                )
-                            )
+                            .background(if (isGoldVariant) VoiceJoinGoldBrush else VoiceJoinBlueBrush)
                             .padding(horizontal = 11.dp, vertical = 4.dp)
                     ) {
                         Row(

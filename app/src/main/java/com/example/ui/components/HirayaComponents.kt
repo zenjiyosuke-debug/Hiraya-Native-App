@@ -56,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.core.DevicePerformance
 import com.example.core.ImageUtils
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
@@ -121,6 +123,27 @@ import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlayfairDisplayFamily
 
+private val BackdropVerticalBrush = Brush.verticalGradient(
+    0.0f to HirayaVoid,
+    0.45f to Color(0xFF191E30),
+    1.0f to HirayaObsidian
+)
+
+private val BackdropRadialBrush = Brush.radialGradient(
+    colors = listOf(
+        HirayaPink.copy(alpha = 0.055f),
+        HirayaSkyBlue.copy(alpha = 0.03f),
+        Color.Transparent
+    ),
+    center = Offset(780f, 120f),
+    radius = 720f
+)
+
+private val PlaceholderSurfaceBrush = Brush.linearGradient(listOf(HirayaSurface, HirayaVoid))
+private val RingBrushRoyal = Brush.linearGradient(listOf(HirayaChampagneGold, HirayaPink, HirayaChampagneGold))
+private val RingBrushLeader = Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
+private val RingBrushMember = Brush.linearGradient(listOf(HirayaBorder, HirayaSurfaceElevated))
+
 @Composable
 fun HirayaAppBackdrop(
     modifier: Modifier = Modifier,
@@ -130,28 +153,12 @@ fun HirayaAppBackdrop(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    0.0f to HirayaVoid,
-                    0.45f to Color(0xFF191E30),
-                    1.0f to HirayaObsidian
-                )
-            )
+            .background(BackdropVerticalBrush)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            HirayaPink.copy(alpha = 0.055f),
-                            HirayaSkyBlue.copy(alpha = 0.03f),
-                            Color.Transparent
-                        ),
-                        center = Offset(780f, 120f),
-                        radius = 720f
-                    )
-                )
+                .background(BackdropRadialBrush)
         )
     }
 }
@@ -167,8 +174,23 @@ fun HirayaImage(
     crossfade: Boolean = true
 ) {
     val context = LocalContext.current
+    val isLowEnd = remember(context) { DevicePerformance.isLowEndDevice(context) }
+    val effectiveCrossfade = crossfade && !isLowEnd
     val localRes = remember(urlOrKey) { HirayaDrawables.resolveLocalDrawable(urlOrKey) }
-    val decodedBytes = remember(urlOrKey) { ImageUtils.decodeDataUrlToBytes(urlOrKey) }
+    val isDataUrl = remember(urlOrKey) { urlOrKey.startsWith("data:image/") }
+    val isRemoteUrl = remember(urlOrKey) {
+        urlOrKey.startsWith("http://") || urlOrKey.startsWith("https://")
+    }
+    val decodedBytes by produceState<ByteArray?>(
+        initialValue = remember(urlOrKey) { ImageUtils.getCachedDataUrlBytes(urlOrKey) },
+        key1 = urlOrKey
+    ) {
+        value = if (localRes == null && isDataUrl) {
+            ImageUtils.decodeDataUrlToBytesAsync(urlOrKey)
+        } else {
+            null
+        }
+    }
 
     when {
         localRes != null -> {
@@ -180,26 +202,37 @@ fun HirayaImage(
             )
         }
         decodedBytes != null -> {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+            val dataKey = remember(urlOrKey, maxDecodePx) {
+                "data_${ImageUtils.dataUrlCacheKey(urlOrKey)}_$maxDecodePx"
+            }
+            val request = remember(context, decodedBytes, maxDecodePx, effectiveCrossfade, dataKey) {
+                ImageRequest.Builder(context)
                     .data(decodedBytes)
+                    .memoryCacheKey(dataKey)
                     .size(maxDecodePx)
                     .allowHardware(true)
-                    .apply { if (crossfade) crossfade(true) }
-                    .build(),
+                    .crossfade(effectiveCrossfade)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = contentDescription,
                 modifier = modifier,
                 contentScale = contentScale
             )
         }
-        urlOrKey.startsWith("http://") || urlOrKey.startsWith("https://") -> {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
+        isRemoteUrl -> {
+            val request = remember(context, urlOrKey, maxDecodePx, effectiveCrossfade) {
+                ImageRequest.Builder(context)
                     .data(urlOrKey)
+                    .memoryCacheKey("url_${urlOrKey}_$maxDecodePx")
                     .size(maxDecodePx)
                     .allowHardware(true)
-                    .apply { if (crossfade) crossfade(true) }
-                    .build(),
+                    .crossfade(effectiveCrossfade)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = contentDescription,
                 modifier = modifier,
                 contentScale = contentScale
@@ -215,9 +248,7 @@ fun HirayaImage(
         }
         else -> {
             Box(
-                modifier = modifier.background(
-                    Brush.linearGradient(listOf(HirayaSurface, HirayaVoid))
-                )
+                modifier = modifier.background(PlaceholderSurfaceBrush)
             )
         }
     }
@@ -236,11 +267,9 @@ fun HirayaAvatar(
 ) {
     val roleEnum = CommunityRole.fromString(role)
     val ringBrush = when (roleEnum) {
-        CommunityRole.OWNER, CommunityRole.HEAD_FOUNDER ->
-            Brush.linearGradient(listOf(HirayaChampagneGold, HirayaPink, HirayaChampagneGold))
-        CommunityRole.FOUNDER, CommunityRole.MANAGER ->
-            Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
-        else -> Brush.linearGradient(listOf(HirayaBorder, HirayaSurfaceElevated))
+        CommunityRole.OWNER, CommunityRole.HEAD_FOUNDER -> RingBrushRoyal
+        CommunityRole.FOUNDER, CommunityRole.MANAGER -> RingBrushLeader
+        else -> RingBrushMember
     }
 
     Box(

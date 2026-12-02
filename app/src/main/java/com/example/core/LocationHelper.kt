@@ -45,7 +45,10 @@ object LocationHelper {
     }
 
     @SuppressLint("MissingPermission")
-    suspend fun detectCurrentCity(context: Context): Result<DetectedLocation> = withContext(Dispatchers.IO) {
+    suspend fun detectCurrentCity(
+        context: Context,
+        preferCachedFirst: Boolean = false
+    ): Result<DetectedLocation> = withContext(Dispatchers.IO) {
         if (!PermissionUtils.hasLocationPermission(context)) {
             return@withContext Result.failure(
                 LocationDetectionException(
@@ -65,15 +68,23 @@ object LocationHelper {
 
         val client = LocationServices.getFusedLocationProviderClient(context)
 
-        // Prefer fresh high-accuracy fix first so Nearby & Explore reflect actual current location.
-        var loc: Location? = fetchFreshFusedLocation(client, Priority.PRIORITY_HIGH_ACCURACY, 5_500L)
-        if (loc == null) {
-            loc = fetchFreshFusedLocation(client, Priority.PRIORITY_BALANCED_POWER_ACCURACY, 4_000L)
+        var loc: Location? = if (preferCachedFirst) {
+            runCatching { withTimeoutOrNull(1_500L) { client.lastLocation.await() } }.getOrNull()
+                ?: readSystemLastKnownLocation(context)
+        } else {
+            null
         }
         if (loc == null) {
-            loc = runCatching { withTimeoutOrNull(2_000L) { client.lastLocation.await() } }.getOrNull()
+            // Prefer fresh high-accuracy fix when user explicitly taps detect or no cached fix exists.
+            loc = fetchFreshFusedLocation(client, Priority.PRIORITY_HIGH_ACCURACY, 5_000L)
         }
         if (loc == null) {
+            loc = fetchFreshFusedLocation(client, Priority.PRIORITY_BALANCED_POWER_ACCURACY, 3_500L)
+        }
+        if (loc == null && !preferCachedFirst) {
+            loc = runCatching { withTimeoutOrNull(1_800L) { client.lastLocation.await() } }.getOrNull()
+        }
+        if (loc == null && !preferCachedFirst) {
             loc = readSystemLastKnownLocation(context)
         }
 

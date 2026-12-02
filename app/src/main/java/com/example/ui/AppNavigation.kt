@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -145,7 +147,7 @@ fun HirayaAppRoot(
 
     Crossfade(
         targetState = accountState,
-        animationSpec = tween(durationMillis = 360),
+        animationSpec = tween(durationMillis = 220),
         label = "hiraya_account_crossfade"
     ) { state ->
         when (state) {
@@ -232,88 +234,19 @@ private fun AuthenticatedAppShell(
             (dest?.hasRoute<HomeRoute>() == true && activeTab == HirayaMainTab.FEED)
     }
     ImmersiveFullscreenController(enabled = isImmersiveLiveRoute)
-    val discoveryTab by viewModel.discoveryTab.collectAsStateWithLifecycle()
-    val discoveryCategory by viewModel.discoveryCategory.collectAsStateWithLifecycle()
-    val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
-    val selectedCity by viewModel.selectedCity.collectAsStateWithLifecycle()
-    val detectedCountryLabel by viewModel.detectedCountryLabel.collectAsStateWithLifecycle()
-    val isDetectingLocation by viewModel.isDetectingLocation.collectAsStateWithLifecycle()
-    val locationErrorKind by viewModel.locationErrorKind.collectAsStateWithLifecycle()
-
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val members by viewModel.members.collectAsStateWithLifecycle()
     val follows by viewModel.follows.collectAsStateWithLifecycle()
-    val events by viewModel.events.collectAsStateWithLifecycle()
-    val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
 
-    val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
-    val postComments by viewModel.postComments.collectAsStateWithLifecycle()
-    val selectedPostForComments by viewModel.selectedPostForComments.collectAsStateWithLifecycle()
-    val groupMessages by viewModel.groupMessages.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
-    val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
-    val directMessages by viewModel.directMessages.collectAsStateWithLifecycle()
-    val announcements by viewModel.announcements.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
 
     val wallet by viewModel.wallet.collectAsStateWithLifecycle()
-    val walletTransactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
-    val rechargeOrders by viewModel.rechargeOrders.collectAsStateWithLifecycle()
-    val withdrawalRequests by viewModel.withdrawalRequests.collectAsStateWithLifecycle()
-    val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
-    val userMissions by viewModel.userMissions.collectAsStateWithLifecycle()
-    val watchMinutesToday by viewModel.watchMinutesToday.collectAsStateWithLifecycle()
-
-    val reports by viewModel.reports.collectAsStateWithLifecycle()
-    val moderationQueue by viewModel.moderationQueue.collectAsStateWithLifecycle()
-    val userWarnings by viewModel.userWarnings.collectAsStateWithLifecycle()
-    val reportAppeals by viewModel.reportAppeals.collectAsStateWithLifecycle()
-    val platformSettings by viewModel.platformSettings.collectAsStateWithLifecycle()
-
-    val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
     val minimizedRoomId by viewModel.minimizedRoomId.collectAsStateWithLifecycle()
-    val hostInitialMediaByRoom by viewModel.hostInitialMediaByRoom.collectAsStateWithLifecycle()
-    val activeRoomSeats by viewModel.activeRoomSeats.collectAsStateWithLifecycle()
-    val activeRoomViewers by viewModel.activeRoomViewers.collectAsStateWithLifecycle()
-    val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
-    val activeRoomSeatRequests by viewModel.activeRoomSeatRequests.collectAsStateWithLifecycle()
-    val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
-    val roomTaskConfig by viewModel.roomTaskConfig.collectAsStateWithLifecycle()
-    val activeRoomTaskCycle by viewModel.activeRoomTaskCycle.collectAsStateWithLifecycle()
-    val activeRoomHistoricalCycles by viewModel.activeRoomHistoricalCycles.collectAsStateWithLifecycle()
-    val activeRoomTaskContributors by viewModel.activeRoomTaskContributors.collectAsStateWithLifecycle()
-    val activeRoomUserClaims by viewModel.activeRoomUserClaims.collectAsStateWithLifecycle()
-    val userInventory by viewModel.userInventory.collectAsStateWithLifecycle()
-    val roomTaskRewardHistory by viewModel.roomTaskRewardHistory.collectAsStateWithLifecycle()
-    val roomTaskAuditLogs by viewModel.roomTaskAuditLogs.collectAsStateWithLifecycle()
-    val milestoneCelebration by viewModel.milestoneCelebration.collectAsStateWithLifecycle()
     val mysteryPackReveal by viewModel.mysteryPackReveal.collectAsStateWithLifecycle()
-    val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
-    val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
-    val activeRankingPeriods by viewModel.activeRankingPeriods.collectAsStateWithLifecycle()
-    val userRankingBadges by viewModel.userRankingBadges.collectAsStateWithLifecycle()
-    val rankingAuditLogs by viewModel.rankingAuditLogs.collectAsStateWithLifecycle()
-    val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
-    val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
-    val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
-    val discoveryRecommendations by viewModel.discoveryRecommendations.collectAsStateWithLifecycle()
 
-    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-    val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
-    val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
-
-    val diamondPackages by viewModel.diamondPackages.collectAsStateWithLifecycle()
-    val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
-    val isSearchingYoutube by viewModel.isSearchingYoutube.collectAsStateWithLifecycle()
-    val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
-
-    val liveKitStatus by viewModel.liveKitController.status.collectAsStateWithLifecycle()
-    val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
-    val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
-    val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
-    val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
 
     val pendingRoomNavigationId by viewModel.pendingRoomNavigationId.collectAsStateWithLifecycle()
     val pendingProfileInspectionUid by viewModel.pendingProfileInspectionUid.collectAsStateWithLifecycle()
@@ -410,9 +343,15 @@ private fun AuthenticatedAppShell(
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
-            startDestination = HomeRoute
+            startDestination = HomeRoute,
+            enterTransition = { fadeIn(animationSpec = tween(180)) },
+            exitTransition = { fadeOut(animationSpec = tween(140)) },
+            popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+            popExitTransition = { fadeOut(animationSpec = tween(140)) }
         ) {
             composable<HomeRoute> {
+                val discoveryTab by viewModel.discoveryTab.collectAsStateWithLifecycle()
+                val discoveryCategory by viewModel.discoveryCategory.collectAsStateWithLifecycle()
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 600.dp
                     val isDiscoveryHome = activeTab == HirayaMainTab.LIVE
@@ -460,189 +399,223 @@ private fun AuthenticatedAppShell(
                                     .padding(bottom = innerPadding.calculateBottomPadding())
                             ) {
                                 when (activeTab) {
-                                    HirayaMainTab.LIVE -> DiscoveryHomeScreen(
-                                        account = account,
-                                        activeTab = discoveryTab,
-                                        activeCategory = discoveryCategory,
-                                        selectedCountry = selectedCountry,
-                                        selectedCity = selectedCity,
-                                        detectedCountryLabel = detectedCountryLabel,
-                                        isDetectingLocation = isDetectingLocation,
-                                        locationErrorKind = locationErrorKind,
-                                        liveRooms = liveRooms,
-                                        members = members,
-                                        follows = follows,
-                                        onSelectTab = viewModel::selectDiscoveryTab,
-                                        onSelectCategory = viewModel::selectDiscoveryCategory,
-                                        onSelectCountry = viewModel::selectCountry,
-                                        onSelectCity = viewModel::selectCity,
-                                        onDetectGpsLocation = viewModel::detectCurrentCity,
-                                        onEnterRoom = { room ->
-                                            if (viewModel.enterRoom(room.id)) {
-                                                navController.navigate(LiveStageRoute(room.id))
-                                            }
-                                        },
-                                        onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
-                                        onOpenEvents = { navController.navigate(EventsRoute) },
-                                        showInlineTabs = useRail,
-                                        nonFeaturedTopPadding = topChromeHeightDp,
-                                        discoveryRecommendations = discoveryRecommendations
-                                    )
-
-                                    HirayaMainTab.PARTY -> Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = topChromeHeightDp)
-                                    ) {
-                                        PartyRoomsScreen(
+                                    HirayaMainTab.LIVE -> {
+                                        val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
+                                        val selectedCity by viewModel.selectedCity.collectAsStateWithLifecycle()
+                                        val detectedCountryLabel by viewModel.detectedCountryLabel.collectAsStateWithLifecycle()
+                                        val isDetectingLocation by viewModel.isDetectingLocation.collectAsStateWithLifecycle()
+                                        val locationErrorKind by viewModel.locationErrorKind.collectAsStateWithLifecycle()
+                                        val discoveryRecommendations by viewModel.discoveryRecommendations.collectAsStateWithLifecycle()
+                                        DiscoveryHomeScreen(
+                                            account = account,
+                                            activeTab = discoveryTab,
+                                            activeCategory = discoveryCategory,
+                                            selectedCountry = selectedCountry,
+                                            selectedCity = selectedCity,
+                                            detectedCountryLabel = detectedCountryLabel,
+                                            isDetectingLocation = isDetectingLocation,
+                                            locationErrorKind = locationErrorKind,
                                             liveRooms = liveRooms,
-                                            discoveryRecommendations = discoveryRecommendations,
+                                            members = members,
+                                            follows = follows,
+                                            onSelectTab = viewModel::selectDiscoveryTab,
+                                            onSelectCategory = viewModel::selectDiscoveryCategory,
+                                            onSelectCountry = viewModel::selectCountry,
+                                            onSelectCity = viewModel::selectCity,
+                                            onDetectGpsLocation = viewModel::detectCurrentCity,
                                             onEnterRoom = { room ->
                                                 if (viewModel.enterRoom(room.id)) {
                                                     navController.navigate(LiveStageRoute(room.id))
                                                 }
                                             },
-                                            onStartPartyRoom = { t ->
-                                                navController.navigate(LiveSetupRoute(t.value))
-                                            }
+                                            onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
+                                            onOpenEvents = { navController.navigate(EventsRoute) },
+                                            showInlineTabs = useRail,
+                                            nonFeaturedTopPadding = topChromeHeightDp,
+                                            discoveryRecommendations = discoveryRecommendations
                                         )
                                     }
 
-                                    HirayaMainTab.FEED -> MediaFeedScreen(
-                                        account = account,
-                                        posts = mediaPosts,
-                                        announcements = announcements,
-                                        selectedPostIdForComments = selectedPostForComments,
-                                        comments = postComments,
-                                        isBusy = isBusy,
-                                        onPublishPost = viewModel::createMediaPostWithAiCheck,
-                                        onToggleReaction = viewModel::toggleMediaReaction,
-                                        onOpenComments = viewModel::openPostComments,
-                                        onAddComment = viewModel::addMediaComment,
-                                        onDeletePost = viewModel::deleteMediaPost,
-                                        onGiftAuthor = { uid, name -> giftTarget = uid to name },
-                                        onReportPost = { post ->
-                                            reportTarget = Triple(
-                                                post.authorUid,
-                                                post.authorDisplayName,
-                                                "post" to post.id
-                                            )
-                                        },
-                                        onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) }
-                                    )
-
-                                    HirayaMainTab.CHATS -> Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = topChromeHeightDp)
-                                    ) {
-                                        ChatsScreen(
-                                            account = account,
-                                            groupMessages = groupMessages,
-                                            conversations = conversations,
-                                            selectedConversationId = selectedConversationId,
-                                            directMessages = directMessages,
-                                            members = members,
-                                            isBusy = isSendingChat,
-                                            onSendGroupMessage = viewModel::sendGroupMessage,
-                                            onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
-                                            onSelectConversation = viewModel::selectConversation,
-                                            onOpenConversationWithMember = viewModel::openConversationWithMember,
-                                            onSendDirectMessage = viewModel::sendDirectMessage
-                                        )
-                                    }
-
-                                    HirayaMainTab.ME -> Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(top = topChromeHeightDp)
-                                    ) {
-                                        val myStandings = remember(
-                                            account.uid,
-                                            liveRooms,
-                                            giftTransactions,
-                                            members,
-                                            roomTelemetryByRoom,
-                                            rankingRulesConfig,
-                                            serverRankingEntries
+                                    HirayaMainTab.PARTY -> {
+                                        val discoveryRecommendations by viewModel.discoveryRecommendations.collectAsStateWithLifecycle()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = topChromeHeightDp)
                                         ) {
-                                            val memberMap = members.associateBy { it.uid }
-                                            val roomsMap = liveRooms.associateBy { it.id }
-                                            val dailyKey = com.example.core.TimeUtils.computeUtcRankingWindow("daily").periodKey
-                                            val roomRanks = GlobalRankingEngine.mergeWithServerEntries(
-                                                serverRankingEntries.filter {
-                                                    it.category == GlobalRankCategory.ROOM.id &&
-                                                        it.period == "daily" &&
-                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                            PartyRoomsScreen(
+                                                liveRooms = liveRooms,
+                                                discoveryRecommendations = discoveryRecommendations,
+                                                onEnterRoom = { room ->
+                                                    if (viewModel.enterRoom(room.id)) {
+                                                        navController.navigate(LiveStageRoute(room.id))
+                                                    }
                                                 },
-                                                GlobalRankingEngine.computeRoomRankEntries(
-                                                    rooms = liveRooms,
-                                                    giftTransactions = giftTransactions,
-                                                    telemetryByRoom = roomTelemetryByRoom,
-                                                    memberByUid = memberMap,
-                                                    rules = rankingRulesConfig
-                                                ),
-                                                roomsMap
-                                            )
-                                            val popRanks = GlobalRankingEngine.mergeWithServerEntries(
-                                                serverRankingEntries.filter {
-                                                    it.category == GlobalRankCategory.POPULARITY.id &&
-                                                        it.period == "daily" &&
-                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
-                                                },
-                                                GlobalRankingEngine.computePopularityRankEntries(
-                                                    rooms = liveRooms,
-                                                    giftTransactions = giftTransactions,
-                                                    telemetryByRoom = roomTelemetryByRoom,
-                                                    memberByUid = memberMap,
-                                                    rules = rankingRulesConfig
-                                                ),
-                                                roomsMap
-                                            )
-                                            val richRanks = GlobalRankingEngine.mergeWithServerEntries(
-                                                serverRankingEntries.filter {
-                                                    it.category == GlobalRankCategory.RICH.id &&
-                                                        it.period == "daily" &&
-                                                        (it.periodKey.isBlank() || it.periodKey == dailyKey)
-                                                },
-                                                GlobalRankingEngine.computeRichRankEntries(
-                                                    giftTransactions = giftTransactions,
-                                                    memberByUid = memberMap
-                                                ),
-                                                roomsMap
-                                            )
-                                            listOfNotNull(
-                                                roomRanks.firstOrNull { it.hostUid == account.uid },
-                                                popRanks.firstOrNull { it.uid == account.uid || it.hostUid == account.uid },
-                                                richRanks.firstOrNull { it.uid == account.uid }
+                                                onStartPartyRoom = { t ->
+                                                    navController.navigate(LiveSetupRoute(t.value))
+                                                }
                                             )
                                         }
-                                        ProfileScreen(
+                                    }
+
+                                    HirayaMainTab.FEED -> {
+                                        val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
+                                        val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+                                        val selectedPostForComments by viewModel.selectedPostForComments.collectAsStateWithLifecycle()
+                                        val postComments by viewModel.postComments.collectAsStateWithLifecycle()
+                                        val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+                                        MediaFeedScreen(
                                             account = account,
-                                            wallet = wallet,
-                                            follows = follows,
-                                            myPosts = mediaPosts.filter { it.authorUid == account.uid },
-                                            myRooms = liveRooms.filter { it.hostUid == account.uid },
-                                            myGifts = giftTransactions.filter {
-                                                it.receiverUid == account.uid || it.senderUid == account.uid
+                                            posts = mediaPosts,
+                                            announcements = announcements,
+                                            selectedPostIdForComments = selectedPostForComments,
+                                            comments = postComments,
+                                            isBusy = isBusy,
+                                            onPublishPost = viewModel::createMediaPostWithAiCheck,
+                                            onToggleReaction = viewModel::toggleMediaReaction,
+                                            onOpenComments = viewModel::openPostComments,
+                                            onAddComment = viewModel::addMediaComment,
+                                            onDeletePost = viewModel::deleteMediaPost,
+                                            onGiftAuthor = { uid, name -> giftTarget = uid to name },
+                                            onReportPost = { post ->
+                                                reportTarget = Triple(
+                                                    post.authorUid,
+                                                    post.authorDisplayName,
+                                                    "post" to post.id
+                                                )
                                             },
-                                            onOpenWallet = { navController.navigate(WalletRoute) },
-                                            onOpenEvents = { navController.navigate(EventsRoute) },
-                                            onOpenSettings = { navController.navigate(SettingsRoute) },
-                                            onOpenAdmin = { navController.navigate(AdminRoute) },
-                                            onEnterRoom = { room ->
-                                                if (viewModel.enterRoom(room.id)) {
-                                                    navController.navigate(LiveStageRoute(room.id))
-                                                }
-                                            },
-                                            onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
-                                            onSignOut = viewModel::signOut,
-                                            inventory = userInventory,
-                                            rewardHistory = roomTaskRewardHistory,
-                                            rankingBadges = userRankingBadges,
-                                            rankingStandings = myStandings,
-                                            onEquipInventoryItem = viewModel::equipInventoryItem
+                                            onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) }
                                         )
+                                    }
+
+                                    HirayaMainTab.CHATS -> {
+                                        val groupMessages by viewModel.groupMessages.collectAsStateWithLifecycle()
+                                        val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
+                                        val directMessages by viewModel.directMessages.collectAsStateWithLifecycle()
+                                        val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = topChromeHeightDp)
+                                        ) {
+                                            ChatsScreen(
+                                                account = account,
+                                                groupMessages = groupMessages,
+                                                conversations = conversations,
+                                                selectedConversationId = selectedConversationId,
+                                                directMessages = directMessages,
+                                                members = members,
+                                                isBusy = isSendingChat,
+                                                onSendGroupMessage = viewModel::sendGroupMessage,
+                                                onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
+                                                onSelectConversation = viewModel::selectConversation,
+                                                onOpenConversationWithMember = viewModel::openConversationWithMember,
+                                                onSendDirectMessage = viewModel::sendDirectMessage
+                                            )
+                                        }
+                                    }
+
+                                    HirayaMainTab.ME -> {
+                                        val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
+                                        val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
+                                        val userInventory by viewModel.userInventory.collectAsStateWithLifecycle()
+                                        val roomTaskRewardHistory by viewModel.roomTaskRewardHistory.collectAsStateWithLifecycle()
+                                        val userRankingBadges by viewModel.userRankingBadges.collectAsStateWithLifecycle()
+                                        val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+                                        val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
+                                        val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(top = topChromeHeightDp)
+                                        ) {
+                                            val myStandings = remember(
+                                                account.uid,
+                                                liveRooms,
+                                                giftTransactions,
+                                                members,
+                                                roomTelemetryByRoom,
+                                                rankingRulesConfig,
+                                                serverRankingEntries
+                                            ) {
+                                                val memberMap = members.associateBy { it.uid }
+                                                val roomsMap = liveRooms.associateBy { it.id }
+                                                val dailyKey = com.example.core.TimeUtils.computeUtcRankingWindow("daily").periodKey
+                                                val roomRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                    serverRankingEntries.filter {
+                                                        it.category == GlobalRankCategory.ROOM.id &&
+                                                            it.period == "daily" &&
+                                                            (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                    },
+                                                    GlobalRankingEngine.computeRoomRankEntries(
+                                                        rooms = liveRooms,
+                                                        giftTransactions = giftTransactions,
+                                                        telemetryByRoom = roomTelemetryByRoom,
+                                                        memberByUid = memberMap,
+                                                        rules = rankingRulesConfig
+                                                    ),
+                                                    roomsMap
+                                                )
+                                                val popRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                    serverRankingEntries.filter {
+                                                        it.category == GlobalRankCategory.POPULARITY.id &&
+                                                            it.period == "daily" &&
+                                                            (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                    },
+                                                    GlobalRankingEngine.computePopularityRankEntries(
+                                                        rooms = liveRooms,
+                                                        giftTransactions = giftTransactions,
+                                                        telemetryByRoom = roomTelemetryByRoom,
+                                                        memberByUid = memberMap,
+                                                        rules = rankingRulesConfig
+                                                    ),
+                                                    roomsMap
+                                                )
+                                                val richRanks = GlobalRankingEngine.mergeWithServerEntries(
+                                                    serverRankingEntries.filter {
+                                                        it.category == GlobalRankCategory.RICH.id &&
+                                                            it.period == "daily" &&
+                                                            (it.periodKey.isBlank() || it.periodKey == dailyKey)
+                                                    },
+                                                    GlobalRankingEngine.computeRichRankEntries(
+                                                        giftTransactions = giftTransactions,
+                                                        memberByUid = memberMap
+                                                    ),
+                                                    roomsMap
+                                                )
+                                                listOfNotNull(
+                                                    roomRanks.firstOrNull { it.hostUid == account.uid },
+                                                    popRanks.firstOrNull { it.uid == account.uid || it.hostUid == account.uid },
+                                                    richRanks.firstOrNull { it.uid == account.uid }
+                                                )
+                                            }
+                                            ProfileScreen(
+                                                account = account,
+                                                wallet = wallet,
+                                                follows = follows,
+                                                myPosts = mediaPosts.filter { it.authorUid == account.uid },
+                                                myRooms = liveRooms.filter { it.hostUid == account.uid },
+                                                myGifts = giftTransactions.filter {
+                                                    it.receiverUid == account.uid || it.senderUid == account.uid
+                                                },
+                                                onOpenWallet = { navController.navigate(WalletRoute) },
+                                                onOpenEvents = { navController.navigate(EventsRoute) },
+                                                onOpenSettings = { navController.navigate(SettingsRoute) },
+                                                onOpenAdmin = { navController.navigate(AdminRoute) },
+                                                onEnterRoom = { room ->
+                                                    if (viewModel.enterRoom(room.id)) {
+                                                        navController.navigate(LiveStageRoute(room.id))
+                                                    }
+                                                },
+                                                onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
+                                                onSignOut = viewModel::signOut,
+                                                inventory = userInventory,
+                                                rewardHistory = roomTaskRewardHistory,
+                                                rankingBadges = userRankingBadges,
+                                                rankingStandings = myStandings,
+                                                onEquipInventoryItem = viewModel::equipInventoryItem
+                                            )
+                                        }
                                     }
                                 }
 
@@ -702,6 +675,8 @@ private fun AuthenticatedAppShell(
             composable<LiveSetupRoute> { entry ->
                 val args = entry.toRoute<LiveSetupRoute>()
                 val initialType = LiveRoomType.fromString(args.roomType)
+                val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
+                val events by viewModel.events.collectAsStateWithLifecycle()
                 LiveSetupStudioScreen(
                     account = account,
                     initialRoomType = initialType,
@@ -730,6 +705,7 @@ private fun AuthenticatedAppShell(
 
             composable<LiveStageRoute> { entry ->
                 val args = entry.toRoute<LiveStageRoute>()
+                val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
                 LaunchedEffect(args.roomId) {
                     if (activeRoom?.id != args.roomId) {
                         viewModel.enterRoom(args.roomId)
@@ -842,6 +818,37 @@ private fun AuthenticatedAppShell(
                         }
                     }
                 } else {
+                    val activeRoomSeats by viewModel.activeRoomSeats.collectAsStateWithLifecycle()
+                    val activeRoomViewers by viewModel.activeRoomViewers.collectAsStateWithLifecycle()
+                    val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
+                    val activeRoomSeatRequests by viewModel.activeRoomSeatRequests.collectAsStateWithLifecycle()
+                    val activeRoomSeatReactions by viewModel.activeRoomSeatReactions.collectAsStateWithLifecycle()
+                    val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
+                    val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
+                    val hostInitialMediaByRoom by viewModel.hostInitialMediaByRoom.collectAsStateWithLifecycle()
+                    val liveKitStatus by viewModel.liveKitController.status.collectAsStateWithLifecycle()
+                    val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
+                    val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
+                    val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
+                    val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
+                    val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
+                    val isSearchingYoutube by viewModel.isSearchingYoutube.collectAsStateWithLifecycle()
+                    val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
+                    val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
+                    val events by viewModel.events.collectAsStateWithLifecycle()
+                    val roomTaskConfig by viewModel.roomTaskConfig.collectAsStateWithLifecycle()
+                    val activeRoomTaskCycle by viewModel.activeRoomTaskCycle.collectAsStateWithLifecycle()
+                    val activeRoomHistoricalCycles by viewModel.activeRoomHistoricalCycles.collectAsStateWithLifecycle()
+                    val activeRoomTaskContributors by viewModel.activeRoomTaskContributors.collectAsStateWithLifecycle()
+                    val activeRoomUserClaims by viewModel.activeRoomUserClaims.collectAsStateWithLifecycle()
+                    val userInventory by viewModel.userInventory.collectAsStateWithLifecycle()
+                    val roomTaskRewardHistory by viewModel.roomTaskRewardHistory.collectAsStateWithLifecycle()
+                    val milestoneCelebration by viewModel.milestoneCelebration.collectAsStateWithLifecycle()
+                    val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+                    val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
+                    val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
+                    val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
+                    val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
                     val isFollowingHost = remember(follows, account.uid, room.hostUid) {
                         follows.any { it.followerUid == account.uid && it.targetUid == room.hostUid }
                     }
@@ -893,6 +900,8 @@ private fun AuthenticatedAppShell(
                         onToggleSeatLock = viewModel::toggleSeatLock,
                         onRequestSeat = viewModel::requestSeat,
                         onSendChat = viewModel::sendRoomChat,
+                        seatReactions = activeRoomSeatReactions,
+                        onSendSeatEmoji = { preset -> viewModel.sendSeatReaction(room, preset.id) },
                         onSendGift = viewModel::sendVirtualGift,
                         onCreatePkChallenge = viewModel::createPkChallenge,
                         onRespondPk = viewModel::respondToPkBattle,
@@ -947,6 +956,12 @@ private fun AuthenticatedAppShell(
             }
 
             composable<WalletRoute> {
+                val diamondPackages by viewModel.diamondPackages.collectAsStateWithLifecycle()
+                val walletTransactions by viewModel.walletTransactions.collectAsStateWithLifecycle()
+                val rechargeOrders by viewModel.rechargeOrders.collectAsStateWithLifecycle()
+                val withdrawalRequests by viewModel.withdrawalRequests.collectAsStateWithLifecycle()
+                val platformSettings by viewModel.platformSettings.collectAsStateWithLifecycle()
+                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                 WalletScreen(
                     account = account,
                     wallet = wallet,
@@ -967,6 +982,15 @@ private fun AuthenticatedAppShell(
             }
 
             composable<EventsRoute> {
+                val events by viewModel.events.collectAsStateWithLifecycle()
+                val userMissions by viewModel.userMissions.collectAsStateWithLifecycle()
+                val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
+                val watchMinutesToday by viewModel.watchMinutesToday.collectAsStateWithLifecycle()
+                val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+                val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
+                val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
+                val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
+                val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
                 EventsMissionsScreen(
                     account = account,
                     events = events,
@@ -994,6 +1018,9 @@ private fun AuthenticatedAppShell(
             }
 
             composable<SettingsRoute> {
+                val userWarnings by viewModel.userWarnings.collectAsStateWithLifecycle()
+                val reportAppeals by viewModel.reportAppeals.collectAsStateWithLifecycle()
+                val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
                 SettingsScreen(
                     account = account,
                     warnings = userWarnings,
@@ -1008,6 +1035,14 @@ private fun AuthenticatedAppShell(
             }
 
             composable<AdminRoute> {
+                val reports by viewModel.reports.collectAsStateWithLifecycle()
+                val moderationQueue by viewModel.moderationQueue.collectAsStateWithLifecycle()
+                val announcements by viewModel.announcements.collectAsStateWithLifecycle()
+                val roomTaskConfig by viewModel.roomTaskConfig.collectAsStateWithLifecycle()
+                val roomTaskAuditLogs by viewModel.roomTaskAuditLogs.collectAsStateWithLifecycle()
+                val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+                val activeRankingPeriods by viewModel.activeRankingPeriods.collectAsStateWithLifecycle()
+                val rankingAuditLogs by viewModel.rankingAuditLogs.collectAsStateWithLifecycle()
                 AdminDashboardScreen(
                     members = members,
                     liveRooms = liveRooms,
@@ -1086,6 +1121,10 @@ private fun AuthenticatedAppShell(
     }
 
     inspectedMember?.let { m ->
+        val giftTransactions by viewModel.giftTransactions.collectAsStateWithLifecycle()
+        val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
+        val rankingRulesConfig by viewModel.rankingRulesConfig.collectAsStateWithLifecycle()
+        val serverRankingEntries by viewModel.serverRankingEntries.collectAsStateWithLifecycle()
         val isFollowing = follows.any { it.followerUid == account.uid && it.targetUid == m.uid }
         val followerCount = follows.count { it.targetUid == m.uid }
         val memberStandings = remember(

@@ -138,6 +138,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -150,17 +151,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.NetworkKind
 import com.example.core.NetworkSignalInfo
 import com.example.core.TimeUtils
 import com.example.core.rememberNetworkSignalInfo
+import com.example.data.model.BeautyAdjustState
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
 import com.example.data.model.LiveRoomViewer
+import com.example.data.model.LiveSeatReaction
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.RoomDailyTaskConfig
 import com.example.data.model.RoomDailyTaskCycle
@@ -168,6 +172,7 @@ import com.example.data.model.RoomDailyTaskDoc
 import com.example.data.model.UserAccount
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.SeatReactionBurstOverlay
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCrimson
@@ -1198,6 +1203,7 @@ internal fun StageMultiGuestGrid(
     account: UserAccount,
     isHost: Boolean,
     seats: List<LiveRoomSeat>,
+    seatReactionsByUid: Map<String, LiveSeatReaction> = emptyMap(),
     giftTransactions: List<GiftTransaction> = emptyList(),
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
@@ -1211,6 +1217,7 @@ internal fun StageMultiGuestGrid(
     hasAudioPermission: Boolean = false,
     useFrontCamera: Boolean = true,
     filterId: String = "none",
+    beautyAdjust: BeautyAdjustState = resolveBeautyPreset(filterId).defaultAdjustState(),
     fillLightMode: String = "off",
     hostLevel: Int = 1,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
@@ -1235,12 +1242,14 @@ internal fun StageMultiGuestGrid(
 
         @Composable
         fun renderSeat(seatIdx: Int, cellWidth: Dp = 68.dp, compactSeat: Boolean = false) {
+            val occupant = seats.firstOrNull { it.seatIndex == seatIdx }
             VoiceStageSeatCell(
                 room = room,
                 seatIdx = seatIdx,
                 account = account,
                 isHost = isHost,
-                occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                occupant = occupant,
+                activeReaction = occupant?.uid?.let { seatReactionsByUid[it] },
                 giftTransactions = giftTransactions,
                 liveKitStatus = liveKitStatus,
                 activeSpeakerUids = activeSpeakerUids,
@@ -1280,7 +1289,8 @@ internal fun StageMultiGuestGrid(
                             isHostSpeaking = isHostSpeaking,
                             voiceWaveId = voiceWaveId,
                             avatarSize = 54.dp,
-                            ringSize = 64.dp
+                            ringSize = 64.dp,
+                            activeReaction = seatReactionsByUid[room.hostUid]
                         )
                         PartnerHeartbeatConnector(
                             style = partnerSeatStyle,
@@ -1339,7 +1349,8 @@ internal fun StageMultiGuestGrid(
                                 isHostSpeaking = isHostSpeaking,
                                 voiceWaveId = voiceWaveId,
                                 avatarSize = 44.dp,
-                                ringSize = 54.dp
+                                ringSize = 54.dp,
+                                activeReaction = seatReactionsByUid[room.hostUid]
                             )
                             PartnerHeartbeatConnector(
                                 style = partnerSeatStyle,
@@ -1385,7 +1396,8 @@ internal fun StageMultiGuestGrid(
                         isHostSpeaking = isHostSpeaking,
                         voiceWaveId = voiceWaveId,
                         avatarSize = 60.dp,
-                        ringSize = 72.dp
+                        ringSize = 72.dp,
+                        activeReaction = seatReactionsByUid[room.hostUid]
                     )
                     if (isTwelve) {
                         Row(
@@ -1443,7 +1455,8 @@ internal fun StageMultiGuestGrid(
                             voiceWaveId = voiceWaveId,
                             avatarSize = if (isTwelve) 38.dp else 44.dp,
                             ringSize = if (isTwelve) 46.dp else 54.dp,
-                            cellWidth = cellW
+                            cellWidth = cellW,
+                            activeReaction = seatReactionsByUid[room.hostUid]
                         )
                         for (seatIdx in 0 until (cols - 1)) {
                             renderSeat(seatIdx = seatIdx, cellWidth = cellW, compactSeat = true)
@@ -1516,10 +1529,12 @@ internal fun StageMultiGuestGrid(
                                 hasCameraPermission = hasCameraPermission,
                                 useFrontCamera = useFrontCamera,
                                 filterId = filterId,
+                                beautyAdjust = beautyAdjust,
                                 fillLightMode = fillLightMode,
                                 hostLevel = hostLevel,
                                 voiceWaveId = voiceWaveId,
                                 compact = false,
+                                activeReaction = seatReactionsByUid[room.hostUid],
                                 onInitLiveKitRenderer = onInitLiveKitRenderer,
                                 modifier = Modifier.weight(1f).fillMaxHeight()
                             )
@@ -1529,6 +1544,7 @@ internal fun StageMultiGuestGrid(
                                 account = account,
                                 isHost = isHost,
                                 occupant = seats.firstOrNull { it.seatIndex == 0 },
+                                seatReactionsByUid = seatReactionsByUid,
                                 giftTransactions = giftTransactions,
                                 isLocked = 0 in room.lockedSeats,
                                 liveKitStatus = liveKitStatus,
@@ -1541,6 +1557,7 @@ internal fun StageMultiGuestGrid(
                                 hasAudioPermission = hasAudioPermission,
                                 useFrontCamera = useFrontCamera,
                                 filterId = filterId,
+                                beautyAdjust = beautyAdjust,
                                 fillLightMode = fillLightMode,
                                 micDecorId = micDecorId,
                                 voiceWaveId = voiceWaveId,
@@ -1561,6 +1578,7 @@ internal fun StageMultiGuestGrid(
                                     account = account,
                                     isHost = isHost,
                                     occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    seatReactionsByUid = seatReactionsByUid,
                                     giftTransactions = giftTransactions,
                                     isLocked = seatIdx in room.lockedSeats,
                                     liveKitStatus = liveKitStatus,
@@ -1573,6 +1591,7 @@ internal fun StageMultiGuestGrid(
                                     hasAudioPermission = hasAudioPermission,
                                     useFrontCamera = useFrontCamera,
                                     filterId = filterId,
+                                    beautyAdjust = beautyAdjust,
                                     fillLightMode = fillLightMode,
                                     micDecorId = micDecorId,
                                     voiceWaveId = voiceWaveId,
@@ -1602,10 +1621,12 @@ internal fun StageMultiGuestGrid(
                                 hasCameraPermission = hasCameraPermission,
                                 useFrontCamera = useFrontCamera,
                                 filterId = filterId,
+                                beautyAdjust = beautyAdjust,
                                 fillLightMode = fillLightMode,
                                 hostLevel = hostLevel,
                                 voiceWaveId = voiceWaveId,
                                 compact = false,
+                                activeReaction = seatReactionsByUid[room.hostUid],
                                 onInitLiveKitRenderer = onInitLiveKitRenderer,
                                 modifier = Modifier.weight(2f).fillMaxHeight()
                             )
@@ -1617,6 +1638,7 @@ internal fun StageMultiGuestGrid(
                                         account = account,
                                         isHost = isHost,
                                         occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                        seatReactionsByUid = seatReactionsByUid,
                                         giftTransactions = giftTransactions,
                                         isLocked = seatIdx in room.lockedSeats,
                                         liveKitStatus = liveKitStatus,
@@ -1629,6 +1651,7 @@ internal fun StageMultiGuestGrid(
                                         hasAudioPermission = hasAudioPermission,
                                         useFrontCamera = useFrontCamera,
                                         filterId = filterId,
+                                        beautyAdjust = beautyAdjust,
                                         fillLightMode = fillLightMode,
                                         micDecorId = micDecorId,
                                         voiceWaveId = voiceWaveId,
@@ -1651,6 +1674,7 @@ internal fun StageMultiGuestGrid(
                                     account = account,
                                     isHost = isHost,
                                     occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    seatReactionsByUid = seatReactionsByUid,
                                     giftTransactions = giftTransactions,
                                     isLocked = seatIdx in room.lockedSeats,
                                     liveKitStatus = liveKitStatus,
@@ -1663,6 +1687,7 @@ internal fun StageMultiGuestGrid(
                                     hasAudioPermission = hasAudioPermission,
                                     useFrontCamera = useFrontCamera,
                                     filterId = filterId,
+                                    beautyAdjust = beautyAdjust,
                                     fillLightMode = fillLightMode,
                                     micDecorId = micDecorId,
                                     voiceWaveId = voiceWaveId,
@@ -1698,10 +1723,12 @@ internal fun StageMultiGuestGrid(
                                             hasCameraPermission = hasCameraPermission,
                                             useFrontCamera = useFrontCamera,
                                             filterId = filterId,
+                                            beautyAdjust = beautyAdjust,
                                             fillLightMode = fillLightMode,
                                             hostLevel = hostLevel,
                                             voiceWaveId = voiceWaveId,
                                             compact = compactHostTile,
+                                            activeReaction = seatReactionsByUid[room.hostUid],
                                             onInitLiveKitRenderer = onInitLiveKitRenderer,
                                             modifier = Modifier.weight(1f).fillMaxHeight()
                                         )
@@ -1713,6 +1740,7 @@ internal fun StageMultiGuestGrid(
                                             account = account,
                                             isHost = isHost,
                                             occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                            seatReactionsByUid = seatReactionsByUid,
                                             giftTransactions = giftTransactions,
                                             isLocked = seatIdx in room.lockedSeats,
                                             liveKitStatus = liveKitStatus,
@@ -1725,6 +1753,7 @@ internal fun StageMultiGuestGrid(
                                             hasAudioPermission = hasAudioPermission,
                                             useFrontCamera = useFrontCamera,
                                             filterId = filterId,
+                                            beautyAdjust = beautyAdjust,
                                             fillLightMode = fillLightMode,
                                             micDecorId = micDecorId,
                                             voiceWaveId = voiceWaveId,
@@ -1755,24 +1784,31 @@ private fun VoiceStageHostCell(
     voiceWaveId: String,
     avatarSize: Dp,
     ringSize: Dp,
-    cellWidth: Dp? = null
+    cellWidth: Dp? = null,
+    activeReaction: LiveSeatReaction? = null
 ) {
     val colMod = if (cellWidth != null) Modifier.width(cellWidth) else Modifier
     Column(
         modifier = colMod,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        MicWaveAvatarRing(
-            voiceWaveId = voiceWaveId,
-            isSpeaking = isHostSpeaking,
-            size = ringSize,
-            animated = isHostSpeaking
-        ) {
-            HirayaAvatar(
-                imageUrl = room.hostAvatar,
-                displayName = room.hostName,
-                size = avatarSize,
-                showRing = false
+        Box(contentAlignment = Alignment.Center) {
+            MicWaveAvatarRing(
+                voiceWaveId = voiceWaveId,
+                isSpeaking = isHostSpeaking,
+                size = ringSize,
+                animated = isHostSpeaking
+            ) {
+                HirayaAvatar(
+                    imageUrl = room.hostAvatar,
+                    displayName = room.hostName,
+                    size = avatarSize,
+                    showRing = false
+                )
+            }
+            SeatReactionBurstOverlay(
+                reaction = activeReaction,
+                avatarSize = avatarSize
             )
         }
         Surface(
@@ -1812,6 +1848,7 @@ private fun VoiceStageSeatCell(
     account: UserAccount,
     isHost: Boolean,
     occupant: LiveRoomSeat?,
+    activeReaction: LiveSeatReaction? = null,
     giftTransactions: List<GiftTransaction>,
     liveKitStatus: LiveKitStatus,
     activeSpeakerUids: Set<String>,
@@ -1858,17 +1895,23 @@ private fun VoiceStageSeatCell(
         ) {
             if (occupant != null) {
                 Spacer(Modifier.height(10.dp))
-                MicWaveAvatarRing(
-                    voiceWaveId = voiceWaveId,
-                    isSpeaking = isSpeaking,
-                    size = ringSize,
-                    animated = isSpeaking
-                ) {
-                    HirayaAvatar(
-                        imageUrl = occupant.avatarUrl,
-                        displayName = occupant.displayName,
-                        size = avatarSize,
-                        showRing = false
+                Box(contentAlignment = Alignment.Center) {
+                    MicWaveAvatarRing(
+                        voiceWaveId = voiceWaveId,
+                        isSpeaking = isSpeaking,
+                        size = ringSize,
+                        animated = isSpeaking
+                    ) {
+                        HirayaAvatar(
+                            imageUrl = occupant.avatarUrl,
+                            displayName = occupant.displayName,
+                            size = avatarSize,
+                            showRing = false
+                        )
+                    }
+                    SeatReactionBurstOverlay(
+                        reaction = activeReaction,
+                        avatarSize = avatarSize
                     )
                 }
                 Row(
@@ -1947,10 +1990,12 @@ private fun StageHostVideoTile(
     hasCameraPermission: Boolean,
     useFrontCamera: Boolean,
     filterId: String,
+    beautyAdjust: BeautyAdjustState = resolveBeautyPreset(filterId).defaultAdjustState(),
     fillLightMode: String,
     hostLevel: Int,
     voiceWaveId: String,
     compact: Boolean,
+    activeReaction: LiveSeatReaction? = null,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
     modifier: Modifier = Modifier
 ) {
@@ -1978,6 +2023,9 @@ private fun StageHostVideoTile(
                     LiveKitVideoRendererView(
                         track = hostTrack,
                         mirror = isHost && useFrontCamera,
+                        filterId = if (isHost) filterId else "none",
+                        beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                        fillLightMode = if (isHost) fillLightMode else "off",
                         onInitRenderer = onInitLiveKitRenderer,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1990,6 +2038,7 @@ private fun StageHostVideoTile(
                     filterId = filterId,
                     fillLightMode = fillLightMode,
                     effectId = "none",
+                    beautyAdjust = beautyAdjust,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -2120,6 +2169,12 @@ private fun StageHostVideoTile(
                     modifier = Modifier.size(if (compact) 12.dp else 14.dp)
                 )
             }
+
+            SeatReactionBurstOverlay(
+                reaction = activeReaction,
+                avatarSize = if (compact) 44.dp else 58.dp,
+                modifier = Modifier.align(Alignment.Center)
+            )
         }
     }
 }
@@ -2187,6 +2242,7 @@ private fun StageMultiGuestSeatCard(
     account: UserAccount,
     isHost: Boolean,
     occupant: LiveRoomSeat?,
+    seatReactionsByUid: Map<String, LiveSeatReaction> = emptyMap(),
     giftTransactions: List<GiftTransaction>,
     isLocked: Boolean,
     liveKitStatus: LiveKitStatus,
@@ -2199,6 +2255,7 @@ private fun StageMultiGuestSeatCard(
     hasAudioPermission: Boolean,
     useFrontCamera: Boolean,
     filterId: String,
+    beautyAdjust: BeautyAdjustState = resolveBeautyPreset(filterId).defaultAdjustState(),
     fillLightMode: String,
     micDecorId: String,
     voiceWaveId: String,
@@ -2232,6 +2289,7 @@ private fun StageMultiGuestSeatCard(
     val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission &&
         !showLiveKitVideo &&
         (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val activeReaction = occupant?.uid?.let { seatReactionsByUid[it] }
 
     Surface(
         modifier = modifier
@@ -2251,6 +2309,7 @@ private fun StageMultiGuestSeatCard(
             color = if (isLocked) HirayaCrimson.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
         )
     ) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
         if (showLiveKitVideo || showLocalFallbackCamera) {
             Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                 if (showLiveKitVideo && guestTrack != null) {
@@ -2258,6 +2317,9 @@ private fun StageMultiGuestSeatCard(
                         LiveKitVideoRendererView(
                             track = guestTrack,
                             mirror = isLocalGuest && useFrontCamera,
+                            filterId = if (isLocalGuest) filterId else "none",
+                            beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
+                            fillLightMode = if (isLocalGuest) fillLightMode else "off",
                             onInitRenderer = onInitLiveKitRenderer,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -2270,6 +2332,7 @@ private fun StageMultiGuestSeatCard(
                         filterId = filterId,
                         fillLightMode = fillLightMode,
                         effectId = "none",
+                        beautyAdjust = beautyAdjust,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -2446,6 +2509,15 @@ private fun StageMultiGuestSeatCard(
                     }
                 }
             }
+        }
+        if (occupant != null) {
+            val isCompactSeat = room.maxSeats > 5
+            SeatReactionBurstOverlay(
+                reaction = activeReaction,
+                avatarSize = if (isCompactSeat) 40.dp else 56.dp,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
         }
     }
 }
@@ -3251,6 +3323,8 @@ private fun JoinRaiseHandIcon(modifier: Modifier = Modifier) {
 private fun AnimatedGiftBoxIcon(
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val isLowEnd = remember(context) { DevicePerformance.isLowEndDevice(context) }
     val density = LocalDensity.current
     val transition = rememberInfiniteTransition(label = "gift_box_3d")
     val bounce by transition.animateFloat(
@@ -3262,56 +3336,63 @@ private fun AnimatedGiftBoxIcon(
         ),
         label = "gift_scale"
     )
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.2831855f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "gift_fireflies_phase"
-    )
+    val phase = if (isLowEnd) {
+        0f
+    } else {
+        val animPhase by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.2831855f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 6800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "gift_fireflies_phase"
+        )
+        animPhase
+    }
     val lidPop = ((bounce - 0.95f) / 0.11f).coerceIn(0f, 1f)
-    val zTilt = sin(phase) * 4f
+    val zTilt = if (isLowEnd) 0f else sin(phase) * 4f
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width * 0.5f
-            val cy = size.height * 0.5f
-            val maxOrbit = size.minDimension * 0.42f
-            val fireflyColors = listOf(
-                Color(0xFFFEF08A),
-                Color(0xFFFBCFE8),
-                Color(0xFFA5F3FC),
-                Color(0xFFFDE047)
-            )
-            val seedOffsets = floatArrayOf(0.4f, 1.95f, 3.3f, 4.85f)
+        if (!isLowEnd) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width * 0.5f
+                val cy = size.height * 0.5f
+                val maxOrbit = size.minDimension * 0.42f
+                val fireflyColors = listOf(
+                    Color(0xFFFEF08A),
+                    Color(0xFFFBCFE8),
+                    Color(0xFFA5F3FC),
+                    Color(0xFFFDE047)
+                )
+                val seedOffsets = floatArrayOf(0.4f, 1.95f, 3.3f, 4.85f)
 
-            for (i in 0 until 4) {
-                val seed = seedOffsets[i]
-                val driftX = cos(phase + seed) * 0.72f
-                val driftY = sin(phase * 2f + seed * 1.3f) * 0.68f
-                val px = cx + driftX * maxOrbit
-                val py = cy + driftY * maxOrbit
+                for (i in 0 until 4) {
+                    val seed = seedOffsets[i]
+                    val driftX = cos(phase + seed) * 0.72f
+                    val driftY = sin(phase * 2f + seed * 1.3f) * 0.68f
+                    val px = cx + driftX * maxOrbit
+                    val py = cy + driftY * maxOrbit
 
-                val breath = ((sin(phase * 2f + seed * 2.1f) + 1f) * 0.5f).coerceIn(0f, 1f)
-                val fireflyAlpha = breath * breath
-                if (fireflyAlpha > 0.04f) {
-                    val coreR = (0.75.dp.toPx() + (i % 2) * 0.25.dp.toPx()) * (0.7f + 0.3f * breath)
-                    val col = fireflyColors[i]
-                    drawCircle(
-                        color = col.copy(alpha = fireflyAlpha * 0.34f),
-                        radius = coreR * 2.4f,
-                        center = Offset(px, py)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = fireflyAlpha * 0.92f),
-                        radius = coreR * 0.85f,
-                        center = Offset(px, py)
-                    )
+                    val breath = ((sin(phase * 2f + seed * 2.1f) + 1f) * 0.5f).coerceIn(0f, 1f)
+                    val fireflyAlpha = breath * breath
+                    if (fireflyAlpha > 0.04f) {
+                        val coreR = (0.75.dp.toPx() + (i % 2) * 0.25.dp.toPx()) * (0.7f + 0.3f * breath)
+                        val col = fireflyColors[i]
+                        drawCircle(
+                            color = col.copy(alpha = fireflyAlpha * 0.34f),
+                            radius = coreR * 2.4f,
+                            center = Offset(px, py)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = fireflyAlpha * 0.92f),
+                            radius = coreR * 0.85f,
+                            center = Offset(px, py)
+                        )
+                    }
                 }
             }
         }

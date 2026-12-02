@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -113,6 +114,7 @@ import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @Composable
 fun DiscoveryHomeScreen(
@@ -145,7 +147,11 @@ fun DiscoveryHomeScreen(
 
     LaunchedEffect(activeTab) {
         if (pagerState.currentPage != activeTab.ordinal && !pagerState.isScrollInProgress) {
-            pagerState.animateScrollToPage(activeTab.ordinal)
+            if (abs(pagerState.currentPage - activeTab.ordinal) > 1) {
+                pagerState.scrollToPage(activeTab.ordinal)
+            } else {
+                pagerState.animateScrollToPage(activeTab.ordinal, animationSpec = tween(200))
+            }
         }
     }
 
@@ -208,13 +214,15 @@ fun DiscoveryHomeScreen(
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_discover_bg),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.TopCenter,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (activeTab != DiscoveryTab.FEATURED) {
+            Image(
+                painter = painterResource(id = R.drawable.img_discover_bg),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
         Column(modifier = Modifier.fillMaxSize()) {
             if (showInlineTabs) {
                 ScrollableTabRow(
@@ -229,7 +237,15 @@ fun DiscoveryHomeScreen(
                         val selected = pagerState.currentPage == idx
                         Tab(
                             selected = selected,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(idx) } },
+                            onClick = {
+                                scope.launch {
+                                    if (abs(pagerState.currentPage - idx) > 1) {
+                                        pagerState.scrollToPage(idx)
+                                    } else {
+                                        pagerState.animateScrollToPage(idx, animationSpec = tween(200))
+                                    }
+                                }
+                            },
                             modifier = Modifier.testTag("discovery_tab_${tab.name.lowercase()}"),
                             text = {
                                 Text(
@@ -452,7 +468,7 @@ private fun PopularDiscoveryPage(
         ) {
             // Optional active category filter pill (appears only when user filters from Featured menu)
             if (activeCategory != DiscoveryCategory.ALL) {
-                item {
+                item(contentType = "filter_pill") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -491,7 +507,7 @@ private fun PopularDiscoveryPage(
 
             // Rank-Ordered Live Streams Grid (thumbnails lead immediately)
             if (liveRooms.isEmpty()) {
-                item {
+                item(contentType = "empty_card") {
                     EmptyLiveRoomsCard(
                         message = "No live streams available right now.",
                         ctaLabel = "Go Live Now",
@@ -499,7 +515,11 @@ private fun PopularDiscoveryPage(
                     )
                 }
             } else {
-                items(topRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                items(
+                    items = topRows,
+                    key = { row -> row.joinToString("|") { it.id } },
+                    contentType = { "room_row" }
+                ) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -527,7 +547,7 @@ private fun PopularDiscoveryPage(
             }
 
             // Sleek Soft-Pink-to-Sky-Blue Real-time Hot List entry strip
-            item {
+            item(contentType = "hot_list_banner") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -588,7 +608,11 @@ private fun PopularDiscoveryPage(
             }
 
             if (remainingRows.isNotEmpty()) {
-                items(remainingRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                items(
+                    items = remainingRows,
+                    key = { row -> row.joinToString("|") { it.id } },
+                    contentType = { "room_row" }
+                ) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -634,7 +658,7 @@ private fun PkDiscoveryPage(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (pkRooms.isEmpty()) {
-                item {
+                item(contentType = "empty_card") {
                     EmptyLiveRoomsCard(
                         message = "No live PK battles active right now.",
                         ctaLabel = "Start a PK LIVE",
@@ -642,7 +666,11 @@ private fun PkDiscoveryPage(
                     )
                 }
             } else {
-                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                items(
+                    items = rows,
+                    key = { row -> row.joinToString("|") { it.id } },
+                    contentType = { "room_row" }
+                ) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -684,7 +712,7 @@ private fun FollowDiscoveryPage(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (followingRooms.isEmpty()) {
-                item {
+                item(contentType = "empty_card") {
                     EmptyLiveRoomsCard(
                         message = "None of your followed hosts or friends are live right now.",
                         ctaLabel = "Start Solo LIVE",
@@ -692,7 +720,11 @@ private fun FollowDiscoveryPage(
                     )
                 }
             } else {
-                items(rows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                items(
+                    items = rows,
+                    key = { row -> row.joinToString("|") { it.id } },
+                    contentType = { "room_row" }
+                ) { rowRooms ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1241,7 +1273,7 @@ private fun ExploreDiscoveryPage(
 
         // 3-Column Trending Rooms Grid (Live streams only)
         if (filteredRooms.isEmpty()) {
-            item {
+            item(contentType = "empty_card") {
                 val regionLabel = HirayaExploreCountries.all.firstOrNull { it.id == selectedCountry }?.label ?: "this region"
                 EmptyLiveRoomsCard(
                     message = if (selectedCountry == "ALL") {
@@ -1254,7 +1286,11 @@ private fun ExploreDiscoveryPage(
                 )
             }
         } else {
-            items(roomRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+            items(
+                items = roomRows,
+                key = { row -> row.joinToString("|") { it.id } },
+                contentType = { "explore_room_row" }
+            ) { rowRooms ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1618,7 +1654,7 @@ private fun NearbyDiscoveryPage(
         }
 
         if (matchedLocalRooms.isEmpty() && !showAllWhenLocalEmpty) {
-            item {
+            item(contentType = "empty_card") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     EmptyLiveRoomsCard(
                         message = "No live streams in $selectedCity right now.",
@@ -1652,7 +1688,7 @@ private fun NearbyDiscoveryPage(
             }
         } else {
             if (matchedLocalRooms.isEmpty() && showAllWhenLocalEmpty) {
-                item {
+                item(contentType = "nearby_notice") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1675,7 +1711,11 @@ private fun NearbyDiscoveryPage(
                     }
                 }
             }
-            items(nearbyRows, key = { pair -> pair.joinToString("|") { it.id } }) { pair ->
+            items(
+                items = nearbyRows,
+                key = { pair -> pair.joinToString("|") { it.id } },
+                contentType = { "room_row" }
+            ) { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

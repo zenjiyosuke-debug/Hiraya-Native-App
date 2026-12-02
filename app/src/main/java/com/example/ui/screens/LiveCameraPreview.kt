@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -88,12 +89,22 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect as PlatformRenderEffect
+import android.os.Build
+import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
+import androidx.compose.ui.graphics.asComposeRenderEffect
+import com.example.data.model.BeautyAdjustState
+import com.example.core.DevicePerformance
+import com.example.core.DeviceTier
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
+import com.example.ui.theme.HirayaPink
 import com.example.ui.theme.HirayaRose
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
@@ -134,18 +145,370 @@ internal fun ClickBouncePresetBox(
 data class BeautyFilterPreset(
     val id: String,
     val label: String,
+    val subtitle: String,
     val overlayColor: Color,
-    val accentHex: Color
-)
+    val accentHex: Color,
+    val orbGradient: List<Color>,
+    val badgeGlyph: String,
+    val defaultSlimFace: Int = 0,
+    val defaultNoseSlim: Int = 0,
+    val defaultEyeEnlarge: Int = 0,
+    val defaultSkinSmooth: Int = 0,
+    val defaultSkinBright: Int = 0,
+    val defaultLipstick: Int = 0,
+    val warmth: Float = 0f,
+    val saturationBoost: Float = 1f,
+    val contrastBoost: Float = 1f,
+    val lipTintColor: Color = Color(0xFFF472B6)
+) {
+    fun defaultAdjustState(): BeautyAdjustState = BeautyAdjustState(
+        slimFace = defaultSlimFace,
+        noseSlim = defaultNoseSlim,
+        eyeEnlarge = defaultEyeEnlarge,
+        skinSmooth = defaultSkinSmooth,
+        skinBright = defaultSkinBright,
+        lipstick = defaultLipstick
+    )
+}
 
 val LIVE_BEAUTY_FILTERS = listOf(
-    BeautyFilterPreset("none", "Normal", Color.Transparent, Color(0xFF94A3B8)),
-    BeautyFilterPreset("glow", "Natural Glow", Color(0x1FFDE68A), Color(0xFFFDE047)),
-    BeautyFilterPreset("rosy", "Korean Rosy", Color(0x22F472B6), Color(0xFFF472B6)),
-    BeautyFilterPreset("violet", "Hiraya Violet", Color(0x22A855F7), Color(0xFFC084FC)),
-    BeautyFilterPreset("warm", "Golden Sunset", Color(0x24FB923C), Color(0xFFF59E0B)),
-    BeautyFilterPreset("cool", "Crystal Cool", Color(0x1E38BDF8), Color(0xFF38BDF8))
+    BeautyFilterPreset(
+        id = "none",
+        label = "Original",
+        subtitle = "Natural",
+        overlayColor = Color.Transparent,
+        accentHex = Color(0xFF94A3B8),
+        orbGradient = listOf(Color(0xFF475569), Color(0xFF1E293B)),
+        badgeGlyph = "⊘"
+    ),
+    BeautyFilterPreset(
+        id = "natural_v",
+        label = "Natural V",
+        subtitle = "Soft V",
+        overlayColor = Color(0x14FFE4E6),
+        accentHex = Color(0xFFF472B6),
+        orbGradient = listOf(Color(0xFFFBCFE8), Color(0xFFF472B6)),
+        badgeGlyph = "V",
+        defaultSlimFace = 35,
+        defaultNoseSlim = 25,
+        defaultEyeEnlarge = 20,
+        defaultSkinSmooth = 45,
+        defaultSkinBright = 35,
+        defaultLipstick = 35,
+        warmth = 0.06f,
+        saturationBoost = 1.05f,
+        contrastBoost = 1.02f,
+        lipTintColor = Color(0xFFF472B6)
+    ),
+    BeautyFilterPreset(
+        id = "k_doll",
+        label = "K-Doll",
+        subtitle = "Doll Glow",
+        overlayColor = Color(0x1AFDA4AF),
+        accentHex = Color(0xFFFB7185),
+        orbGradient = listOf(Color(0xFFFECDD3), Color(0xFFFB7185), Color(0xFFF43F5E)),
+        badgeGlyph = "🎀",
+        defaultSlimFace = 55,
+        defaultNoseSlim = 42,
+        defaultEyeEnlarge = 55,
+        defaultSkinSmooth = 65,
+        defaultSkinBright = 52,
+        defaultLipstick = 62,
+        warmth = 0.08f,
+        saturationBoost = 1.10f,
+        contrastBoost = 1.03f,
+        lipTintColor = Color(0xFFFB7185)
+    ),
+    BeautyFilterPreset(
+        id = "bigo_queen",
+        label = "Bigo Queen",
+        subtitle = "Studio Glam",
+        overlayColor = Color(0x1CF59E0B),
+        accentHex = Color(0xFFE6C27A),
+        orbGradient = listOf(Color(0xFFFDE68A), Color(0xFFF472B6), Color(0xFF9333EA)),
+        badgeGlyph = "👑",
+        defaultSlimFace = 72,
+        defaultNoseSlim = 58,
+        defaultEyeEnlarge = 48,
+        defaultSkinSmooth = 70,
+        defaultSkinBright = 60,
+        defaultLipstick = 80,
+        warmth = 0.14f,
+        saturationBoost = 1.14f,
+        contrastBoost = 1.06f,
+        lipTintColor = Color(0xFFE11D48)
+    ),
+    BeautyFilterPreset(
+        id = "no_makeup_glow",
+        label = "No-Makeup",
+        subtitle = "Pure Glow",
+        overlayColor = Color(0x16FEF3C7),
+        accentHex = Color(0xFFFDE68A),
+        orbGradient = listOf(Color(0xFFFEF9C3), Color(0xFFFDA4AF)),
+        badgeGlyph = "✨",
+        defaultSlimFace = 15,
+        defaultNoseSlim = 10,
+        defaultEyeEnlarge = 15,
+        defaultSkinSmooth = 58,
+        defaultSkinBright = 65,
+        defaultLipstick = 28,
+        warmth = 0.05f,
+        saturationBoost = 1.03f,
+        contrastBoost = 0.98f,
+        lipTintColor = Color(0xFFFCA5A5)
+    ),
+    BeautyFilterPreset(
+        id = "glow",
+        label = "Sunlit Glow",
+        subtitle = "Warm",
+        overlayColor = Color(0x1CFDE68A),
+        accentHex = Color(0xFFFDE047),
+        orbGradient = listOf(Color(0xFFFEF08A), Color(0xFFF59E0B)),
+        badgeGlyph = "☀",
+        defaultSlimFace = 20,
+        defaultNoseSlim = 15,
+        defaultEyeEnlarge = 18,
+        defaultSkinSmooth = 45,
+        defaultSkinBright = 52,
+        defaultLipstick = 30,
+        warmth = 0.16f,
+        saturationBoost = 1.08f,
+        contrastBoost = 1.02f,
+        lipTintColor = Color(0xFFFB923C)
+    ),
+    BeautyFilterPreset(
+        id = "rosy",
+        label = "Korean Rosy",
+        subtitle = "Peach",
+        overlayColor = Color(0x20F472B6),
+        accentHex = Color(0xFFF472B6),
+        orbGradient = listOf(Color(0xFFFBCFE8), Color(0xFFEC4899)),
+        badgeGlyph = "🌸",
+        defaultSlimFace = 30,
+        defaultNoseSlim = 20,
+        defaultEyeEnlarge = 28,
+        defaultSkinSmooth = 55,
+        defaultSkinBright = 44,
+        defaultLipstick = 50,
+        warmth = 0.07f,
+        saturationBoost = 1.09f,
+        contrastBoost = 1.01f,
+        lipTintColor = Color(0xFFEC4899)
+    ),
+    BeautyFilterPreset(
+        id = "violet",
+        label = "Hiraya Violet",
+        subtitle = "Stage Aura",
+        overlayColor = Color(0x20A855F7),
+        accentHex = Color(0xFFC084FC),
+        orbGradient = listOf(Color(0xFFD8B4FE), Color(0xFF7C3AED)),
+        badgeGlyph = "💜",
+        defaultSlimFace = 32,
+        defaultNoseSlim = 25,
+        defaultEyeEnlarge = 24,
+        defaultSkinSmooth = 48,
+        defaultSkinBright = 42,
+        defaultLipstick = 46,
+        warmth = -0.04f,
+        saturationBoost = 1.07f,
+        contrastBoost = 1.04f,
+        lipTintColor = Color(0xFFD946EF)
+    ),
+    BeautyFilterPreset(
+        id = "warm",
+        label = "Golden Sunset",
+        subtitle = "Amber",
+        overlayColor = Color(0x22FB923C),
+        accentHex = Color(0xFFF59E0B),
+        orbGradient = listOf(Color(0xFFFDBA74), Color(0xFFEA580C)),
+        badgeGlyph = "🌅",
+        defaultSlimFace = 25,
+        defaultNoseSlim = 20,
+        defaultEyeEnlarge = 20,
+        defaultSkinSmooth = 38,
+        defaultSkinBright = 40,
+        defaultLipstick = 42,
+        warmth = 0.22f,
+        saturationBoost = 1.10f,
+        contrastBoost = 1.04f,
+        lipTintColor = Color(0xFFF97316)
+    ),
+    BeautyFilterPreset(
+        id = "cool",
+        label = "Crystal Cool",
+        subtitle = "Crisp",
+        overlayColor = Color(0x1C38BDF8),
+        accentHex = Color(0xFF38BDF8),
+        orbGradient = listOf(Color(0xFFBAE6FD), Color(0xFF0284C7)),
+        badgeGlyph = "❄",
+        defaultSlimFace = 28,
+        defaultNoseSlim = 24,
+        defaultEyeEnlarge = 22,
+        defaultSkinSmooth = 42,
+        defaultSkinBright = 46,
+        defaultLipstick = 24,
+        warmth = -0.14f,
+        saturationBoost = 1.04f,
+        contrastBoost = 1.05f,
+        lipTintColor = Color(0xFFF472B6)
+    )
 )
+
+fun resolveBeautyPreset(filterId: String): BeautyFilterPreset =
+    LIVE_BEAUTY_FILTERS.firstOrNull { it.id == filterId } ?: LIVE_BEAUTY_FILTERS.first()
+
+@Composable
+fun rememberBeautyComposeRenderEffect(
+    filterId: String,
+    beautyAdjust: BeautyAdjustState
+): ComposeRenderEffect? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+    val preset = remember(filterId) { resolveBeautyPreset(filterId) }
+    val isNeutral = preset.id == "none" && !beautyAdjust.hasAnyAdjustment
+    if (isNeutral) return null
+
+    return remember(
+        preset.id,
+        beautyAdjust.skinSmooth,
+        beautyAdjust.skinBright,
+        beautyAdjust.lipstick,
+        beautyAdjust.slimFace
+    ) {
+        val brightNorm = (beautyAdjust.skinBright / 100f).coerceIn(0f, 1f)
+        val smoothNorm = (beautyAdjust.skinSmooth / 100f).coerceIn(0f, 1f)
+        val lipNorm = (beautyAdjust.lipstick / 100f).coerceIn(0f, 1f)
+
+        // Contrast gently softens with skinSmooth while keeping eyes/features crisp
+        val contrast = (preset.contrastBoost - smoothNorm * 0.08f).coerceIn(0.88f, 1.12f)
+        val translate = (1f - contrast) * 128f + brightNorm * 18f
+        val sat = (preset.saturationBoost + lipNorm * 0.14f - smoothNorm * 0.04f).coerceIn(0.92f, 1.30f)
+
+        val warmth = preset.warmth + lipNorm * 0.04f
+        val rGain = (1f + warmth * 0.14f).coerceIn(0.88f, 1.18f)
+        val gGain = (1f + brightNorm * 0.03f).coerceIn(0.95f, 1.08f)
+        val bGain = (1f - warmth * 0.14f).coerceIn(0.85f, 1.16f)
+
+        val satMatrix = ColorMatrix().apply { setSaturation(sat) }
+        val toneMatrix = ColorMatrix(
+            floatArrayOf(
+                contrast * rGain, 0f, 0f, 0f, translate,
+                0f, contrast * gGain, 0f, 0f, translate,
+                0f, 0f, contrast * bGain, 0f, translate,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        toneMatrix.preConcat(satMatrix)
+        PlatformRenderEffect.createColorFilterEffect(ColorMatrixColorFilter(toneMatrix)).asComposeRenderEffect()
+    }
+}
+
+@Composable
+fun LiveBeautyFilterVisualLayer(
+    filterId: String,
+    beautyAdjust: BeautyAdjustState,
+    fillLightMode: String,
+    modifier: Modifier = Modifier
+) {
+    val preset = remember(filterId) { resolveBeautyPreset(filterId) }
+    val brightNorm = (beautyAdjust.skinBright / 100f).coerceIn(0f, 1f)
+    val smoothNorm = (beautyAdjust.skinSmooth / 100f).coerceIn(0f, 1f)
+    val lipNorm = (beautyAdjust.lipstick / 100f).coerceIn(0f, 1f)
+    val slimNorm = (beautyAdjust.slimFace / 100f).coerceIn(0f, 1f)
+    val eyeNorm = (beautyAdjust.eyeEnlarge / 100f).coerceIn(0f, 1f)
+    val noseNorm = (beautyAdjust.noseSlim / 100f).coerceIn(0f, 1f)
+
+    Box(modifier = modifier) {
+        if (preset.overlayColor != Color.Transparent) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(preset.overlayColor)
+            )
+        }
+
+        if (beautyAdjust.hasAnyAdjustment || preset.id != "none") {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width * 0.5f, size.height * 0.43f)
+                val faceRadius = size.minDimension * 0.58f
+
+                // Soft Orton beauty glow + skin brightening halo
+                val glowAlpha = (brightNorm * 0.16f + smoothNorm * 0.10f).coerceIn(0f, 0.24f)
+                if (glowAlpha > 0.01f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = glowAlpha),
+                                Color(0xFFFFF1F2).copy(alpha = glowAlpha * 0.55f),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = faceRadius
+                        ),
+                        radius = faceRadius,
+                        center = center
+                    )
+                }
+
+                // Nose bridge & eye clarity subtle specular catchlight
+                val featurePopAlpha = ((eyeNorm + noseNorm) * 0.05f).coerceIn(0f, 0.09f)
+                if (featurePopAlpha > 0.01f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = featurePopAlpha),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.40f),
+                            radius = size.minDimension * 0.26f
+                        ),
+                        radius = size.minDimension * 0.26f,
+                        center = Offset(size.width * 0.5f, size.height * 0.40f)
+                    )
+                }
+
+                // Rosy cheek & lip warmth aura
+                if (lipNorm > 0.02f) {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                preset.lipTintColor.copy(alpha = lipNorm * 0.12f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.5f, size.height * 0.50f),
+                            radius = size.minDimension * 0.42f
+                        ),
+                        radius = size.minDimension * 0.42f,
+                        center = Offset(size.width * 0.5f, size.height * 0.50f)
+                    )
+                }
+
+                // Subtle studio slimming side-contour vignette
+                if (slimNorm > 0.05f) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Black.copy(alpha = slimNorm * 0.18f),
+                                Color.Transparent,
+                                Color.Transparent,
+                                Color.Black.copy(alpha = slimNorm * 0.18f)
+                            )
+                        )
+                    )
+                }
+            }
+        }
+
+        if (fillLightMode != "off") {
+            val fillColor = if (fillLightMode == "warm") Color(0x7AFDE047) else Color(0x88FFFFFF)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(14.dp, fillColor)
+                    .background(fillColor.copy(alpha = 0.08f))
+            )
+        }
+    }
+}
 
 data class StageMagicEffectPreset(
     val id: String,
@@ -192,8 +555,13 @@ val LIVE_STAGE_STICKERS = listOf(
 fun resolvePreferredHighFpsRange(
     context: Context,
     useFrontCamera: Boolean,
-    targetMaxFps: Int = 120
+    targetMaxFps: Int = 60
 ): Range<Int>? = runCatching {
+    val tierCap = when (DevicePerformance.tier(context)) {
+        DeviceTier.LOW, DeviceTier.MID -> 30
+        DeviceTier.HIGH -> 60
+    }
+    val effectiveMaxFps = targetMaxFps.coerceAtMost(tierCap)
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
     val targetFacing = if (useFrontCamera) {
         CameraCharacteristics.LENS_FACING_FRONT
@@ -204,11 +572,11 @@ fun resolvePreferredHighFpsRange(
         val chars = manager.getCameraCharacteristics(id)
         if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
-        val withinTarget = ranges.filter { it.upper in 30..targetMaxFps }
+        val withinTarget = ranges.filter { it.upper in 30..effectiveMaxFps }
         val best = withinTarget
             .maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
             ?: ranges.maxWithOrNull(
-                compareBy<Range<Int>> { it.upper.coerceAtMost(targetMaxFps) }.thenBy { it.lower }
+                compareBy<Range<Int>> { it.upper.coerceAtMost(effectiveMaxFps) }.thenBy { it.lower }
             )
         if (best != null) return best
     }
@@ -218,10 +586,15 @@ fun resolvePreferredHighFpsRange(
 fun resolveOptimalCameraMaxFps(
     context: Context,
     useFrontCamera: Boolean,
-    targetMaxFps: Int = 120
+    targetMaxFps: Int = 60
 ): Int {
-    val rangeMax = resolvePreferredHighFpsRange(context, useFrontCamera, targetMaxFps)?.upper
-    return (rangeMax ?: 60).coerceIn(30, targetMaxFps)
+    val tierCap = when (DevicePerformance.tier(context)) {
+        DeviceTier.LOW, DeviceTier.MID -> 30
+        DeviceTier.HIGH -> 60
+    }
+    val effectiveMaxFps = targetMaxFps.coerceAtMost(tierCap)
+    val rangeMax = resolvePreferredHighFpsRange(context, useFrontCamera, effectiveMaxFps)?.upper
+    return (rangeMax ?: 30).coerceIn(30, effectiveMaxFps)
 }
 
 @OptIn(ExperimentalCamera2Interop::class)
@@ -233,12 +606,14 @@ fun LiveCameraPreviewSurface(
     filterId: String = "none",
     fillLightMode: String = "off",
     effectId: String = "none",
+    beautyAdjust: BeautyAdjustState = resolveBeautyPreset(filterId).defaultAdjustState(),
     onRequestCameraPermission: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
 
     Box(
         modifier = modifier
@@ -267,6 +642,7 @@ fun LiveCameraPreviewSurface(
                     .graphicsLayer {
                         // Un-mirror front camera preview around center so orientation matches true non-mirrored video
                         scaleX = if (useFrontCamera) -1f else 1f
+                        renderEffect = beautyRenderEffect
                     }
             )
 
@@ -282,10 +658,14 @@ fun LiveCameraPreviewSurface(
                         val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
                         cameraProvider = provider
 
+                        val isLowEnd = DevicePerformance.isLowEndDevice(context)
                         val resolutionSelector = ResolutionSelector.Builder()
                             .setResolutionStrategy(
                                 ResolutionStrategy(
-                                    android.util.Size(720, 1280),
+                                    android.util.Size(
+                                        if (isLowEnd) 540 else 720,
+                                        if (isLowEnd) 960 else 1280
+                                    ),
                                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                                 )
                             )
@@ -341,26 +721,12 @@ fun LiveCameraPreviewSurface(
                 }
             }
 
-            // Lightweight beauty filter tint overlay
-            val preset = remember(filterId) { LIVE_BEAUTY_FILTERS.firstOrNull { it.id == filterId } }
-            if (preset != null && preset.overlayColor != Color.Transparent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(preset.overlayColor)
-                )
-            }
-
-            // Fill light perimeter glow
-            if (fillLightMode != "off") {
-                val fillColor = if (fillLightMode == "warm") Color(0x7AFDE047) else Color(0x88FFFFFF)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .border(14.dp, fillColor)
-                        .background(fillColor.copy(alpha = 0.08f))
-                )
-            }
+            LiveBeautyFilterVisualLayer(
+                filterId = filterId,
+                beautyAdjust = beautyAdjust,
+                fillLightMode = fillLightMode,
+                modifier = Modifier.fillMaxSize()
+            )
         } else {
             Box(
                 modifier = Modifier
@@ -463,27 +829,28 @@ fun StageEffectOverlayLayer(
                     ),
                     label = "effect_drift"
                 )
+                val densityPx = LocalDensity.current.density
                 Box(modifier = Modifier.fillMaxSize().padding(28.dp)) {
                     Text(
                         text = glyph,
                         fontSize = 18.sp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset(y = (drift * 14f).dp)
+                            .graphicsLayer { translationY = drift * 14f * densityPx }
                     )
                     Text(
                         text = glyph,
                         fontSize = 22.sp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .offset(y = ((1f - drift) * 16f).dp)
+                            .graphicsLayer { translationY = (1f - drift) * 16f * densityPx }
                     )
                     Text(
                         text = glyph,
                         fontSize = 16.sp,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .offset(y = ((0.5f - drift) * 14f).dp)
+                            .graphicsLayer { translationY = (0.5f - drift) * 14f * densityPx }
                     )
                 }
             }

@@ -6,19 +6,30 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.InetAddress
+import java.net.URI
 import java.util.concurrent.TimeUnit
 
 class BackendBridgeClient(private val auth: FirebaseAuth) {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 12
+            }
+        )
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -28,6 +39,20 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
 
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank()
+
+    suspend fun warmUpDns() {
+        val targetBase = baseUrl
+        if (targetBase.isBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val host = URI(targetBase).host
+                if (!host.isNullOrBlank()) {
+                    InetAddress.getAllByName(host)
+                }
+                InetAddress.getAllByName("firestore.googleapis.com")
+            }
+        }
+    }
 
     suspend fun getRaw(path: String, requireAuth: Boolean = true): Result<String> {
         val targetBase = baseUrl

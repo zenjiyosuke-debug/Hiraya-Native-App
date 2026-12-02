@@ -200,21 +200,29 @@ class LiveKitRoomController(
                 lastAppliedCam = null
             }
 
-            val targetFps = resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = 120)
-            val targetBitrate = when {
-                targetFps >= 90 -> 3_600_000
-                targetFps >= 60 -> 2_600_000
-                else -> 1_800_000
+            val deviceTier = DevicePerformance.tier(appContext)
+            val tierMaxFps = when (deviceTier) {
+                DeviceTier.LOW -> 30
+                DeviceTier.MID -> 30
+                DeviceTier.HIGH -> 60
+            }
+            val targetFps = resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = tierMaxFps)
+            val captureWidth = if (deviceTier == DeviceTier.LOW) 540 else 720
+            val captureHeight = if (deviceTier == DeviceTier.LOW) 960 else 1280
+            val targetBitrate = when (deviceTier) {
+                DeviceTier.LOW -> 1_100_000
+                DeviceTier.MID -> 1_800_000
+                DeviceTier.HIGH -> if (targetFps >= 60) 2_400_000 else 1_800_000
             }
 
             val roomOptions = RoomOptions(
-                adaptiveStream = false,
-                dynacast = false,
+                adaptiveStream = true,
+                dynacast = true,
                 videoTrackCaptureDefaults = LocalVideoTrackOptions(
                     position = if (useFrontCamera) CameraPosition.FRONT else CameraPosition.BACK,
                     captureParams = VideoCaptureParameter(
-                        width = 720,
-                        height = 1280,
+                        width = captureWidth,
+                        height = captureHeight,
                         maxFps = targetFps
                     )
                 ),
@@ -223,7 +231,7 @@ class LiveKitRoomController(
                         maxBitrate = targetBitrate,
                         maxFps = targetFps
                     ),
-                    simulcast = false
+                    simulcast = deviceTier != DeviceTier.LOW
                 )
             )
             val overrides = LiveKitOverrides(
@@ -347,7 +355,7 @@ class LiveKitRoomController(
                 if (_status.value == LiveKitStatus.CONNECTED) {
                     updateActiveSpeakersSnapshot(lkRoom)
                 }
-                delay(100L)
+                delay(180L)
             }
         }
     }
@@ -384,7 +392,7 @@ class LiveKitRoomController(
             val entry = iterator.next()
             if (entry.key in muted || (!localMicActive && entry.key == localId)) {
                 iterator.remove()
-            } else if (now - entry.value <= 240L) {
+            } else if (now - entry.value <= 300L) {
                 activeNow.add(entry.key)
             } else {
                 iterator.remove()

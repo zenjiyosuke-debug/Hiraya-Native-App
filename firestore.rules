@@ -1255,6 +1255,45 @@ service cloud.firestore {
         || request.auth.uid in roomData.get('adminIds', []);
     }
 
+    function isValidLiveSeatReaction(data, roomId, reactorUid) {
+      return data.keys().hasAll([
+          'uid', 'roomId', 'seatIndex', 'emojiId', 'displayName', 'nonce', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'roomId', 'seatIndex', 'emojiId', 'displayName', 'nonce', 'updatedAt'
+        ])
+        && data.uid == reactorUid
+        && data.roomId == roomId
+        && data.seatIndex is int && data.seatIndex >= -1 && data.seatIndex <= 11
+        && data.emojiId in [
+          'squinting_tongue',
+          'joy',
+          'partying_face',
+          'heart_face',
+          'head_shake',
+          'grin',
+          'loudly_crying',
+          'holding_back_tears'
+        ]
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60
+        && data.nonce is int && data.nonce > 0
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSeatReactionSender(roomId, seatIndex) {
+      let roomData = get(/databases/$(database)/documents/liveRooms/$(roomId)).data;
+      return roomData.isActive == true
+        && (
+          (seatIndex == -1 && roomData.hostUid == request.auth.uid)
+          || (
+            seatIndex >= 0
+            && seatIndex < roomData.maxSeats
+            && exists(/databases/$(database)/documents/liveRooms/$(roomId)/seats/$(string(seatIndex)))
+            && get(/databases/$(database)/documents/liveRooms/$(roomId)/seats/$(string(seatIndex))).data.uid == request.auth.uid
+          )
+        );
+    }
+
     function checkSeatRoomJoin(roomId, seatData) {
       let roomData = get(/databases/$(database)/documents/liveRooms/$(roomId)).data;
       return roomData.isActive == true
@@ -1469,6 +1508,39 @@ service cloud.firestore {
           && isValidId(reqUid)
           && (
             reqUid == request.auth.uid
+            || isAdmin()
+            || (exists(/databases/$(database)/documents/liveRooms/$(roomId)) && isRoomHostOrRoomAdmin(roomId))
+          );
+      }
+
+      match /seatReactions/{reactorUid} {
+        allow get, list: if isSignedIn() && isValidId(roomId) && (isApprovedMember() || isAdmin());
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(reactorUid)
+          && reactorUid == request.auth.uid
+          && isValidLiveSeatReaction(incoming(), roomId, reactorUid)
+          && (isApprovedMember() || isAdmin())
+          && (isNotMuted() || isAdmin())
+          && exists(/databases/$(database)/documents/liveRooms/$(roomId))
+          && isValidSeatReactionSender(roomId, incoming().seatIndex);
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(reactorUid)
+          && resource != null
+          && reactorUid == request.auth.uid
+          && isValidLiveSeatReaction(incoming(), roomId, reactorUid)
+          && incoming().uid == existing().uid
+          && incoming().roomId == existing().roomId
+          && (isApprovedMember() || isAdmin())
+          && (isNotMuted() || isAdmin())
+          && exists(/databases/$(database)/documents/liveRooms/$(roomId))
+          && isValidSeatReactionSender(roomId, incoming().seatIndex);
+        allow delete: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(reactorUid)
+          && (
+            reactorUid == request.auth.uid
             || isAdmin()
             || (exists(/databases/$(database)/documents/liveRooms/$(roomId)) && isRoomHostOrRoomAdmin(roomId))
           );

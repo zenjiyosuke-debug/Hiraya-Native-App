@@ -14,6 +14,8 @@ import com.example.data.repository.MediaUploadRepository
 import com.example.data.repository.RoomDailyTaskRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 
 class AppContainer(context: Context) {
     val appContext: Context = context.applicationContext
@@ -23,7 +25,22 @@ class AppContainer(context: Context) {
     // Always bind to the named Firestore database ID from firebase_applet_config.xml
     val firestore: FirebaseFirestore = FirebaseFirestore.getInstance(
         appContext.getString(R.string.firestore_database_id)
-    )
+    ).apply {
+        runCatching {
+            val cacheBytes = if (DevicePerformance.isLowEndDevice(appContext)) {
+                25L * 1024L * 1024L
+            } else {
+                50L * 1024L * 1024L
+            }
+            firestoreSettings = FirebaseFirestoreSettings.Builder()
+                .setLocalCacheSettings(
+                    PersistentCacheSettings.newBuilder()
+                        .setSizeBytes(cacheBytes)
+                        .build()
+                )
+                .build()
+        }
+    }
 
     val backendBridge = BackendBridgeClient(auth = auth)
     val firestoreRestClient = FirestoreRestClient(

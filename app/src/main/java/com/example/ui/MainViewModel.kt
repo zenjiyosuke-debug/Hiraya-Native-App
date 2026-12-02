@@ -36,7 +36,9 @@ import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveRoomYouTubeState
+import com.example.data.model.LiveSeatReaction
 import com.example.data.model.LiveSeatRequest
+import com.example.ui.components.resolveSeatEmojiPreset
 import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
 import com.example.data.model.MemberDirectoryProfile
@@ -222,6 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestRooms = MutableStateFlow<List<LiveRoom>>(emptyList())
     private val _guestSeatsByRoom = MutableStateFlow<Map<String, List<LiveRoomSeat>>>(emptyMap())
     private val _guestRoomMessagesByRoom = MutableStateFlow<Map<String, List<LiveRoomMessage>>>(emptyMap())
+    private val _guestSeatReactionsByRoom = MutableStateFlow<Map<String, List<LiveSeatReaction>>>(emptyMap())
     private val _guestMembers = MutableStateFlow<List<MemberDirectoryProfile>>(emptyList())
     private val _guestFollows = MutableStateFlow<List<FollowRelation>>(emptyList())
     private val _guestMediaPosts = MutableStateFlow<List<MediaPost>>(emptyList())
@@ -313,6 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     init {
+        viewModelScope.launch { container.backendBridge.warmUpDns() }
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
     }
@@ -859,6 +863,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeSeatRequests(id)
             }
         }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val activeRoomSeatReactions: StateFlow<List<LiveSeatReaction>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(emptyList())
+                isGuestAccount(acc) -> _guestSeatReactionsByRoom.map { it[id].orEmpty() }
+                else -> liveRepo.observeSeatReactions(id)
+            }
+        }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeRoomDailyTask: StateFlow<RoomDailyTaskDoc?> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
@@ -1435,7 +1450,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isDetectingLocation.value = true
             try {
-                LocationHelper.detectCurrentCity(getApplication())
+                LocationHelper.detectCurrentCity(getApplication(), preferCachedFirst = silent)
                     .onSuccess { loc ->
                         _locationErrorKind.value = null
                         _selectedCity.value = loc.city
@@ -2136,6 +2151,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             liveRepo.sendRoomMessage(roomId, acc, trimmed)
                 .onFailure { showBanner(it.message ?: "Could not send message.", isError = true) }
+        }
+    }
+
+    fun sendSeatReaction(room: LiveRoom, emojiId: String) {
+        val acc = currentAccount.value ?: return
+        val preset = resolveSeatEmojiPreset(emojiId) ?: return
+        if (room.maxSeats <= 0) {
+            showBanner("Seat emojis appear on stage seat boxes in Multi-Guest & Voice rooms.", isError = false)
+            return
+        }
+        val seatIndex = when {
+            acc.uid == room.hostUid -> -1
+            else -> activeRoomSeats.value.firstOrNull { it.roomId == room.id && it.uid == acc.uid }?.seatIndex
+        }
+        if (seatIndex == null) {
+            showBanner("Join a seat on stage first to pop ${preset.label} on your seat box.", isError = false)
+            return
+        }
+        if (isGuestAccount(acc)) {
+            val reaction = LiveSeatReaction(
+                uid = acc.uid,
+                roomId = room.id,
+                seatIndex = seatIndex,
+                emojiId = preset.id,
+                displayName = acc.displayName.ifBlank { acc.username.ifBlank { "Guest" } },
+                nonce = System.currentTimeMillis().coerceAtLeast(1L),
+                updatedAt = Timestamp.now()
+            )
+            _guestSeatReactionsByRoom.update { map ->
+                val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid }
+                map + (room.id to (others + reaction))
+            }
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.sendSeatReaction(room.id, seatIndex, preset.id, acc)
+                .onFailure { showBanner(it.message ?: "Could not send seat emoji.", isError = true) }
         }
     }
 
