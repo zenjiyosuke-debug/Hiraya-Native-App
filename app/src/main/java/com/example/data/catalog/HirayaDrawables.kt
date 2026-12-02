@@ -15,13 +15,10 @@ object HirayaDrawables {
             "home-bg" in key ||
                 "home_bg" in key ||
                 "hiraya_royal" in key ||
-                "hiraya_stage" in key ||
-                "theme_twilight" in key ||
-                key == "twilight" ||
-                "theme_harmony" in key ||
-                key == "harmony" ||
-                "theme_olympic" in key ||
-                key == "olympic_games" -> R.drawable.hiraya_home_bg
+                "hiraya_stage" in key -> R.drawable.hiraya_home_bg
+            "theme_twilight" in key || key == "twilight" -> R.drawable.theme_twilight
+            "theme_harmony" in key || key == "harmony" -> R.drawable.theme_harmony
+            "theme_olympic" in key || key == "olympic_games" -> R.drawable.theme_olympic_games
             "theme_date" in key || key == "date" -> R.drawable.theme_date
             "theme_mysterious" in key || key == "mysterious" -> R.drawable.theme_mysterious
             "theme_sing" in key || key == "sing" -> R.drawable.theme_sing
@@ -30,15 +27,21 @@ object HirayaDrawables {
     }
 
     fun resolveStageBackgroundKey(room: LiveRoom): String {
+        val cover = room.coverUrl.trim()
+        val isCustomUploadedCover = cover.startsWith("https://") ||
+            cover.startsWith("http://") ||
+            cover.startsWith("data:image/")
+        if (isCustomUploadedCover) {
+            return cover
+        }
         val bg = room.setupConfig?.backgroundId.orEmpty().trim()
         if (bg.isNotBlank() && "hero_banner" !in bg.lowercase()) {
             return bg
         }
-        val theme = room.setupConfig?.themeId.orEmpty().trim()
+        val theme = room.setupConfig?.baseThemeId.orEmpty().trim()
         if (theme.isNotBlank() && "hero_banner" !in theme.lowercase()) {
             return theme
         }
-        val cover = room.coverUrl.trim()
         if (cover.isNotBlank() && "hero_banner" !in cover.lowercase() && "hero-banner" !in cover.lowercase()) {
             return cover
         }

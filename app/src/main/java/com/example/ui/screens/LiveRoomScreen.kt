@@ -5,11 +5,15 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -92,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -125,9 +130,11 @@ import com.example.data.model.GiftTransaction
 import com.example.data.model.GlobalRankCategory
 import com.example.data.model.GlobalRankEntry
 import com.example.data.model.HirayaEvent
+import com.example.data.model.HostInitialLiveMedia
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveRoomYouTubeState
@@ -241,7 +248,7 @@ fun LiveStageScreen(
     isSearchingYoutube: Boolean,
     youtubeError: String? = null,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
-    onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean) -> Unit,
+    onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onSyncLiveKitControls: (Boolean, Boolean, Boolean) -> Unit,
     onSwitchLiveKitCamera: () -> Unit,
     onSearchYouTube: (String) -> Unit,
@@ -267,11 +274,13 @@ fun LiveStageScreen(
     events: List<HirayaEvent> = HirayaCatalogs.DEFAULT_EVENTS,
     onUpdateSeatCount: (LiveRoom, Int) -> Unit = { _, _ -> },
     onUpdateSeatJoinMode: (LiveRoom, String) -> Unit = { _, _ -> },
+    onUpdateRoomSetup: (LiveRoom, LiveRoomSetupConfig) -> Unit = { _, _ -> },
     onApproveSeatRequest: (LiveRoom, LiveSeatRequest) -> Unit = { _, _ -> },
     onDeclineSeatRequest: (String, LiveSeatRequest) -> Unit = { _, _ -> },
     onNavigateToRoom: (LiveRoom) -> Unit = {},
     isFollowingHost: Boolean = false,
     onToggleFollowHost: () -> Unit = {},
+    initialHostMedia: HostInitialLiveMedia? = null,
     taskConfig: RoomDailyTaskConfig = RoomDailyTaskConfig(),
     taskCycle: RoomDailyTaskCycle? = null,
     historicalCycles: List<RoomDailyTaskCycle> = emptyList(),
@@ -317,12 +326,27 @@ fun LiveStageScreen(
         }
     }
 
-    var useFrontCamera by remember { mutableStateOf(true) }
-    var cameraEnabled by remember { mutableStateOf(!room.typeEnum.isVoiceOnly) }
-    var micEnabled by remember { mutableStateOf(true) }
-    var filterId by remember { mutableStateOf("none") }
-    var fillLightMode by remember { mutableStateOf("off") }
-    var effectId by remember { mutableStateOf("none") }
+    var useFrontCamera by remember(room.id) {
+        mutableStateOf(if (isHost) (initialHostMedia?.useFrontCamera ?: true) else true)
+    }
+    var cameraEnabled by remember(room.id) {
+        mutableStateOf(
+            if (isHost) (!room.typeEnum.isVoiceOnly && (initialHostMedia?.cameraEnabled ?: true))
+            else !room.typeEnum.isVoiceOnly
+        )
+    }
+    var micEnabled by remember(room.id) {
+        mutableStateOf(if (isHost) (initialHostMedia?.micEnabled ?: true) else true)
+    }
+    var filterId by remember(room.id) {
+        mutableStateOf(if (isHost) (initialHostMedia?.filterId ?: "none") else "none")
+    }
+    var fillLightMode by remember(room.id) {
+        mutableStateOf(if (isHost) (initialHostMedia?.fillLightMode ?: "off") else "off")
+    }
+    var effectId by remember(room.id) {
+        mutableStateOf(if (isHost) (initialHostMedia?.effectId ?: "none") else "none")
+    }
     var activeStickerEmoji by remember { mutableStateOf<String?>(null) }
     var stickerBurstNonce by remember { mutableIntStateOf(0) }
     var heartBurstNonce by remember { mutableIntStateOf(0) }
@@ -388,9 +412,6 @@ fun LiveStageScreen(
         }
     }
 
-    val actualHostMicEnabled = if (isHost) micEnabled else (room.hostUid !in remoteMutedAudioUids)
-    val actualHostCameraEnabled = if (isHost) cameraEnabled else (liveKitTracks[room.hostUid] != null)
-
     val spawnSurpriseEdgeHearts: () -> Unit = {
         val palette = listOf(
             HirayaPkPink,
@@ -422,7 +443,7 @@ fun LiveStageScreen(
             )
             floatingHearts.add(burst)
         }
-        while (floatingHearts.size > 64) {
+        while (floatingHearts.size > 28) {
             floatingHearts.removeAt(0)
         }
     }
@@ -447,7 +468,7 @@ fun LiveStageScreen(
                 swayDirection = if (nextHeartBurstId % 2L == 0L) 1f else -1f
             )
             floatingHearts.add(burst)
-            if (floatingHearts.size > 64) {
+            if (floatingHearts.size > 28) {
                 floatingHearts.removeAt(0)
             }
             heartBurstNonce += 1
@@ -470,6 +491,104 @@ fun LiveStageScreen(
     }
     var hasAudioPermission by remember {
         mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO))
+    }
+    val actualHostMicEnabled = if (isHost) (micEnabled && hasAudioPermission) else (room.hostUid !in remoteMutedAudioUids)
+    val actualHostCameraEnabled = if (isHost) cameraEnabled else (liveKitTracks[room.hostUid] != null)
+    var localMicSpeaking by remember(room.id) { mutableStateOf(false) }
+
+    LaunchedEffect(room.id, canPublishLive, micEnabled, hasAudioPermission, liveKitStatus) {
+        if (!canPublishLive || !micEnabled || !hasAudioPermission || liveKitStatus == LiveKitStatus.CONNECTED) {
+            localMicSpeaking = false
+            return@LaunchedEffect
+        }
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            localMicSpeaking = false
+            return@LaunchedEffect
+        }
+        withContext(Dispatchers.IO) {
+            val sampleRate = 16_000
+            val minBuf = AudioRecord.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(2048)
+            val recorder = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    sampleRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    minBuf
+                )
+            }.getOrNull()
+            if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { recorder?.release() }
+                localMicSpeaking = false
+                return@withContext
+            }
+            val buffer = ShortArray(minBuf / 2)
+            var lastActiveMs = 0L
+            try {
+                recorder.startRecording()
+                while (true) {
+                    val read = recorder.read(buffer, 0, buffer.size)
+                    if (read > 0) {
+                        var sumSq = 0.0
+                        for (i in 0 until read) {
+                            val s = buffer[i].toDouble()
+                            sumSq += s * s
+                        }
+                        val rms = kotlin.math.sqrt(sumSq / read)
+                        val now = System.currentTimeMillis()
+                        if (rms > 260.0) {
+                            lastActiveMs = now
+                            if (!localMicSpeaking) localMicSpeaking = true
+                        } else if (now - lastActiveMs > 240L) {
+                            if (localMicSpeaking) localMicSpeaking = false
+                        }
+                    }
+                    delay(65L)
+                }
+            } catch (_: Throwable) {
+                localMicSpeaking = false
+            } finally {
+                runCatching { recorder.stop() }
+                runCatching { recorder.release() }
+                localMicSpeaking = false
+            }
+        }
+    }
+
+    val effectiveActiveSpeakerUids = remember(
+        activeSpeakerUids,
+        localMicSpeaking,
+        account.uid,
+        canPublishLive,
+        micEnabled,
+        hasAudioPermission,
+        actualHostMicEnabled,
+        room.hostUid,
+        remoteMutedAudioUids
+    ) {
+        buildSet {
+            activeSpeakerUids.forEach { uid ->
+                if (uid == room.hostUid) {
+                    if (actualHostMicEnabled) add(uid)
+                } else if (uid !in remoteMutedAudioUids) {
+                    add(uid)
+                }
+            }
+            if (localMicSpeaking && canPublishLive && micEnabled && hasAudioPermission) {
+                add(account.uid)
+            }
+            if (!micEnabled || !hasAudioPermission) {
+                remove(account.uid)
+            }
+        }
     }
     var deniedCameraInDialog by remember { mutableStateOf(false) }
     var deniedAudioInDialog by remember { mutableStateOf(false) }
@@ -654,7 +773,8 @@ fun LiveStageScreen(
             room,
             canPublishLive,
             !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-            micEnabled && hasAudioPermission
+            micEnabled && hasAudioPermission,
+            useFrontCamera
         )
     }
 
@@ -971,12 +1091,18 @@ fun LiveStageScreen(
             )
 
             val hostVideoTrack = liveKitTracks[room.hostUid]
-            if (!room.typeEnum.isVoiceOnly && room.maxSeats == 0 && hostVideoTrack != null && liveKitStatus == LiveKitStatus.CONNECTED) {
-                LiveKitVideoRendererView(
-                    track = hostVideoTrack,
-                    onInitRenderer = onInitLiveKitRenderer,
-                    modifier = Modifier.fillMaxSize()
-                )
+            val showSoloLiveKitVideo = !room.typeEnum.isVoiceOnly &&
+                room.maxSeats == 0 &&
+                hostVideoTrack != null &&
+                (liveKitStatus == LiveKitStatus.CONNECTED || liveKitStatus == LiveKitStatus.CONNECTING)
+            if (showSoloLiveKitVideo && hostVideoTrack != null) {
+                androidx.compose.runtime.key(room.hostUid) {
+                    LiveKitVideoRendererView(
+                        track = hostVideoTrack,
+                        onInitRenderer = onInitLiveKitRenderer,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -988,7 +1114,7 @@ fun LiveStageScreen(
                 !room.typeEnum.isVoiceOnly &&
                 cameraEnabled &&
                 hasCameraPermission &&
-                liveKitStatus == LiveKitStatus.FALLBACK_LOCAL
+                (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
             ) {
                 LiveCameraPreviewSurface(
                     useFrontCamera = useFrontCamera,
@@ -1039,7 +1165,7 @@ fun LiveStageScreen(
                     room = room,
                     isHost = isHost,
                     isFollowingHost = isFollowingHost,
-                    isHostSpeaking = room.hostUid in activeSpeakerUids,
+                    isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
                     hostVerified = hostMember?.isVerifiedBadge == true,
                     hostBigoId = room.hostBigoId.ifBlank { hostMember?.bigoId.orEmpty() },
                     viewers = viewers,
@@ -1228,34 +1354,85 @@ fun LiveStageScreen(
 
                 // Multi-Guest / Voice Seat Grid when maxSeats > 0
                 if (room.maxSeats > 0) {
-                    StageMultiGuestGrid(
-                        room = room,
-                        account = account,
-                        isHost = isHost,
-                        seats = seats,
-                        giftTransactions = giftTransactions,
-                        liveKitStatus = liveKitStatus,
-                        liveKitTracks = liveKitTracks,
-                        activeSpeakerUids = activeSpeakerUids,
-                        hostCameraEnabled = actualHostCameraEnabled,
-                        hostMicEnabled = actualHostMicEnabled,
-                        localCameraEnabled = cameraEnabled,
-                        hasCameraPermission = hasCameraPermission,
-                        useFrontCamera = useFrontCamera,
-                        filterId = filterId,
-                        fillLightMode = fillLightMode,
-                        hostLevel = hostMember?.userLevel ?: account.userLevel,
-                        onInitLiveKitRenderer = onInitLiveKitRenderer,
-                        onToggleSeatLock = onToggleSeatLock,
-                        onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
-                        onLeaveSeat = onLeaveSeat,
-                        onTapOwnSeat = { showOwnSeatControlSheet = true },
-                        onTapGuestForGift = { seat ->
-                            giftTargetUid = seat.uid
-                            showGiftSheet = true
-                        },
-                        modifier = if (room.typeEnum.isVoiceOnly) Modifier.padding(horizontal = 10.dp) else Modifier
-                    )
+                    if (room.typeEnum.isVoiceOnly) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp)
+                        ) {
+                            val desiredBottom = if (isTypingActive) 24.dp else (chatMaxHeight * 0.54f) + 52.dp
+                            val safeBottom = desiredBottom.coerceAtMost((maxHeight - 245.dp).coerceAtLeast(0.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(bottom = safeBottom),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                StageMultiGuestGrid(
+                                    room = room,
+                                    account = account,
+                                    isHost = isHost,
+                                    seats = seats,
+                                    giftTransactions = giftTransactions,
+                                    liveKitStatus = liveKitStatus,
+                                    liveKitTracks = liveKitTracks,
+                                    activeSpeakerUids = effectiveActiveSpeakerUids,
+                                    remoteMutedAudioUids = remoteMutedAudioUids,
+                                    hostCameraEnabled = actualHostCameraEnabled,
+                                    hostMicEnabled = actualHostMicEnabled,
+                                    localCameraEnabled = cameraEnabled,
+                                    localMicEnabled = micEnabled,
+                                    hasCameraPermission = hasCameraPermission,
+                                    hasAudioPermission = hasAudioPermission,
+                                    useFrontCamera = useFrontCamera,
+                                    filterId = filterId,
+                                    fillLightMode = fillLightMode,
+                                    hostLevel = hostMember?.userLevel ?: account.userLevel,
+                                    onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                    onToggleSeatLock = onToggleSeatLock,
+                                    onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                                    onLeaveSeat = onLeaveSeat,
+                                    onTapOwnSeat = { showOwnSeatControlSheet = true },
+                                    onTapGuestForGift = { seat ->
+                                        giftTargetUid = seat.uid
+                                        showGiftSheet = true
+                                    }
+                                )
+                            }
+                        }
+                    } else {
+                        StageMultiGuestGrid(
+                            room = room,
+                            account = account,
+                            isHost = isHost,
+                            seats = seats,
+                            giftTransactions = giftTransactions,
+                            liveKitStatus = liveKitStatus,
+                            liveKitTracks = liveKitTracks,
+                            activeSpeakerUids = effectiveActiveSpeakerUids,
+                            remoteMutedAudioUids = remoteMutedAudioUids,
+                            hostCameraEnabled = actualHostCameraEnabled,
+                            hostMicEnabled = actualHostMicEnabled,
+                            localCameraEnabled = cameraEnabled,
+                            localMicEnabled = micEnabled,
+                            hasCameraPermission = hasCameraPermission,
+                            hasAudioPermission = hasAudioPermission,
+                            useFrontCamera = useFrontCamera,
+                            filterId = filterId,
+                            fillLightMode = fillLightMode,
+                            hostLevel = hostMember?.userLevel ?: account.userLevel,
+                            onInitLiveKitRenderer = onInitLiveKitRenderer,
+                            onToggleSeatLock = onToggleSeatLock,
+                            onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                            onLeaveSeat = onLeaveSeat,
+                            onTapOwnSeat = { showOwnSeatControlSheet = true },
+                            onTapGuestForGift = { seat ->
+                                giftTargetUid = seat.uid
+                                showGiftSheet = true
+                            }
+                        )
+                    }
                 }
             }
 
@@ -1732,6 +1909,8 @@ fun LiveStageScreen(
 
     if (showCustomizeSheet) {
         RoomStageCustomizeSheet(
+            isHost = isHost,
+            room = room,
             isVoiceOnly = room.typeEnum.isVoiceOnly,
             filterId = filterId,
             fillLightMode = fillLightMode,
@@ -1739,6 +1918,7 @@ fun LiveStageScreen(
             onSelectFilter = { filterId = it },
             onSelectFillLight = { fillLightMode = it },
             onSelectEffect = { effectId = it },
+            onUpdateRoomSetup = onUpdateRoomSetup,
             onDismiss = { showCustomizeSheet = false }
         )
     }
@@ -2050,25 +2230,21 @@ private fun LiveFloatingHeartsOverlay(
                     }.coerceIn(0f, 1f)
                     val tiltDeg = sin(t * 6.2831855f) * 14f * burst.swayDirection
 
+                    val halfPx = with(density) { (burst.sizeDp / 2f).dp.toPx() }
                     Icon(
                         imageVector = Icons.Rounded.Favorite,
                         contentDescription = null,
                         tint = burst.tint,
                         modifier = Modifier
-                            .offset {
-                                val halfPx = with(density) { (burst.sizeDp / 2f).dp.toPx() }
-                                IntOffset(
-                                    x = (curX - halfPx).roundToInt(),
-                                    y = (curY - halfPx).roundToInt()
-                                )
-                            }
                             .size(burst.sizeDp.dp)
-                            .graphicsLayer(
-                                scaleX = popScale,
-                                scaleY = popScale,
+                            .graphicsLayer {
+                                translationX = curX - halfPx
+                                translationY = curY - halfPx
+                                scaleX = popScale
+                                scaleY = popScale
                                 rotationZ = tiltDeg
-                            )
-                            .alpha(alphaVal)
+                                alpha = alphaVal
+                            }
                     )
                 }
             }
@@ -2083,10 +2259,16 @@ internal fun LiveKitVideoRendererView(
     modifier: Modifier = Modifier
 ) {
     var rendererRef by remember { mutableStateOf<TextureViewRenderer?>(null) }
+    var rendererInitialized by remember { mutableStateOf(false) }
 
     DisposableEffect(track, rendererRef) {
         val renderer = rendererRef
         if (renderer != null) {
+            if (!rendererInitialized) {
+                rendererInitialized = onInitRenderer(renderer)
+            }
+            runCatching { renderer.setMirror(false) }
+            runCatching { renderer.setEnableHardwareScaler(true) }
             runCatching { track.addRenderer(renderer) }
         }
         onDispose {
@@ -2098,16 +2280,37 @@ internal fun LiveKitVideoRendererView(
 
     AndroidView(
         factory = { ctx ->
-            TextureViewRenderer(ctx).apply {
+            val renderer = TextureViewRenderer(ctx).apply {
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                rendererInitialized = onInitRenderer(this)
+                runCatching { setMirror(false) }
+                runCatching { setEnableHardwareScaler(true) }
+                rendererRef = this
+            }
+            FrameLayout(ctx).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                onInitRenderer(this)
-                rendererRef = this
+                clipChildren = true
+                clipToPadding = true
+                clipToOutline = true
+                addView(renderer)
             }
         },
-        modifier = modifier
+        onRelease = { container ->
+            val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
+            if (renderer != null) {
+                runCatching { track.removeRenderer(renderer) }
+                runCatching { renderer.release() }
+            }
+            rendererRef = null
+            rendererInitialized = false
+        },
+        modifier = modifier.clipToBounds()
     )
 }
 

@@ -37,6 +37,25 @@ data class LiveRoomSetupConfig(
     val hashtags: List<String> = emptyList(),
     val selectedGame: String = ""
 ) {
+    val baseThemeId: String
+        get() = themeId.substringBefore("|").ifBlank { "hiraya_royal" }
+
+    val partnerSeatStyle: String
+        get() = when (val explicit = themeId.substringAfter("|", "")) {
+            "none", "pink_heart", "white_ecg" -> explicit
+            else -> when (baseThemeId) {
+                "mysterious", "date" -> "pink_heart"
+                "harmony", "twilight" -> "white_ecg"
+                else -> "none"
+            }
+        }
+
+    fun withThemeAndPartner(newBaseThemeId: String = baseThemeId, newPartnerStyle: String = partnerSeatStyle): LiveRoomSetupConfig {
+        val cleanBase = newBaseThemeId.substringBefore("|").ifBlank { "hiraya_royal" }.take(26)
+        val cleanPartner = if (newPartnerStyle in setOf("none", "pink_heart", "white_ecg")) newPartnerStyle else "none"
+        return copy(themeId = "$cleanBase|$cleanPartner")
+    }
+
     fun toCoreMap(): Map<String, Any> = buildMap {
         put("themeId", themeId.take(40))
         put("backgroundId", backgroundId.take(48))
@@ -59,6 +78,15 @@ data class LiveRoomSetupConfig(
         if (selectedGame.isNotBlank()) put("selectedGame", selectedGame.take(80))
     }
 }
+
+data class HostInitialLiveMedia(
+    val cameraEnabled: Boolean = true,
+    val micEnabled: Boolean = true,
+    val useFrontCamera: Boolean = true,
+    val filterId: String = "none",
+    val fillLightMode: String = "off",
+    val effectId: String = "none"
+)
 
 @Keep
 @IgnoreExtraProperties

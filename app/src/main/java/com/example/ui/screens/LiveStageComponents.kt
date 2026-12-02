@@ -108,6 +108,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,6 +130,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -1200,10 +1202,13 @@ internal fun StageMultiGuestGrid(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    remoteMutedAudioUids: Set<String> = emptySet(),
     hostCameraEnabled: Boolean = true,
     hostMicEnabled: Boolean = true,
     localCameraEnabled: Boolean = true,
+    localMicEnabled: Boolean = true,
     hasCameraPermission: Boolean = false,
+    hasAudioPermission: Boolean = false,
     useFrontCamera: Boolean = true,
     filterId: String = "none",
     fillLightMode: String = "off",
@@ -1220,169 +1225,242 @@ internal fun StageMultiGuestGrid(
     val voiceWaveId = room.setupConfig?.voiceWaveId ?: "violet_pulse"
 
     if (room.typeEnum.isVoiceOnly) {
-        val isHostSpeaking = room.hostUid in activeSpeakerUids
-        Column(
-            modifier = modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                MicWaveAvatarRing(
-                    voiceWaveId = voiceWaveId,
-                    isSpeaking = isHostSpeaking,
-                    size = 70.dp
-                ) {
-                    HirayaAvatar(
-                        imageUrl = room.hostAvatar,
-                        displayName = room.hostName,
-                        size = 64.dp,
-                        showRing = false
-                    )
-                }
-                Surface(
-                    color = Color.Black.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
-                    modifier = Modifier.offset(y = (-6).dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = null,
-                            tint = HirayaLiveCtaCyan,
-                            modifier = Modifier.size(10.dp)
-                        )
-                        Text(
-                            text = room.hostName.substringBefore(" "),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
+        val isHostSpeaking = hostMicEnabled && (room.hostUid in activeSpeakerUids)
+        val audioLayout = room.setupConfig?.audioLayout ?: "audio_9_standard"
+        val partnerSeatStyle = room.setupConfig?.partnerSeatStyle ?: "none"
+        val isTwelve = room.maxSeats >= 10
+        val guestCount = if (isTwelve) 11 else 8
+        val row5CellW = 60.dp
+        val row6CellW = 54.dp
 
-            val cols = 4
-            val rows = (room.maxSeats + cols - 1) / cols
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for (r in 0 until rows) {
+        @Composable
+        fun renderSeat(seatIdx: Int, cellWidth: Dp = 68.dp, compactSeat: Boolean = false) {
+            VoiceStageSeatCell(
+                room = room,
+                seatIdx = seatIdx,
+                account = account,
+                isHost = isHost,
+                occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                giftTransactions = giftTransactions,
+                liveKitStatus = liveKitStatus,
+                activeSpeakerUids = activeSpeakerUids,
+                remoteMutedAudioUids = remoteMutedAudioUids,
+                localMicEnabled = localMicEnabled,
+                hasAudioPermission = hasAudioPermission,
+                micDecorId = micDecorId,
+                voiceWaveId = voiceWaveId,
+                cellWidth = cellWidth,
+                avatarSize = if (compactSeat) 36.dp else 42.dp,
+                ringSize = if (compactSeat) 42.dp else 48.dp,
+                decorSize = if (compactSeat) 38.dp else 44.dp,
+                onToggleSeatLock = onToggleSeatLock,
+                onJoinSeat = onJoinSeat,
+                onTapOwnSeat = onTapOwnSeat,
+                onTapGuestForGift = onTapGuestForGift
+            )
+        }
+
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isTwelve) 10.dp else 14.dp)
+        ) {
+            when (audioLayout) {
+                "audio_9_pyramid" -> {
+                    // Partner Stage: Host + PartnerConnector + Seat 0; Row 2 = Seats 1..5; Row 3 = Seats 6..7 or 6..10
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        VoiceStageHostCell(
+                            room = room,
+                            hostMicEnabled = hostMicEnabled,
+                            isHostSpeaking = isHostSpeaking,
+                            voiceWaveId = voiceWaveId,
+                            avatarSize = 54.dp,
+                            ringSize = 64.dp
+                        )
+                        PartnerHeartbeatConnector(
+                            style = partnerSeatStyle,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        renderSeat(seatIdx = 0, cellWidth = 68.dp, compactSeat = false)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        for (c in 0 until cols) {
-                            val seatIdx = r * cols + c
-                            if (seatIdx < room.maxSeats) {
-                                val occupant = seats.firstOrNull { it.seatIndex == seatIdx }
-                                val isLocked = seatIdx in room.lockedSeats
-                                val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
-                                val guestBeans = rememberSeatSessionBeans(
-                                    roomId = room.id,
-                                    occupant = occupant,
-                                    giftTransactions = giftTransactions
-                                )
-                                Box(modifier = Modifier.width(72.dp)) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                when {
-                                                    occupant?.uid == account.uid -> onTapOwnSeat(occupant)
-                                                    occupant != null -> onTapGuestForGift(occupant)
-                                                    occupant == null && !isLocked && !isHost -> onJoinSeat(room, seatIdx, false)
-                                                }
-                                            },
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        if (occupant != null) {
-                                            Spacer(Modifier.height(12.dp))
-                                            MicWaveAvatarRing(
-                                                voiceWaveId = voiceWaveId,
-                                                isSpeaking = isSpeaking,
-                                                size = 46.dp
-                                            ) {
-                                                HirayaAvatar(
-                                                    imageUrl = occupant.avatarUrl,
-                                                    displayName = occupant.displayName,
-                                                    size = 42.dp,
-                                                    showRing = false
-                                                )
-                                            }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = occupant.displayName.substringBefore(" "),
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                if (occupant.isMicOn) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Mic,
-                                                        contentDescription = "Mic On",
-                                                        tint = HirayaEmerald,
-                                                        modifier = Modifier.size(11.dp)
-                                                    )
-                                                }
-                                            }
-                                        } else {
-                                            MicDecorSlotIcon(
-                                                decorId = micDecorId,
-                                                isLocked = isLocked,
-                                                size = 44.dp
-                                            )
-                                            Text(
-                                                text = if (isLocked) "Locked" else "${seatIdx + 1}",
-                                                fontSize = 9.5.sp,
-                                                color = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-
-                                    if (occupant != null) {
-                                        GuestSeatBeansPill(
-                                            beans = guestBeans,
-                                            compact = true,
-                                            modifier = Modifier
-                                                .align(Alignment.TopStart)
-                                                .padding(start = 2.dp)
-                                        )
-                                    }
-
-                                    if (isHost && occupant == null) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .size(24.dp)
-                                                .clickable { onToggleSeatLock(room, seatIdx) },
-                                            contentAlignment = Alignment.TopEnd
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                                contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
-                                                tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
-                                                modifier = Modifier.size(13.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                        (1..5).forEach { seatIdx ->
+                            renderSeat(seatIdx = seatIdx, cellWidth = row5CellW, compactSeat = isTwelve)
+                        }
+                    }
+                    if (isTwelve) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (6..10).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = row5CellW, compactSeat = true)
+                            }
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            renderSeat(seatIdx = 6, cellWidth = 68.dp)
+                            renderSeat(seatIdx = 7, cellWidth = 68.dp)
+                        }
+                    }
+                }
+                "audio_9_circle" -> {
+                    // Heart / Diamond Partner Formation
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(52.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        renderSeat(seatIdx = 0, cellWidth = 62.dp, compactSeat = isTwelve)
+                        renderSeat(seatIdx = 1, cellWidth = 62.dp, compactSeat = isTwelve)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        renderSeat(seatIdx = 2, cellWidth = 58.dp, compactSeat = true)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            VoiceStageHostCell(
+                                room = room,
+                                hostMicEnabled = hostMicEnabled,
+                                isHostSpeaking = isHostSpeaking,
+                                voiceWaveId = voiceWaveId,
+                                avatarSize = 44.dp,
+                                ringSize = 54.dp
+                            )
+                            PartnerHeartbeatConnector(
+                                style = partnerSeatStyle,
+                                modifier = Modifier.width(26.dp).height(18.dp)
+                            )
+                            renderSeat(seatIdx = 3, cellWidth = 58.dp, compactSeat = true)
+                        }
+                        renderSeat(seatIdx = 4, cellWidth = 58.dp, compactSeat = true)
+                    }
+                    if (isTwelve) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (5..8).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = 60.dp, compactSeat = true)
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(26.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            renderSeat(seatIdx = 9, cellWidth = 60.dp, compactSeat = true)
+                            renderSeat(seatIdx = 10, cellWidth = 60.dp, compactSeat = true)
+                        }
+                    } else {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (5..7).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = 64.dp, compactSeat = false)
+                            }
+                        }
+                    }
+                }
+                "audio_12_classic" -> {
+                    // Center Spotlight: Host alone on top; then 2 rows of guests below
+                    VoiceStageHostCell(
+                        room = room,
+                        hostMicEnabled = hostMicEnabled,
+                        isHostSpeaking = isHostSpeaking,
+                        voiceWaveId = voiceWaveId,
+                        avatarSize = 60.dp,
+                        ringSize = 72.dp
+                    )
+                    if (isTwelve) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (0..5).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = row6CellW, compactSeat = true)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (6..10).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = row5CellW, compactSeat = true)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (0..3).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = 68.dp)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            (4..7).forEach { seatIdx ->
+                                renderSeat(seatIdx = seatIdx, cellWidth = 68.dp)
+                            }
+                        }
+                    }
+                }
+                else -> {
+                    // Standard Grid: 9 total = 5 + 4 (left-aligned with 5th Spacer); 12 total = 6 + 6
+                    val cols = if (isTwelve) 6 else 5
+                    val cellW = if (isTwelve) row6CellW else row5CellW
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        VoiceStageHostCell(
+                            room = room,
+                            hostMicEnabled = hostMicEnabled,
+                            isHostSpeaking = isHostSpeaking,
+                            voiceWaveId = voiceWaveId,
+                            avatarSize = if (isTwelve) 38.dp else 44.dp,
+                            ringSize = if (isTwelve) 46.dp else 54.dp,
+                            cellWidth = cellW
+                        )
+                        for (seatIdx in 0 until (cols - 1)) {
+                            renderSeat(seatIdx = seatIdx, cellWidth = cellW, compactSeat = true)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val firstRowGuests = cols - 1
+                        for (colIdx in 0 until cols) {
+                            val seatIdx = firstRowGuests + colIdx
+                            if (seatIdx < guestCount) {
+                                renderSeat(seatIdx = seatIdx, cellWidth = cellW, compactSeat = true)
                             } else {
-                                Spacer(Modifier.width(68.dp))
+                                Spacer(Modifier.width(cellW))
                             }
                         }
                     }
@@ -1390,7 +1468,7 @@ internal fun StageMultiGuestGrid(
             }
         }
     } else {
-        // Fixed-size full-width Multi-Guest Stage Grid supporting 4, 6, 9, and 12 total boxes
+        // Exact square-tile full-width Multi-Guest Stage Grid supporting 4 (2x2), 6 (1+5), 9 (3x3), and 12 (4x3)
         val totalBoxes = when {
             room.maxSeats <= 3 -> 4
             room.maxSeats <= 5 -> 6
@@ -1398,20 +1476,29 @@ internal fun StageMultiGuestGrid(
             else -> 12
         }
         val sofaIconSize = when (totalBoxes) {
-            4 -> 26.dp
-            6 -> 22.dp
-            9 -> 18.dp
-            else -> 16.dp
+            4 -> 50.dp
+            6 -> 40.dp
+            9 -> 40.dp
+            else -> 34.dp
         }
         val compactHostTile = totalBoxes >= 9
+        val gridCols = when (totalBoxes) {
+            4 -> 2
+            6, 9 -> 3
+            else -> 4
+        }
+        val gridRows = if (totalBoxes == 4) 2 else 3
 
-        BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-            val gridHeight = (maxWidth * 0.98f).coerceAtMost(386.dp)
+        BoxWithConstraints(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            val idealHeight = maxWidth * (gridRows.toFloat() / gridCols.toFloat())
+            val gridHeight = if (constraints.hasBoundedHeight) minOf(idealHeight, maxHeight) else idealHeight
+            val gridWidth = gridHeight * (gridCols.toFloat() / gridRows.toFloat())
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .width(gridWidth)
                     .height(gridHeight)
-                    .background(Color.Black.copy(alpha = 0.16f))
+                    .clipToBounds()
+                    .background(Color(0xFF1A0F2E).copy(alpha = 0.24f))
                     .border(0.5.dp, Color.White.copy(alpha = 0.16f))
             ) {
                 when (totalBoxes) {
@@ -1447,11 +1534,15 @@ internal fun StageMultiGuestGrid(
                                 liveKitStatus = liveKitStatus,
                                 liveKitTracks = liveKitTracks,
                                 activeSpeakerUids = activeSpeakerUids,
+                                remoteMutedAudioUids = remoteMutedAudioUids,
                                 localCameraEnabled = localCameraEnabled,
+                                localMicEnabled = localMicEnabled,
                                 hasCameraPermission = hasCameraPermission,
+                                hasAudioPermission = hasAudioPermission,
                                 useFrontCamera = useFrontCamera,
                                 filterId = filterId,
                                 fillLightMode = fillLightMode,
+                                micDecorId = micDecorId,
                                 voiceWaveId = voiceWaveId,
                                 sofaIconSize = sofaIconSize,
                                 onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1475,11 +1566,15 @@ internal fun StageMultiGuestGrid(
                                     liveKitStatus = liveKitStatus,
                                     liveKitTracks = liveKitTracks,
                                     activeSpeakerUids = activeSpeakerUids,
+                                    remoteMutedAudioUids = remoteMutedAudioUids,
                                     localCameraEnabled = localCameraEnabled,
+                                    localMicEnabled = localMicEnabled,
                                     hasCameraPermission = hasCameraPermission,
+                                    hasAudioPermission = hasAudioPermission,
                                     useFrontCamera = useFrontCamera,
                                     filterId = filterId,
                                     fillLightMode = fillLightMode,
+                                    micDecorId = micDecorId,
                                     voiceWaveId = voiceWaveId,
                                     sofaIconSize = sofaIconSize,
                                     onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1527,11 +1622,15 @@ internal fun StageMultiGuestGrid(
                                         liveKitStatus = liveKitStatus,
                                         liveKitTracks = liveKitTracks,
                                         activeSpeakerUids = activeSpeakerUids,
+                                        remoteMutedAudioUids = remoteMutedAudioUids,
                                         localCameraEnabled = localCameraEnabled,
+                                        localMicEnabled = localMicEnabled,
                                         hasCameraPermission = hasCameraPermission,
+                                        hasAudioPermission = hasAudioPermission,
                                         useFrontCamera = useFrontCamera,
                                         filterId = filterId,
                                         fillLightMode = fillLightMode,
+                                        micDecorId = micDecorId,
                                         voiceWaveId = voiceWaveId,
                                         sofaIconSize = sofaIconSize,
                                         onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1557,11 +1656,15 @@ internal fun StageMultiGuestGrid(
                                     liveKitStatus = liveKitStatus,
                                     liveKitTracks = liveKitTracks,
                                     activeSpeakerUids = activeSpeakerUids,
+                                    remoteMutedAudioUids = remoteMutedAudioUids,
                                     localCameraEnabled = localCameraEnabled,
+                                    localMicEnabled = localMicEnabled,
                                     hasCameraPermission = hasCameraPermission,
+                                    hasAudioPermission = hasAudioPermission,
                                     useFrontCamera = useFrontCamera,
                                     filterId = filterId,
                                     fillLightMode = fillLightMode,
+                                    micDecorId = micDecorId,
                                     voiceWaveId = voiceWaveId,
                                     sofaIconSize = sofaIconSize,
                                     onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1615,11 +1718,15 @@ internal fun StageMultiGuestGrid(
                                             liveKitStatus = liveKitStatus,
                                             liveKitTracks = liveKitTracks,
                                             activeSpeakerUids = activeSpeakerUids,
+                                            remoteMutedAudioUids = remoteMutedAudioUids,
                                             localCameraEnabled = localCameraEnabled,
+                                            localMicEnabled = localMicEnabled,
                                             hasCameraPermission = hasCameraPermission,
+                                            hasAudioPermission = hasAudioPermission,
                                             useFrontCamera = useFrontCamera,
                                             filterId = filterId,
                                             fillLightMode = fillLightMode,
+                                            micDecorId = micDecorId,
                                             voiceWaveId = voiceWaveId,
                                             sofaIconSize = sofaIconSize,
                                             onInitLiveKitRenderer = onInitLiveKitRenderer,
@@ -1635,6 +1742,194 @@ internal fun StageMultiGuestGrid(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceStageHostCell(
+    room: LiveRoom,
+    hostMicEnabled: Boolean,
+    isHostSpeaking: Boolean,
+    voiceWaveId: String,
+    avatarSize: Dp,
+    ringSize: Dp,
+    cellWidth: Dp? = null
+) {
+    val colMod = if (cellWidth != null) Modifier.width(cellWidth) else Modifier
+    Column(
+        modifier = colMod,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        MicWaveAvatarRing(
+            voiceWaveId = voiceWaveId,
+            isSpeaking = isHostSpeaking,
+            size = ringSize,
+            animated = isHostSpeaking
+        ) {
+            HirayaAvatar(
+                imageUrl = room.hostAvatar,
+                displayName = room.hostName,
+                size = avatarSize,
+                showRing = false
+            )
+        }
+        Surface(
+            color = Color.Black.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(999.dp),
+            border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
+            modifier = Modifier.offset(y = (-5).dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Icon(
+                    imageVector = if (hostMicEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                    contentDescription = if (hostMicEnabled) "Host Mic On" else "Host Mic Muted",
+                    tint = if (hostMicEnabled) HirayaLiveCtaCyan else HirayaCrimson,
+                    modifier = Modifier.size(9.dp)
+                )
+                Text(
+                    text = room.hostName.substringBefore(" "),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceStageSeatCell(
+    room: LiveRoom,
+    seatIdx: Int,
+    account: UserAccount,
+    isHost: Boolean,
+    occupant: LiveRoomSeat?,
+    giftTransactions: List<GiftTransaction>,
+    liveKitStatus: LiveKitStatus,
+    activeSpeakerUids: Set<String>,
+    remoteMutedAudioUids: Set<String>,
+    localMicEnabled: Boolean,
+    hasAudioPermission: Boolean,
+    micDecorId: String,
+    voiceWaveId: String,
+    cellWidth: Dp = 72.dp,
+    avatarSize: Dp = 42.dp,
+    ringSize: Dp = 46.dp,
+    decorSize: Dp = 44.dp,
+    onToggleSeatLock: (LiveRoom, Int) -> Unit,
+    onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
+    onTapOwnSeat: (LiveRoomSeat) -> Unit,
+    onTapGuestForGift: (LiveRoomSeat) -> Unit
+) {
+    val isLocked = seatIdx in room.lockedSeats
+    val isLocalGuest = occupant?.uid == account.uid
+    val guestMicOn = when {
+        occupant == null -> false
+        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
+        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    }
+    val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
+    val guestBeans = rememberSeatSessionBeans(
+        roomId = room.id,
+        occupant = occupant,
+        giftTransactions = giftTransactions
+    )
+    Box(modifier = Modifier.width(cellWidth)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    when {
+                        occupant?.uid == account.uid -> onTapOwnSeat(occupant)
+                        occupant != null -> onTapGuestForGift(occupant)
+                        occupant == null && !isLocked && !isHost -> onJoinSeat(room, seatIdx, false)
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            if (occupant != null) {
+                Spacer(Modifier.height(10.dp))
+                MicWaveAvatarRing(
+                    voiceWaveId = voiceWaveId,
+                    isSpeaking = isSpeaking,
+                    size = ringSize,
+                    animated = isSpeaking
+                ) {
+                    HirayaAvatar(
+                        imageUrl = occupant.avatarUrl,
+                        displayName = occupant.displayName,
+                        size = avatarSize,
+                        showRing = false
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = occupant.displayName.substringBefore(" "),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = if (guestMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        contentDescription = if (guestMicOn) "Mic On" else "Mic Muted",
+                        tint = if (guestMicOn) HirayaEmerald else HirayaCrimson,
+                        modifier = Modifier.size(10.dp)
+                    )
+                }
+            } else {
+                MicDecorSlotIcon(
+                    decorId = micDecorId,
+                    isLocked = isLocked,
+                    size = decorSize
+                )
+                Text(
+                    text = if (isLocked) "Locked" else "${seatIdx + 1}",
+                    fontSize = 9.sp,
+                    color = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                    maxLines = 1
+                )
+            }
+        }
+
+        if (occupant != null) {
+            GuestSeatBeansPill(
+                beans = guestBeans,
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 2.dp)
+            )
+        }
+
+        if (isHost && occupant == null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(22.dp)
+                    .clickable { onToggleSeatLock(room, seatIdx) },
+                contentAlignment = Alignment.TopEnd
+            ) {
+                Icon(
+                    imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
+                    tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(12.dp)
+                )
             }
         }
     }
@@ -1659,22 +1954,34 @@ private fun StageHostVideoTile(
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
     modifier: Modifier = Modifier
 ) {
+    val effectiveHostSpeaking = isHostSpeaking && hostMicEnabled
+    val showHostLiveKitVideo = hostTrack != null && (
+        liveKitStatus == LiveKitStatus.CONNECTED ||
+            liveKitStatus == LiveKitStatus.CONNECTING
+        )
+    val showHostLocalCamera = isHost && hostCameraEnabled && hasCameraPermission &&
+        !showHostLiveKitVideo &&
+        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val isCameraActive = showHostLiveKitVideo || showHostLocalCamera
+
     Surface(
         color = Color.Black.copy(alpha = 0.42f),
-        border = BorderStroke(
-            width = if (isHostSpeaking) 1.5.dp else 0.5.dp,
-            color = if (isHostSpeaking) HirayaEmerald else Color.White.copy(alpha = 0.16f)
-        ),
+        shape = RectangleShape,
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
         modifier = modifier
+            .clip(RectangleShape)
+            .clipToBounds()
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (hostTrack != null && liveKitStatus == LiveKitStatus.CONNECTED) {
-                LiveKitVideoRendererView(
-                    track = hostTrack,
-                    onInitRenderer = onInitLiveKitRenderer,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else if (isHost && hostCameraEnabled && hasCameraPermission) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            if (showHostLiveKitVideo && hostTrack != null) {
+                key(room.hostUid) {
+                    LiveKitVideoRendererView(
+                        track = hostTrack,
+                        onInitRenderer = onInitLiveKitRenderer,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else if (showHostLocalCamera) {
                 LiveCameraPreviewSurface(
                     useFrontCamera = useFrontCamera,
                     cameraEnabled = true,
@@ -1691,8 +1998,9 @@ private fun StageHostVideoTile(
                 ) {
                     MicWaveAvatarRing(
                         voiceWaveId = voiceWaveId,
-                        isSpeaking = isHostSpeaking,
-                        size = if (compact) 46.dp else 64.dp
+                        isSpeaking = effectiveHostSpeaking,
+                        size = if (compact) 46.dp else 64.dp,
+                        animated = effectiveHostSpeaking
                     ) {
                         HirayaAvatar(
                             imageUrl = room.hostAvatar,
@@ -1751,7 +2059,7 @@ private fun StageHostVideoTile(
                 }
             }
 
-            // Bottom Host pill + display name + mic indicator
+            // Bottom Host avatar voice badge (when camera on) + Host pill + display name + mic indicator
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1768,6 +2076,21 @@ private fun StageHostVideoTile(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    if (isCameraActive) {
+                        MicWaveAvatarRing(
+                            voiceWaveId = voiceWaveId,
+                            isSpeaking = effectiveHostSpeaking,
+                            size = if (compact) 20.dp else 26.dp,
+                            animated = effectiveHostSpeaking
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = room.hostAvatar,
+                                displayName = room.hostName,
+                                size = if (compact) 18.dp else 23.dp,
+                                showRing = false
+                            )
+                        }
+                    }
                     Surface(
                         color = Color(0xFF14B8A6),
                         shape = RoundedCornerShape(999.dp)
@@ -1791,7 +2114,7 @@ private fun StageHostVideoTile(
                 }
                 Icon(
                     imageVector = if (hostMicEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
-                    contentDescription = null,
+                    contentDescription = if (hostMicEnabled) "Host Mic On" else "Host Mic Muted",
                     tint = if (hostMicEnabled) HirayaEmerald else HirayaCrimson,
                     modifier = Modifier.size(if (compact) 12.dp else 14.dp)
                 )
@@ -1868,11 +2191,15 @@ private fun StageMultiGuestSeatCard(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    remoteMutedAudioUids: Set<String>,
     localCameraEnabled: Boolean,
+    localMicEnabled: Boolean,
     hasCameraPermission: Boolean,
+    hasAudioPermission: Boolean,
     useFrontCamera: Boolean,
     filterId: String,
     fillLightMode: String,
+    micDecorId: String,
     voiceWaveId: String,
     sofaIconSize: Dp,
     onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
@@ -1882,7 +2209,6 @@ private fun StageMultiGuestSeatCard(
     onTapGuestForGift: (LiveRoomSeat) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
     val guestTrack = occupant?.uid?.let { liveKitTracks[it] }
     val guestBeans = rememberSeatSessionBeans(
         roomId = room.id,
@@ -1890,39 +2216,50 @@ private fun StageMultiGuestSeatCard(
         giftTransactions = giftTransactions
     )
     val isLocalGuest = occupant?.uid == account.uid
+    val guestMicOn = when {
+        occupant == null -> false
+        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
+        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    }
+    val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
     val guestWantsCamera = occupant != null && !room.typeEnum.isVoiceOnly &&
         if (isLocalGuest) localCameraEnabled else occupant.isCameraOn
-    val showLiveKitVideo = guestWantsCamera && guestTrack != null && liveKitStatus == LiveKitStatus.CONNECTED
-    val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission && !showLiveKitVideo
+    val showLiveKitVideo = guestWantsCamera && guestTrack != null && (
+        liveKitStatus == LiveKitStatus.CONNECTED ||
+            liveKitStatus == LiveKitStatus.CONNECTING
+        )
+    val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission &&
+        !showLiveKitVideo &&
+        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
 
     Surface(
-        modifier = modifier.clickable {
-            when {
-                occupant?.uid == account.uid -> onTapOwnSeat(occupant)
-                occupant != null -> onTapGuestForGift(occupant)
-                occupant == null && !isLocked && !isHost -> onJoinSeat(room, seatIdx, !room.typeEnum.isVoiceOnly)
-            }
-        },
+        modifier = modifier
+            .clip(RectangleShape)
+            .clipToBounds()
+            .clickable {
+                when {
+                    occupant?.uid == account.uid -> onTapOwnSeat(occupant)
+                    occupant != null -> onTapGuestForGift(occupant)
+                    occupant == null && !isLocked && !isHost -> onJoinSeat(room, seatIdx, !room.typeEnum.isVoiceOnly)
+                }
+            },
         color = Color.Black.copy(alpha = 0.20f),
-        shape = RoundedCornerShape(0.dp),
+        shape = RectangleShape,
         border = BorderStroke(
-            width = if (isSpeaking) 1.5.dp else 0.5.dp,
-            color = when {
-                isSpeaking -> HirayaEmerald
-                occupant != null -> HirayaVioletSoft.copy(alpha = 0.65f)
-                isLocked -> HirayaCrimson.copy(alpha = 0.55f)
-                else -> Color.White.copy(alpha = 0.16f)
-            }
+            width = 0.5.dp,
+            color = if (isLocked) HirayaCrimson.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
         )
     ) {
         if (showLiveKitVideo || showLocalFallbackCamera) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                 if (showLiveKitVideo && guestTrack != null) {
-                    LiveKitVideoRendererView(
-                        track = guestTrack,
-                        onInitRenderer = onInitLiveKitRenderer,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    key(occupant?.uid ?: seatIdx) {
+                        LiveKitVideoRendererView(
+                            track = guestTrack,
+                            onInitRenderer = onInitLiveKitRenderer,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 } else {
                     LiveCameraPreviewSurface(
                         useFrontCamera = useFrontCamera,
@@ -1961,17 +2298,18 @@ private fun StageMultiGuestSeatCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Surface(
-                        color = Color.Black.copy(alpha = 0.55f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(16.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "${seatIdx + 1}",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                    if (occupant != null) {
+                        MicWaveAvatarRing(
+                            voiceWaveId = voiceWaveId,
+                            isSpeaking = isSpeaking,
+                            size = if (room.maxSeats > 5) 20.dp else 24.dp,
+                            animated = isSpeaking
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = occupant.avatarUrl,
+                                displayName = occupant.displayName,
+                                size = if (room.maxSeats > 5) 18.dp else 21.dp,
+                                showRing = false
                             )
                         }
                     }
@@ -1984,18 +2322,16 @@ private fun StageMultiGuestSeatCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (occupant?.isMicOn == true) {
-                        Icon(
-                            imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Mic On",
-                            tint = HirayaEmerald,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
+                    Icon(
+                        imageVector = if (guestMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                        contentDescription = if (guestMicOn) "Mic On" else "Mic Muted",
+                        tint = if (guestMicOn) HirayaEmerald else HirayaCrimson,
+                        modifier = Modifier.size(12.dp)
+                    )
                 }
             }
         } else {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                 // Top Row: Beans icon-only on LEFT when occupied, Seat # / Host lock on RIGHT
                 Row(
                     modifier = Modifier
@@ -2044,7 +2380,8 @@ private fun StageMultiGuestSeatCard(
                         MicWaveAvatarRing(
                             voiceWaveId = voiceWaveId,
                             isSpeaking = isSpeaking,
-                            size = if (isCompactSeat) 42.dp else 62.dp
+                            size = if (isCompactSeat) 42.dp else 62.dp,
+                            animated = isSpeaking
                         ) {
                             HirayaAvatar(
                                 imageUrl = occupant.avatarUrl,
@@ -2055,7 +2392,7 @@ private fun StageMultiGuestSeatCard(
                         }
                     }
 
-                    // Bottom bar: Circular seat # + Name + Mic icon ONLY when mic is open
+                    // Bottom bar: Circular seat # + Name + Accurate Mic On/Off icon
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -2090,31 +2427,21 @@ private fun StageMultiGuestSeatCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (occupant.isMicOn) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = "Mic On",
-                                tint = HirayaEmerald,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = if (guestMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                            contentDescription = if (guestMicOn) "Mic On" else "Mic Muted",
+                            tint = if (guestMicOn) HirayaEmerald else HirayaCrimson,
+                            modifier = Modifier.size(12.dp)
+                        )
                     }
-                } else if (isLocked) {
-                    Icon(
-                        imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Seat Locked",
-                        tint = Color(0xFFFDA4AF),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(sofaIconSize)
-                    )
                 } else {
-                    SofaSeatIcon(
-                        tint = Color.White.copy(alpha = 0.90f),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(sofaIconSize)
-                    )
+                    Box(modifier = Modifier.align(Alignment.Center)) {
+                        MicDecorSlotIcon(
+                            decorId = micDecorId,
+                            isLocked = isLocked,
+                            size = sofaIconSize
+                        )
+                    }
                 }
             }
         }
@@ -2135,25 +2462,6 @@ internal fun LiveChatMessageList(
     val memberByUid = remember(members) { members.associateBy { it.uid } }
     val viewerByUid = remember(viewers) { viewers.associateBy { it.uid } }
     val supporterRankByUid = remember(topSupporters) { topSupporters.associate { it.uid to it.rank } }
-    val badgeTransition = rememberInfiniteTransition(label = "chat_bubble_3d_icons")
-    val badgeYaw by badgeTransition.animateFloat(
-        initialValue = -18f,
-        targetValue = 18f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "chat_badge_yaw"
-    )
-    val badgePulse by badgeTransition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 1.14f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "chat_badge_pulse"
-    )
 
     LazyColumn(
         state = chatScroll,
@@ -2293,18 +2601,14 @@ internal fun LiveChatMessageList(
                                 label = "Host",
                                 bg = Color(0xFF14B8A6),
                                 fg = Color.White,
-                                iconKind = ChatBadgeIconKind.HOST_CROWN,
-                                yaw3d = badgeYaw,
-                                pulse = badgePulse
+                                iconKind = ChatBadgeIconKind.HOST_CROWN
                             )
                         } else if (isMsgAdmin) {
                             ChatInlineBadge(
                                 label = "Admin",
                                 bg = HirayaViolet,
                                 fg = Color.White,
-                                iconKind = ChatBadgeIconKind.ADMIN_SHIELD,
-                                yaw3d = badgeYaw,
-                                pulse = badgePulse
+                                iconKind = ChatBadgeIconKind.ADMIN_SHIELD
                             )
                         }
                         if (rank != null) {
@@ -2317,27 +2621,21 @@ internal fun LiveChatMessageList(
                                 label = "#${rank} Wk",
                                 bg = rankBg,
                                 fg = Color(0xFF1A0836),
-                                iconKind = ChatBadgeIconKind.RANK_TROPHY,
-                                yaw3d = badgeYaw,
-                                pulse = badgePulse
+                                iconKind = ChatBadgeIconKind.RANK_TROPHY
                             )
                         }
                         ChatInlineBadge(
                             label = "$level",
                             bg = Color(0xFF3B82F6).copy(alpha = 0.86f),
                             fg = Color.White,
-                            iconKind = ChatBadgeIconKind.LEVEL_DIAMOND,
-                            yaw3d = badgeYaw,
-                            pulse = badgePulse
+                            iconKind = ChatBadgeIconKind.LEVEL_DIAMOND
                         )
                         if (vip > 0) {
                             ChatInlineBadge(
                                 label = "VIP $vip",
                                 bg = HirayaGold,
                                 fg = Color(0xFF1A0836),
-                                iconKind = ChatBadgeIconKind.VIP_STAR,
-                                yaw3d = badgeYaw,
-                                pulse = badgePulse
+                                iconKind = ChatBadgeIconKind.VIP_STAR
                             )
                         }
                         if (!familyTag.isNullOrBlank()) {
@@ -2345,9 +2643,7 @@ internal fun LiveChatMessageList(
                                 label = familyTag.take(10),
                                 bg = Color(0xFF7C3AED),
                                 fg = Color.White,
-                                iconKind = ChatBadgeIconKind.FAMILY_FLAME,
-                                yaw3d = badgeYaw,
-                                pulse = badgePulse
+                                iconKind = ChatBadgeIconKind.FAMILY_FLAME
                             )
                         }
                         Text(
@@ -2363,13 +2659,7 @@ internal fun LiveChatMessageList(
                                 imageVector = Icons.Rounded.CardGiftcard,
                                 contentDescription = null,
                                 tint = HirayaGold,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .graphicsLayer(
-                                        rotationY = badgeYaw,
-                                        scaleX = badgePulse,
-                                        scaleY = badgePulse
-                                    )
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                         Text(
@@ -2401,11 +2691,8 @@ private fun ChatInlineBadge(
     label: String,
     bg: Color,
     fg: Color,
-    iconKind: ChatBadgeIconKind,
-    yaw3d: Float,
-    pulse: Float
+    iconKind: ChatBadgeIconKind
 ) {
-    val density = LocalDensity.current
     Surface(
         color = bg,
         shape = RoundedCornerShape(999.dp)
@@ -2417,16 +2704,7 @@ private fun ChatInlineBadge(
         ) {
             when (iconKind) {
                 ChatBadgeIconKind.LEVEL_DIAMOND -> {
-                    Canvas(
-                        modifier = Modifier
-                            .size(12.dp)
-                            .graphicsLayer(
-                                cameraDistance = 8f * density.density,
-                                rotationY = yaw3d * 1.4f,
-                                scaleX = pulse,
-                                scaleY = pulse
-                            )
-                    ) {
+                    Canvas(modifier = Modifier.size(12.dp)) {
                         val w = size.width
                         val h = size.height
                         val topFacet = Path().apply {
@@ -2458,14 +2736,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.WorkspacePremium,
                         contentDescription = null,
                         tint = Color(0xFFFEF08A),
-                        modifier = Modifier
-                            .size(13.dp)
-                            .graphicsLayer(
-                                cameraDistance = 8f * density.density,
-                                rotationY = yaw3d,
-                                scaleX = pulse,
-                                scaleY = pulse
-                            )
+                        modifier = Modifier.size(13.dp)
                     )
                 }
                 ChatBadgeIconKind.ADMIN_SHIELD -> {
@@ -2473,12 +2744,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = Color(0xFFE9D5FF),
-                        modifier = Modifier
-                            .size(12.5.dp)
-                            .graphicsLayer(
-                                cameraDistance = 8f * density.density,
-                                rotationY = yaw3d * 0.8f
-                            )
+                        modifier = Modifier.size(12.5.dp)
                     )
                 }
                 ChatBadgeIconKind.RANK_TROPHY -> {
@@ -2486,14 +2752,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.EmojiEvents,
                         contentDescription = null,
                         tint = Color(0xFF78350F),
-                        modifier = Modifier
-                            .size(13.dp)
-                            .graphicsLayer(
-                                cameraDistance = 8f * density.density,
-                                rotationY = yaw3d,
-                                scaleX = pulse,
-                                scaleY = pulse
-                            )
+                        modifier = Modifier.size(13.dp)
                     )
                 }
                 ChatBadgeIconKind.VIP_STAR -> {
@@ -2501,13 +2760,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = Color(0xFF451A03),
-                        modifier = Modifier
-                            .size(12.5.dp)
-                            .graphicsLayer(
-                                rotationZ = yaw3d * 0.7f,
-                                scaleX = pulse,
-                                scaleY = pulse
-                            )
+                        modifier = Modifier.size(12.5.dp)
                     )
                 }
                 ChatBadgeIconKind.FAMILY_FLAME -> {
@@ -2515,12 +2768,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.LocalFireDepartment,
                         contentDescription = null,
                         tint = Color(0xFFFDE047),
-                        modifier = Modifier
-                            .size(12.5.dp)
-                            .graphicsLayer(
-                                scaleX = pulse,
-                                scaleY = pulse
-                            )
+                        modifier = Modifier.size(12.5.dp)
                     )
                 }
             }
@@ -3004,102 +3252,62 @@ private fun AnimatedGiftBoxIcon(
     val density = LocalDensity.current
     val transition = rememberInfiniteTransition(label = "gift_box_3d")
     val bounce by transition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.07f,
+        initialValue = 0.95f,
+        targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 820, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 920, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
         label = "gift_scale"
-    )
-    val yawTilt by transition.animateFloat(
-        initialValue = -16f,
-        targetValue = 16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "gift_3d_yaw"
-    )
-    val zTilt by transition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "gift_tilt"
-    )
-    val lidPop by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "gift_3d_lid_pop"
     )
     val phase by transition.animateFloat(
         initialValue = 0f,
         targetValue = 6.2831855f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 7400, easing = LinearEasing),
+            animation = tween(durationMillis = 6800, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "gift_fireflies_phase"
     )
+    val lidPop = ((bounce - 0.95f) / 0.11f).coerceIn(0f, 1f)
+    val zTilt = sin(phase) * 4f
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        // Slow, smoothly fading random-drifting firefly particles ("alitaptap") around the 3D gift box
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
-            val maxOrbit = size.minDimension * 0.43f
+            val maxOrbit = size.minDimension * 0.42f
             val fireflyColors = listOf(
                 Color(0xFFFEF08A),
-                Color(0xFFD9F99D),
-                Color(0xFFFDE047),
                 Color(0xFFFBCFE8),
                 Color(0xFFA5F3FC),
-                Color(0xFFFFFBEB)
+                Color(0xFFFDE047)
             )
-            val freqX1 = floatArrayOf(1f, 1f, 2f, 1f, 2f, 1f)
-            val freqX2 = floatArrayOf(2f, 3f, 1f, 2f, 3f, 3f)
-            val freqY1 = floatArrayOf(1f, 2f, 1f, 2f, 1f, 2f)
-            val freqY2 = floatArrayOf(3f, 1f, 3f, 1f, 2f, 3f)
-            val seedOffsets = floatArrayOf(0.4f, 1.85f, 3.1f, 4.45f, 5.2f, 2.55f)
+            val seedOffsets = floatArrayOf(0.4f, 1.95f, 3.3f, 4.85f)
 
-            for (i in 0 until 6) {
+            for (i in 0 until 4) {
                 val seed = seedOffsets[i]
-                val driftX = cos(phase * freqX1[i] + seed) * 0.58f +
-                    sin(phase * freqX2[i] + seed * 1.7f) * 0.42f
-                val driftY = sin(phase * freqY1[i] + seed * 1.3f) * 0.56f +
-                    cos(phase * freqY2[i] + seed * 0.8f) * 0.44f
+                val driftX = cos(phase + seed) * 0.72f
+                val driftY = sin(phase * 2f + seed * 1.3f) * 0.68f
                 val px = cx + driftX * maxOrbit
                 val py = cy + driftY * maxOrbit
 
-                // Smooth firefly fade-in / hold / complete fade-out cycle
                 val breath = ((sin(phase * 2f + seed * 2.1f) + 1f) * 0.5f).coerceIn(0f, 1f)
-                val fireflyAlpha = breath * breath * breath
-                if (fireflyAlpha > 0.02f) {
-                    val coreR = (0.75.dp.toPx() + (i % 2) * 0.25.dp.toPx()) * (0.65f + 0.35f * breath)
-                    val col = fireflyColors[i % fireflyColors.size]
+                val fireflyAlpha = breath * breath
+                if (fireflyAlpha > 0.04f) {
+                    val coreR = (0.75.dp.toPx() + (i % 2) * 0.25.dp.toPx()) * (0.7f + 0.3f * breath)
+                    val col = fireflyColors[i]
                     drawCircle(
-                        color = col.copy(alpha = fireflyAlpha * 0.24f),
-                        radius = coreR * 3.0f,
+                        color = col.copy(alpha = fireflyAlpha * 0.34f),
+                        radius = coreR * 2.4f,
                         center = Offset(px, py)
                     )
                     drawCircle(
-                        color = col.copy(alpha = fireflyAlpha * 0.52f),
-                        radius = coreR * 1.75f,
-                        center = Offset(px, py)
-                    )
-                    drawCircle(
-                        color = Color.White.copy(alpha = fireflyAlpha * 0.95f),
-                        radius = coreR * 0.78f,
+                        color = Color.White.copy(alpha = fireflyAlpha * 0.92f),
+                        radius = coreR * 0.85f,
                         center = Offset(px, py)
                     )
                 }
@@ -3111,12 +3319,10 @@ private fun AnimatedGiftBoxIcon(
             modifier = Modifier
                 .size(25.dp)
                 .graphicsLayer(
-                    cameraDistance = 12f * density.density,
                     scaleX = bounce,
                     scaleY = bounce,
-                    rotationY = yawTilt,
                     rotationZ = zTilt,
-                    translationY = -lidPop * 1.6f * density.density
+                    translationY = -lidPop * 1.3f * density.density
                 )
         ) {
             val w = size.width

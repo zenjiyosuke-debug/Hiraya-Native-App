@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,7 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -65,6 +69,7 @@ import com.example.data.model.UserAccount
 import com.example.data.repository.AccountStreamState
 import androidx.compose.ui.graphics.Color
 import com.example.ui.components.GiftPickerSheet
+import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaBottomNavBar
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaLogoWordmark
@@ -98,6 +103,7 @@ import com.example.ui.theme.HirayaPink
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaVoid
+import kotlinx.coroutines.delay
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -278,6 +284,7 @@ private fun AuthenticatedAppShell(
 
     val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
     val minimizedRoomId by viewModel.minimizedRoomId.collectAsStateWithLifecycle()
+    val hostInitialMediaByRoom by viewModel.hostInitialMediaByRoom.collectAsStateWithLifecycle()
     val activeRoomSeats by viewModel.activeRoomSeats.collectAsStateWithLifecycle()
     val activeRoomViewers by viewModel.activeRoomViewers.collectAsStateWithLifecycle()
     val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
@@ -399,7 +406,16 @@ private fun AuthenticatedAppShell(
     }
     val minimizedRoom = remember(liveRooms, minimizedRoomId) {
         if (minimizedRoomId.isNullOrBlank()) null
-        else liveRooms.firstOrNull { it.id == minimizedRoomId }
+        else liveRooms.firstOrNull { it.id == minimizedRoomId && it.isActive }
+    }
+    LaunchedEffect(minimizedRoomId, liveRooms) {
+        val minId = minimizedRoomId
+        if (!minId.isNullOrBlank() && liveRooms.none { it.id == minId && it.isActive }) {
+            delay(600L)
+            if (liveRooms.none { it.id == minId && it.isActive }) {
+                viewModel.handleObservedRoomEnded(minId)
+            }
+        }
     }
 
     CompositionLocalProvider(LocalImmersiveFullscreen provides isImmersiveLiveRoute) {
@@ -703,7 +719,7 @@ private fun AuthenticatedAppShell(
                     isBusy = isStartingLive,
                     events = events,
                     onBack = { navController.popBackStack() },
-                    onGoLive = { title, type, maxSeats, access, category, coverUri, setup ->
+                    onGoLive = { title, type, maxSeats, access, category, coverUri, setup, initialMedia ->
                         viewModel.createLiveRoom(
                             title = title,
                             roomType = type,
@@ -711,7 +727,8 @@ private fun AuthenticatedAppShell(
                             accessMode = access,
                             category = category,
                             coverUri = coverUri,
-                            setupConfig = setup
+                            setupConfig = setup,
+                            initialMedia = initialMedia
                         ) { roomId ->
                             navController.navigate(LiveStageRoute(roomId)) {
                                 popUpTo<LiveSetupRoute> { inclusive = true }
@@ -729,22 +746,110 @@ private fun AuthenticatedAppShell(
                         viewModel.enterRoom(args.roomId)
                     }
                 }
-                val room = activeRoom ?: liveRooms.firstOrNull { it.id == args.roomId }
-                if (room == null) {
+                val room = activeRoom?.takeIf { it.id == args.roomId }
+                    ?: liveRooms.firstOrNull { it.id == args.roomId }
+                var hasObservedActiveRoom by remember(args.roomId) { mutableStateOf(false) }
+                var timedOutLoading by remember(args.roomId) { mutableStateOf(false) }
+                LaunchedEffect(room?.id, room?.isActive) {
+                    if (room?.isActive == true) {
+                        hasObservedActiveRoom = true
+                        timedOutLoading = false
+                    }
+                }
+                LaunchedEffect(args.roomId, room == null) {
+                    if (room == null) {
+                        delay(3_500L)
+                        timedOutLoading = true
+                    }
+                }
+                val roomEnded = (room != null && !room.isActive) ||
+                    (hasObservedActiveRoom && room == null) ||
+                    (timedOutLoading && room == null)
+
+                LaunchedEffect(args.roomId, roomEnded) {
+                    if (roomEnded) {
+                        viewModel.handleObservedRoomEnded(args.roomId)
+                    }
+                }
+
+                if (room == null && !roomEnded) {
+                    BackHandler {
+                        viewModel.leaveActiveOrMinimizedRoom()
+                        navController.popBackStack()
+                    }
                     Box(
                         modifier = Modifier.fillMaxSize().background(HirayaVoid),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("This live room has ended.", style = MaterialTheme.typography.titleMedium)
-                            HirayaGradientButton(
-                                text = "Return to Discovery",
-                                onClick = {
-                                    viewModel.leaveActiveOrMinimizedRoom()
-                                    navController.popBackStack()
-                                },
-                                modifier = Modifier.padding(16.dp)
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(color = HirayaPink)
+                            Text(
+                                text = "Connecting to live room...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = HirayaTextSecondary
                             )
+                        }
+                    }
+                } else if (roomEnded || room == null) {
+                    BackHandler {
+                        viewModel.leaveActiveOrMinimizedRoom()
+                        navController.popBackStack()
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(HirayaVoid)
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            color = HirayaSurface,
+                            shape = RoundedCornerShape(24.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                            modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (room != null) {
+                                    HirayaAvatar(
+                                        imageUrl = room.hostAvatar,
+                                        displayName = room.hostName,
+                                        size = 72.dp,
+                                        showRing = true
+                                    )
+                                }
+                                Text(
+                                    text = "Live Broadcast Ended",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (room != null && room.hostName.isNotBlank()) {
+                                        "${room.hostName} has ended this live broadcast."
+                                    } else {
+                                        "This live broadcast has ended."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = HirayaTextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+                                HirayaGradientButton(
+                                    text = "Return to Discovery",
+                                    onClick = {
+                                        viewModel.leaveActiveOrMinimizedRoom()
+                                        navController.popBackStack()
+                                    },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                )
+                            }
                         }
                     }
                 } else {
@@ -764,6 +869,7 @@ private fun AuthenticatedAppShell(
                         walletBalance = wallet.diamondBalance,
                         isFollowingHost = isFollowingHost,
                         onToggleFollowHost = { viewModel.toggleFollow(room.hostUid) },
+                        initialHostMedia = hostInitialMediaByRoom[room.id],
                         liveKitStatus = liveKitStatus,
                         liveKitMessage = liveKitMessage,
                         liveKitTracks = liveKitTracks,
@@ -808,6 +914,7 @@ private fun AuthenticatedAppShell(
                         events = events,
                         onUpdateSeatCount = viewModel::updateRoomSeatCount,
                         onUpdateSeatJoinMode = viewModel::updateRoomSeatJoinMode,
+                        onUpdateRoomSetup = viewModel::updateRoomSetupConfig,
                         onApproveSeatRequest = viewModel::approveSeatRequest,
                         onDeclineSeatRequest = viewModel::declineSeatRequest,
                         onNavigateToRoom = { target ->

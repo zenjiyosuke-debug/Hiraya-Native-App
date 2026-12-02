@@ -121,35 +121,50 @@ object HirayaCatalogs {
         "Bacolod"
     )
 
-    data class LiveThemePreset(val id: String, val name: String, val drawableKey: String)
+    data class LiveThemePreset(
+        val id: String,
+        val name: String,
+        val drawableKey: String,
+        val defaultMicDecorId: String = "heart",
+        val defaultAudioLayout: String = "audio_9_standard",
+        val defaultVoiceWaveId: String = "violet_pulse",
+        val defaultPartnerSeatStyle: String = "none"
+    )
 
     val LIVE_THEMES = listOf(
-        LiveThemePreset("hiraya_royal", "HIRAYA Royal", "home_bg"),
-        LiveThemePreset("mysterious", "Royal Velvet", "theme_mysterious"),
-        LiveThemePreset("sing", "Karaoke Stage", "theme_sing"),
-        LiveThemePreset("date", "Cosmic Heart", "theme_date"),
+        LiveThemePreset("hiraya_royal", "Default", "home_bg", "plus", "audio_9_standard", "aqua_ring", "none"),
+        LiveThemePreset("olympic_games", "Olympic Games", "theme_olympic_games", "heart", "audio_9_standard", "sky_equalizer", "none"),
+        LiveThemePreset("mysterious", "Mysterious", "theme_mysterious", "sofa", "audio_9_circle", "pink_neon", "white_ecg"),
+        LiveThemePreset("harmony", "Harmony", "theme_harmony", "heart", "audio_9_pyramid", "gold_halo", "white_ecg"),
+        LiveThemePreset("twilight", "Twilight", "theme_twilight", "heart", "audio_9_pyramid", "aqua_ring", "white_ecg"),
+        LiveThemePreset("sing", "Sing", "theme_sing", "heart", "audio_12_classic", "violet_pulse", "none"),
+        LiveThemePreset("date", "Date", "theme_date", "heart", "audio_9_pyramid", "pink_neon", "pink_heart"),
     )
 
     val VOICE_LAYOUTS = listOf(
-        "audio_9_standard" to "9-Seat Grid",
-        "audio_9_pyramid" to "9-Seat Pyramid",
-        "audio_9_circle" to "9-Seat Circle",
-        "audio_12_classic" to "12-Seat Party"
+        "audio_9_standard" to "Standard Grid",
+        "audio_9_pyramid" to "Partner Stage",
+        "audio_9_circle" to "Heart Diamond",
+        "audio_12_classic" to "Center Stage"
     )
 
     val MIC_DECORS = listOf(
-        "plus" to "Classic Plus",
-        "sofa" to "VIP Sofa",
-        "heart" to "Kilig Heart",
-        "crown" to "Royal Crown"
+        "plus" to "Circle +",
+        "sofa" to "Sofa +",
+        "heart" to "Heart +"
     )
 
     val VOICE_WAVES = listOf(
+        "aqua_ring" to "Aqua Ring",
+        "sky_equalizer" to "Sky Equalizer",
         "violet_pulse" to "Violet Pulse",
+        "amber_flame" to "Amber Flame",
         "gold_halo" to "Champagne Gold",
-        "aqua_ring" to "Sky Aqua",
+        "sunset_crimson" to "Sunset Crimson",
         "pink_neon" to "Pink Neon",
-        "gold_crown_halo" to "Royal Crown Halo"
+        "cosmic_star" to "Cosmic Star",
+        "ruby_velvet" to "Ruby Velvet",
+        "gold_crown_halo" to "Royal Crown"
     )
 
     val GAMES_LIST = listOf(

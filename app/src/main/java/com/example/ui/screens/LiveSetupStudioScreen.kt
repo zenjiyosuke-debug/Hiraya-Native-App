@@ -1,13 +1,20 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,6 +34,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -37,6 +45,9 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,25 +55,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material.icons.rounded.VideocamOff
 import androidx.compose.material3.AlertDialog
@@ -70,12 +88,15 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,9 +110,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -100,6 +130,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -110,6 +141,7 @@ import coil.compose.AsyncImage
 import com.example.core.PermissionUtils
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.HirayaEvent
+import com.example.data.model.HostInitialLiveMedia
 import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomType
 import com.example.data.model.UserAccount
@@ -141,7 +173,8 @@ private enum class StudioToolSheet {
     MIXER,
     ANNOUNCEMENT,
     EVENTS,
-    GAMES
+    GAMES,
+    CREATOR_CENTER
 }
 
 private val DEFAULT_LIVE_HASHTAGS = listOf(
@@ -178,7 +211,8 @@ fun LiveSetupStudioScreen(
         accessMode: String,
         category: String,
         coverUri: Uri?,
-        setupConfig: LiveRoomSetupConfig
+        setupConfig: LiveRoomSetupConfig,
+        initialMedia: HostInitialLiveMedia
     ) -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -194,18 +228,35 @@ fun LiveSetupStudioScreen(
             }
         )
     }
-    var title by remember { mutableStateOf("${account.displayName}'s HIRAYA Stage") }
-    var seatCount by remember { mutableIntStateOf(initialRoomType.defaultMaxSeats.takeIf { it > 0 } ?: 6) }
+    var title by remember {
+        mutableStateOf(
+            if (initialRoomType == LiveRoomType.STANDARD_LIVE || initialRoomType == LiveRoomType.CAMERA) ""
+            else "${account.displayName}'s HIRAYA Stage"
+        )
+    }
+    var hasEditedTitle by remember { mutableStateOf(false) }
+    var isLiveToolsExpanded by remember { mutableStateOf(false) }
+    var seatCount by remember {
+        mutableIntStateOf(
+            when (initialRoomType) {
+                LiveRoomType.MULTI_GUEST, LiveRoomType.VIDEO -> 3
+                LiveRoomType.VOICE -> 8
+                else -> initialRoomType.defaultMaxSeats.takeIf { it > 0 } ?: 5
+            }
+        )
+    }
     var multiGuestLayout by remember { mutableStateOf("asymmetric") }
     var audioLayout by remember { mutableStateOf("audio_9_standard") }
     var accessMode by remember { mutableStateOf("public") }
     var seatJoinMode by remember { mutableStateOf("open") }
-    var category by remember { mutableStateOf("Chat") }
-    var themeId by remember { mutableStateOf("hiraya_royal") }
-    var micDecorId by remember { mutableStateOf("plus") }
+    var category by remember { mutableStateOf("Emotional") }
+    var themeId by remember { mutableStateOf("mysterious") }
+    var backgroundId by remember { mutableStateOf("theme_mysterious") }
+    var partnerSeatStyle by remember { mutableStateOf("none") }
+    var micDecorId by remember { mutableStateOf("heart") }
     var voiceWaveId by remember { mutableStateOf("violet_pulse") }
     var selectedGame by remember { mutableStateOf(HirayaCatalogs.GAMES_LIST.first()) }
-    var announcement by remember { mutableStateOf("Welcome ka-HIRAYA! Drop a gift & chill.") }
+    var announcement by remember { mutableStateOf("") }
     var selectedHashtags by remember { mutableStateOf(listOf("Philippines")) }
     var hashtagsExpanded by remember { mutableStateOf(false) }
     var coverUri by remember { mutableStateOf<Uri?>(null) }
@@ -291,11 +342,15 @@ fun LiveSetupStudioScreen(
     val launchStart = {
         val seats = when (selectedType) {
             LiveRoomType.STANDARD_LIVE, LiveRoomType.CAMERA, LiveRoomType.GAME_LIVE -> 0
-            LiveRoomType.VOICE -> if (audioLayout == "audio_12_classic") 11 else 8
+            LiveRoomType.VOICE -> if (seatCount >= 11) 11 else 8
             else -> seatCount.coerceIn(3, 11)
         }
+        val finalTitle = title.trim().ifBlank { "${account.displayName}'s HIRAYA Stage" }
+        val resolvedBg = backgroundId.ifBlank {
+            HirayaCatalogs.LIVE_THEMES.firstOrNull { it.id == themeId }?.drawableKey ?: "home_bg"
+        }
         onGoLive(
-            title,
+            finalTitle,
             selectedType,
             seats,
             accessMode,
@@ -303,15 +358,23 @@ fun LiveSetupStudioScreen(
             coverUri,
             LiveRoomSetupConfig(
                 themeId = themeId,
-                backgroundId = HirayaCatalogs.LIVE_THEMES.firstOrNull { it.id == themeId }?.drawableKey ?: "home_bg",
+                backgroundId = resolvedBg,
                 multiGuestLayout = multiGuestLayout,
                 audioLayout = audioLayout,
                 micDecorId = micDecorId,
                 voiceWaveId = voiceWaveId,
                 seatJoinMode = seatJoinMode,
-                announcement = announcement,
+                announcement = announcement.trim(),
                 hashtags = if (selectedType == LiveRoomType.STANDARD_LIVE) selectedHashtags else emptyList(),
                 selectedGame = if (selectedType == LiveRoomType.GAME_LIVE) selectedGame else ""
+            ).withThemeAndPartner(themeId, partnerSeatStyle),
+            HostInitialLiveMedia(
+                cameraEnabled = previewCamOn && hasCameraPermission && !selectedType.isVoiceOnly,
+                micEnabled = hasAudioPermission,
+                useFrontCamera = useFrontCamera,
+                filterId = filterId,
+                fillLightMode = fillLightMode,
+                effectId = effectId
             )
         )
     }
@@ -342,51 +405,80 @@ fun LiveSetupStudioScreen(
         mutableStateOf(activeEvents.firstOrNull()?.title ?: "Lucky Star Festival")
     }
 
+    val isSoloLiveMode = selectedType == LiveRoomType.STANDARD_LIVE || selectedType == LiveRoomType.CAMERA
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E091A))) {
         // 1. FULLSCREEN ADAPTIVE HIRAYA BACKGROUND STAGE
-        if (coverUri != null) {
-            AsyncImage(
-                model = coverUri,
-                contentDescription = "Stage backdrop",
-                contentScale = ContentScale.Crop,
+        if (isSoloLiveMode) {
+            LiveCameraPreviewSurface(
+                useFrontCamera = useFrontCamera,
+                cameraEnabled = previewCamOn,
+                hasCameraPermission = hasCameraPermission,
+                filterId = filterId,
+                fillLightMode = fillLightMode,
+                effectId = effectId,
+                onRequestCameraPermission = {
+                    if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
+                    else camPermLauncher.launch(Manifest.permission.CAMERA)
+                },
                 modifier = Modifier.fillMaxSize()
+            )
+            // Subtle top & bottom scrims matching reference Solo LIVE screenshots
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .align(Alignment.TopCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(300.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
             )
         } else {
-            HirayaImage(
-                urlOrKey = themeId.ifBlank { "home_bg" },
-                contentDescription = "Stage backdrop",
-                modifier = Modifier.fillMaxSize()
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color(0xFF0E091A).copy(alpha = 0.45f),
-                            Color(0xFF0E091A).copy(alpha = 0.25f),
-                            Color(0xFF0A0614).copy(alpha = 0.78f)
+            if (coverUri != null) {
+                AsyncImage(
+                    model = coverUri,
+                    contentDescription = "Stage backdrop",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                HirayaImage(
+                    urlOrKey = backgroundId.ifBlank { themeId.ifBlank { "home_bg" } },
+                    contentDescription = "Stage backdrop",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xFF0E091A).copy(alpha = 0.45f),
+                                Color(0xFF0E091A).copy(alpha = 0.25f),
+                                Color(0xFF0A0614).copy(alpha = 0.78f)
+                            )
                         )
                     )
-                )
-        )
-        if (selectedType != LiveRoomType.STANDARD_LIVE &&
-            selectedType != LiveRoomType.CAMERA &&
-            selectedType != LiveRoomType.GAME_LIVE &&
-            effectId != "none"
-        ) {
-            StageEffectOverlayLayer(effectId = effectId, modifier = Modifier.fillMaxSize())
-        }
+            )
+            if (selectedType != LiveRoomType.GAME_LIVE && effectId != "none") {
+                StageEffectOverlayLayer(effectId = effectId, modifier = Modifier.fillMaxSize())
+            }
 
-        // Bottom vignette gradient
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp)
-                .align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.88f))))
-        )
+            // Bottom vignette gradient
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.88f))))
+            )
+        }
 
         // 2. FOREGROUND STUDIO STRUCTURE (Top overlay, center stage preview, bottom dock)
         Column(
@@ -400,378 +492,395 @@ fun LiveSetupStudioScreen(
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(top = 6.dp, bottom = 4.dp)
         ) {
-            // Top bar with mode indicator / close X
+            // Top bar: clean right-aligned X close icon matching reference video
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.42f),
-                    shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier.clickable { activeSheet = StudioToolSheet.SETTINGS }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (accessMode == "private") HirayaGold else HirayaLiveCtaCyan)
-                        )
-                        Text(
-                            text = if (accessMode == "private") "Private Room" else "Public Stage",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
-                            )
-                        )
-                    }
-                }
-
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.42f))
-                        .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                        .size(40.dp)
                         .testTag("live_setup_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close Live Setup",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
             }
 
-            // Translucent Room Setup Card (Cover + Title + Mode Sub-row)
-            Surface(
-                color = Color.Black.copy(alpha = 0.52f),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            if (isSoloLiveMode) {
+                // Solo LIVE translucent top card matching screenshot (`Change cover` + `Add a title to chat` + bottom line)
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    color = Color.Black.copy(alpha = 0.28f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp)
                 ) {
-                    // Square Cover Upload Thumbnail
-                    Box(
-                        modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.12f))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
-                            .clickable {
-                                coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }
-                            .testTag("setup_cover_picker")
-                    ) {
-                        if (coverUri != null) {
-                            AsyncImage(
-                                model = coverUri,
-                                contentDescription = "Room Cover",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            HirayaImage(
-                                urlOrKey = account.profilePicture.ifBlank { themeId },
-                                contentDescription = "Room Cover",
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(Color.Black.copy(alpha = 0.68f))
-                                .padding(vertical = 2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Change cover",
-                                fontSize = 8.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // Title Input + Mode-Specific Sub-row
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 10.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
-                            BasicTextField(
-                                value = title,
-                                onValueChange = { if (it.length <= 60) title = it },
-                                singleLine = true,
-                                cursorBrush = SolidColor(HirayaLiveCtaCyan),
-                                textStyle = TextStyle(
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                decorationBox = { inner ->
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        if (title.isEmpty()) {
-                                            Text(
-                                                "Enter a catchy room title...",
-                                                color = Color.White.copy(alpha = 0.5f),
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        inner()
+                            Box(
+                                modifier = Modifier
+                                    .size(68.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .clickable {
+                                        coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                                     }
-                                },
+                                    .testTag("setup_cover_picker")
+                            ) {
+                                if (coverUri != null) {
+                                    AsyncImage(
+                                        model = coverUri,
+                                        contentDescription = "Room Cover",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    HirayaImage(
+                                        urlOrKey = account.profilePicture.ifBlank { themeId },
+                                        contentDescription = "Room Cover",
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(Color.Black.copy(alpha = 0.56f))
+                                        .padding(horizontal = 3.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "Change cover",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .testTag("setup_room_title")
-                            )
+                                    .padding(top = 4.dp)
+                            ) {
+                                BasicTextField(
+                                    value = title,
+                                    onValueChange = {
+                                        if (it.length <= 60) {
+                                            title = it
+                                            hasEditedTitle = true
+                                        }
+                                    },
+                                    maxLines = 2,
+                                    cursorBrush = SolidColor(HirayaLiveCtaCyan),
+                                    textStyle = TextStyle(
+                                        color = Color.White,
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Medium
+                                    ),
+                                    decorationBox = { inner ->
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            if (title.isEmpty()) {
+                                                Text(
+                                                    text = "Add a title to chat",
+                                                    color = Color.White.copy(alpha = 0.56f),
+                                                    fontSize = 17.sp,
+                                                    fontWeight = FontWeight.Normal
+                                                )
+                                            }
+                                            inner()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("setup_room_title")
+                                )
+                            }
+
                             if (accessMode == "private") {
                                 Icon(
                                     imageVector = Icons.Rounded.Lock,
                                     contentDescription = "Private room",
                                     tint = HirayaGold,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier
+                                        .padding(top = 6.dp)
+                                        .size(16.dp)
                                 )
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.8.dp)
+                    }
+                }
 
-                        when (selectedType) {
-                            LiveRoomType.MULTI_GUEST, LiveRoomType.VOICE -> {
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.clickable { activeSheet = StudioToolSheet.ANNOUNCEMENT }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Campaign,
-                                            contentDescription = null,
-                                            tint = HirayaLiveCtaCyan,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = announcement.ifBlank { "Announcement" },
-                                            fontSize = 11.sp,
-                                            color = Color.White.copy(alpha = 0.95f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                            LiveRoomType.STANDARD_LIVE, LiveRoomType.CAMERA -> {
-                                val visibleTags = if (hashtagsExpanded) DEFAULT_LIVE_HASHTAGS else DEFAULT_LIVE_HASHTAGS.take(2)
-                                Row(
-                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    visibleTags.forEach { tag ->
-                                        val selected = tag in selectedHashtags
-                                        Surface(
-                                            color = if (selected) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.15f),
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier.clickable {
-                                                selectedHashtags = if (selected) {
-                                                    selectedHashtags - tag
-                                                } else {
-                                                    (selectedHashtags + tag).take(5)
-                                                }
-                                            }
-                                        ) {
-                                            Text(
-                                                text = "# $tag ${if (selected) "✓" else "+"}",
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (selected) Color(0xFF04131A) else Color.White
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        color = Color.White.copy(alpha = 0.15f),
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clickable { hashtagsExpanded = !hashtagsExpanded }
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (hashtagsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                                contentDescription = "Toggle tags",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            LiveRoomType.GAME_LIVE -> {
-                                Surface(
-                                    color = Color.White.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier.clickable { activeSheet = StudioToolSheet.GAMES }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.SportsEsports,
-                                            contentDescription = null,
-                                            tint = HirayaLiveCtaCyan,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = selectedGame.ifBlank { "Choose games" },
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.7f),
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            else -> Unit
+                // Open fullscreen camera stage area
+                Spacer(Modifier.weight(1f))
+            } else {
+            // Room Setup Header Row (Cover + Title + Announcement)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Square Cover Upload Thumbnail
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                        .clickable {
+                            coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                         }
+                        .testTag("setup_cover_picker")
+                ) {
+                    if (coverUri != null) {
+                        AsyncImage(
+                            model = coverUri,
+                            contentDescription = "Room Cover",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        HirayaImage(
+                            urlOrKey = account.profilePicture.ifBlank { themeId },
+                            contentDescription = "Room Cover",
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.58f))
+                            .padding(vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Change cover",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Title Input + Mode-Specific Sub-row
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        BasicTextField(
+                            value = title,
+                            onValueChange = {
+                                if (it.length <= 60) {
+                                    title = it
+                                    hasEditedTitle = true
+                                }
+                            },
+                            singleLine = true,
+                            cursorBrush = SolidColor(HirayaLiveCtaCyan),
+                            textStyle = TextStyle(
+                                color = Color.White,
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            decorationBox = { inner ->
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    if (title.isEmpty()) {
+                                        Text(
+                                            "Enter a catchy room title...",
+                                            color = Color.White.copy(alpha = 0.55f),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    inner()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("setup_room_title")
+                        )
+                        if (accessMode == "private") {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Private room",
+                                tint = HirayaGold,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    when (selectedType) {
+                        LiveRoomType.MULTI_GUEST, LiveRoomType.VOICE -> {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { activeSheet = StudioToolSheet.ANNOUNCEMENT }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = "Announcement",
+                                    tint = Color.White.copy(alpha = 0.78f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = announcement.ifBlank { "Announcement" },
+                                    fontSize = 12.sp,
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        LiveRoomType.GAME_LIVE -> {
+                            Surface(
+                                color = Color.White.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.clickable { activeSheet = StudioToolSheet.GAMES }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SportsEsports,
+                                        contentDescription = null,
+                                        tint = HirayaLiveCtaCyan,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = selectedGame.ifBlank { "Choose games" },
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                        else -> Unit
                     }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
-            // 5 Category Chips Row (Solo LIVE, Multi-Guest & Audio LIVE)
+            // 5 Category Icon Cards Row matching reference video (Chat, Dating, Games, Interests, Emotional)
             if (selectedType != LiveRoomType.GAME_LIVE) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     SETUP_CATEGORY_CHIPS.forEach { (label, value) ->
                         val isSelected = category.equals(label, true) || category.equals(value, true)
                         Surface(
-                            color = if (isSelected) Color.White.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.36f),
-                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.28f),
+                            shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
-                                1.dp,
-                                if (isSelected) Color.White.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.15f)
+                                width = if (isSelected) 1.3.dp else 0.5.dp,
+                                color = if (isSelected) Color.White.copy(alpha = 0.90f) else Color.White.copy(alpha = 0.14f)
                             ),
-                            modifier = Modifier.clickable { category = label }
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .clickable { category = label }
                         ) {
-                            Text(
-                                text = label,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (isSelected) Color.White else Color.White.copy(alpha = 0.72f)
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                val (catIcon, catTint) = when (label) {
+                                    "Chat" -> Icons.Rounded.SentimentSatisfiedAlt to Color(0xFFFBBF24)
+                                    "Dating" -> Icons.Rounded.Favorite to Color(0xFFF472B6)
+                                    "Games" -> Icons.Rounded.SportsEsports to Color(0xFFA78BFA)
+                                    "Interests" -> Icons.Rounded.Star to Color(0xFFFACC15)
+                                    else -> Icons.Rounded.Favorite to Color(0xFFFB7185)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(RoundedCornerShape(7.dp))
+                                        .background(catTint.copy(alpha = 0.22f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = catIcon,
+                                        contentDescription = label,
+                                        tint = catTint,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) Color.White else Color.White.copy(alpha = 0.78f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
             }
 
-            // Active Event Strip (Solo LIVE only)
-            if (selectedType != LiveRoomType.GAME_LIVE &&
-                selectedType != LiveRoomType.MULTI_GUEST &&
-                selectedType != LiveRoomType.VOICE
-            ) {
-                Surface(
-                    color = Color.Black.copy(alpha = 0.36f),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .clickable { activeSheet = StudioToolSheet.EVENTS }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = HirayaGold,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = selectedEventTitle,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.EmojiEvents,
-                                contentDescription = null,
-                                tint = HirayaGold,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. CENTER MODE-ADAPTIVE STAGE PREVIEW
+            // 3. CENTER MODE-ADAPTIVE STAGE PREVIEW (full-width edge-to-edge for Multi-guest LIVE)
+            val isMultiGuestPreview = selectedType == LiveRoomType.MULTI_GUEST || selectedType == LiveRoomType.VIDEO
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center
+                    .then(
+                        if (isMultiGuestPreview) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ),
+                contentAlignment = if (isMultiGuestPreview) Alignment.TopCenter else Alignment.Center
             ) {
                 when (selectedType) {
                     LiveRoomType.MULTI_GUEST, LiveRoomType.VIDEO -> {
@@ -807,9 +916,11 @@ fun LiveSetupStudioScreen(
                     LiveRoomType.VOICE -> {
                         AudioSetupStagePreview(
                             account = account,
+                            guestSlots = if (seatCount >= 11) 11 else 8,
                             audioLayout = audioLayout,
                             micDecorId = micDecorId,
                             voiceWaveId = voiceWaveId,
+                            partnerSeatStyle = partnerSeatStyle,
                             onTapSlot = { activeSheet = StudioToolSheet.SEATS }
                         )
                     }
@@ -951,68 +1062,9 @@ fun LiveSetupStudioScreen(
                             }
                         }
                     }
-                    else -> {
-                        // Centered Framed Portrait Camera Preview matching Web Solo LIVE (`00:43`)
-                        Box(
-                            modifier = Modifier
-                                .width(220.dp)
-                                .height(276.dp)
-                                .clip(RoundedCornerShape(20.dp))
-                                .border(1.5.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(20.dp))
-                        ) {
-                            LiveCameraPreviewSurface(
-                                useFrontCamera = useFrontCamera,
-                                cameraEnabled = previewCamOn,
-                                hasCameraPermission = hasCameraPermission,
-                                filterId = filterId,
-                                fillLightMode = fillLightMode,
-                                effectId = effectId,
-                                onRequestCameraPermission = { camPermLauncher.launch(Manifest.permission.CAMERA) },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable {
-                                            if (!hasCameraPermission) camPermLauncher.launch(Manifest.permission.CAMERA)
-                                            else previewCamOn = !previewCamOn
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (previewCamOn && hasCameraPermission) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                                        contentDescription = "Toggle camera",
-                                        tint = if (previewCamOn && hasCameraPermission) Color.White else HirayaRose,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.55f))
-                                        .clickable { useFrontCamera = !useFrontCamera },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Cameraswitch,
-                                        contentDescription = "Flip camera",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    else -> Unit
                 }
+            }
             }
 
             // Permission status strip if Camera or Mic is still disabled
@@ -1082,19 +1134,61 @@ fun LiveSetupStudioScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Mode-Adaptive 5-Icon Studio Toolbar
-                StudioBottomToolbarRow(
-                    selectedType = selectedType,
-                    hasBeautyOrFilter = filterId != "none" || fillLightMode != "off",
-                    hasMagic = effectId != "none",
-                    onFlipCamera = { useFrontCamera = !useFrontCamera },
-                    onOpenSheet = { activeSheet = it }
-                )
+                if (isSoloLiveMode) {
+                    SoloLiveBottomToolbar(
+                        expanded = isLiveToolsExpanded,
+                        cameraOn = previewCamOn && hasCameraPermission,
+                        fillLightOn = fillLightMode != "off",
+                        hasBeautyOrFilter = filterId != "none",
+                        hasMagic = effectId != "none",
+                        onFlipCamera = { useFrontCamera = !useFrontCamera },
+                        onOpenBeauty = { activeSheet = StudioToolSheet.BEAUTY },
+                        onOpenMagic = { activeSheet = StudioToolSheet.MAGIC },
+                        onOpenCreatorCenter = { activeSheet = StudioToolSheet.CREATOR_CENTER },
+                        onToggleExpand = { isLiveToolsExpanded = !isLiveToolsExpanded },
+                        onToggleCamera = {
+                            if (!hasCameraPermission) {
+                                if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
+                                else camPermLauncher.launch(Manifest.permission.CAMERA)
+                            } else {
+                                previewCamOn = !previewCamOn
+                            }
+                        },
+                        onCycleFillLight = {
+                            fillLightMode = when (fillLightMode) {
+                                "off" -> "soft"
+                                "soft" -> "warm"
+                                else -> "off"
+                            }
+                        },
+                        onOpenRoomIntro = { activeSheet = StudioToolSheet.ANNOUNCEMENT },
+                        onShare = {
+                            val shareText = "Join ${account.displayName} live on HIRAYA! ${title.trim().ifBlank { "Watch now!" }}"
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(sendIntent, "Share Live"))
+                            }
+                        },
+                        onOpenSettings = { activeSheet = StudioToolSheet.SETTINGS }
+                    )
+                } else {
+                    // Mode-Adaptive 5-Icon Studio Toolbar
+                    StudioBottomToolbarRow(
+                        selectedType = selectedType,
+                        hasBeautyOrFilter = filterId != "none" || fillLightMode != "off",
+                        hasMagic = effectId != "none",
+                        onFlipCamera = { useFrontCamera = !useFrontCamera },
+                        onOpenSheet = { activeSheet = it }
+                    )
+                }
 
                 // Primary Cyan Pill CTA: Go LIVE
-                Box(modifier = Modifier.padding(horizontal = 24.dp)) {
+                Box(modifier = Modifier.padding(horizontal = if (isSoloLiveMode) 22.dp else 28.dp)) {
                     Button(
                         onClick = {
                             val needed = mutableListOf<String>()
@@ -1125,7 +1219,7 @@ fun LiveSetupStudioScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    Brush.horizontalGradient(listOf(HirayaLiveCtaCyan, HirayaLiveCtaCyanDeep))
+                                    Brush.horizontalGradient(listOf(Color(0xFF24F0E9), Color(0xFF17DDD6)))
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -1135,23 +1229,23 @@ fun LiveSetupStudioScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     CircularProgressIndicator(
-                                        color = Color(0xFF04131A),
+                                        color = Color.White,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         "Starting LIVE...",
-                                        color = Color(0xFF04131A),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 15.sp
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.5.sp
                                     )
                                 }
                             } else {
                                 Text(
                                     "Go LIVE",
-                                    color = Color(0xFF04131A),
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 16.sp
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 17.sp
                                 )
                             }
                         }
@@ -1162,8 +1256,10 @@ fun LiveSetupStudioScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     val dockTabs = listOf(
                         LiveRoomType.MULTI_GUEST to "Multi-guest LIVE",
@@ -1175,33 +1271,35 @@ fun LiveSetupStudioScreen(
                         val isActive = selectedType == type
                         Column(
                             modifier = Modifier
-                                .weight(1f)
                                 .clickable {
                                     selectedType = type
+                                    if (!hasEditedTitle) {
+                                        title = if (type == LiveRoomType.STANDARD_LIVE || type == LiveRoomType.CAMERA) "" else "${account.displayName}'s HIRAYA Stage"
+                                    }
                                     if (type.defaultMaxSeats > 0) {
                                         seatCount = when (type) {
-                                            LiveRoomType.MULTI_GUEST -> 5
-                                            LiveRoomType.VOICE -> 8
+                                            LiveRoomType.MULTI_GUEST -> if (seatCount in setOf(3, 5, 8, 11)) seatCount else 3
+                                            LiveRoomType.VOICE -> if (seatCount >= 11) 11 else 8
                                             else -> type.defaultMaxSeats
                                         }
                                     }
                                 }
-                                .padding(vertical = 4.dp)
+                                .padding(horizontal = 2.dp, vertical = 2.dp)
                                 .testTag("setup_type_${type.value}"),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 12.sp,
+                                fontSize = if (isActive) 15.5.sp else 13.5.sp,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = if (isActive) Color.White else Color.White.copy(alpha = 0.6f),
+                                color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(6.dp)
+                                    .size(5.dp)
                                     .clip(CircleShape)
                                     .background(if (isActive) Color.White else Color.Transparent)
                             )
@@ -1301,108 +1399,117 @@ fun LiveSetupStudioScreen(
 
     // STUDIO TOOL BOTTOM SHEETS
     activeSheet?.let { sheet ->
+        val isWhiteSheet = sheet == StudioToolSheet.SEATS || sheet == StudioToolSheet.THEME || sheet == StudioToolSheet.SETTINGS
         ModalBottomSheet(
             onDismissRequest = { activeSheet = null },
-            containerColor = HirayaSurface
+            containerColor = if (isWhiteSheet) Color.White else HirayaSurface,
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            dragHandle = if (sheet == StudioToolSheet.SEATS) null else {
+                {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 10.dp, bottom = 4.dp)
+                            .width(36.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (isWhiteSheet) Color(0xFFD1D5DB) else Color.White.copy(alpha = 0.28f))
+                    )
+                }
+            }
         ) {
             SyncImmersiveDialogWindow()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .then(
+                        if (sheet == StudioToolSheet.THEME) Modifier else Modifier.verticalScroll(rememberScrollState())
+                    )
                     .padding(horizontal = 16.dp)
-                    .padding(bottom = 26.dp),
+                    .padding(top = if (sheet == StudioToolSheet.SEATS) 14.dp else 4.dp, bottom = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (sheet) {
                     StudioToolSheet.SEATS -> {
-                        Text("Seats & Stage Layout", style = MaterialTheme.typography.titleMedium.copy(color = Color.White, fontWeight = FontWeight.Bold))
-                        if (selectedType == LiveRoomType.VOICE) {
-                            Text("Audio Layout", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                            HirayaCatalogs.VOICE_LAYOUTS.forEach { (id, label) ->
-                                val selected = audioLayout == id
-                                Surface(
-                                    color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.fillMaxWidth().clickable { audioLayout = id }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
-                                    }
-                                }
+                        // Exact "Number of Seats" white sheet: 9 & 12 for Audio LIVE; 4, 6, 9, 12 for Multi-guest
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.size(32.dp))
+                            Text(
+                                text = "Number of Seats",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF18181B),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { activeSheet = null },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Close Number of Seats",
+                                    tint = Color(0xFF18181B),
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
+                        }
+
+                        val seatOptions = if (selectedType == LiveRoomType.VOICE) {
+                            listOf(9 to 8, 12 to 11)
                         } else {
-                            Text("Total Stage Boxes", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                            val seatOptions = listOf(4 to 3, 6 to 5, 9 to 8, 12 to 11)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                seatOptions.chunked(2).forEach { pair ->
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                        pair.forEach { (totalBoxes, guests) ->
-                                            val selected = seatCount == guests
-                                            Surface(
-                                                color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                                modifier = Modifier.weight(1f).clickable { seatCount = guests }
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier.padding(vertical = 12.dp),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = "$totalBoxes (1 Host + $guests)",
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 12.5.sp
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                            listOf(4 to 3, 6 to 5, 9 to 8, 12 to 11)
                         }
-
-                        Text("Empty Mic Icon", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            HirayaCatalogs.MIC_DECORS.forEach { (id, label) ->
-                                val selected = micDecorId == id
-                                Surface(
-                                    color = if (selected) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.weight(1f).clickable { micDecorId = id }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            seatOptions.forEach { (totalBoxes, guests) ->
+                                val selected = if (selectedType == LiveRoomType.VOICE) {
+                                    (if (seatCount >= 11) 11 else 8) == guests
+                                } else {
+                                    seatCount == guests
+                                }
+                                val accentCyan = Color(0xFF14D7E2)
+                                val contentTint = if (selected) Color(0xFF0E9AA3) else Color(0xFF3F3F46)
+                                ClickBouncePresetBox(
+                                    onClick = { seatCount = guests },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(44.dp)
+                                        .testTag("setup_seat_count_$totalBoxes")
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 8.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    Surface(
+                                        color = if (selected) accentCyan.copy(alpha = 0.08f) else Color.White,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) accentCyan else Color(0xFFE5E7EB)
+                                        ),
+                                        modifier = Modifier.fillMaxSize()
                                     ) {
-                                        MicDecorSlotIcon(decorId = id, isLocked = false, size = 28.dp)
-                                        Text(label.split(" ").last(), fontSize = 10.sp, color = Color.White)
-                                    }
-                                }
-                            }
-                        }
-
-                        Text("Guest Seat Join Mode", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            listOf("open" to "Open Mode", "invitation" to "Invitation Mode").forEach { (mode, label) ->
-                                val selected = seatJoinMode == mode
-                                Surface(
-                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.weight(1f).clickable { seatJoinMode = mode }
-                                ) {
-                                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(
+                                            modifier = Modifier.fillMaxSize(),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            StudioSeatsArmchairIcon(
+                                                tint = if (selected) accentCyan else Color(0xFF52525B),
+                                                strokeDp = 1.5.dp,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(Modifier.width(5.dp))
+                                            Text(
+                                                text = "$totalBoxes",
+                                                color = if (selected) Color(0xFF18181B) else contentTint,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1410,177 +1517,543 @@ fun LiveSetupStudioScreen(
                     }
 
                     StudioToolSheet.THEME -> {
-                        Text("Room Theme & Stage Styling", style = MaterialTheme.typography.titleMedium.copy(color = Color.White, fontWeight = FontWeight.Bold))
-                        val tabs = listOf("Theme", "Layout", "Background", "Mic Decor", "Voice Waves")
+                        // White "Room theme" sheet matching reference video (`Theme`, `Layout`, `Background`, `Mic Decor`, `Voice Waves`, `Partner Seat`)
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            tabs.forEachIndexed { idx, label ->
-                                val active = themeSheetTab == idx
-                                Surface(
-                                    color = if (active) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.clickable { themeSheetTab = idx }
-                                ) {
-                                    Text(
-                                        text = label,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (active) Color.White else HirayaTextSecondary
-                                    )
-                                }
+                            Text(
+                                text = "Room theme",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF18181B)
+                            )
+                            IconButton(onClick = { activeSheet = null }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color(0xFF18181B))
                             }
                         }
 
-                        when (themeSheetTab) {
-                            0 -> {
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    items(HirayaCatalogs.LIVE_THEMES, key = { it.id }) { preset ->
+                        val tabs = if (selectedType == LiveRoomType.VOICE ||
+                            selectedType == LiveRoomType.MULTI_GUEST ||
+                            selectedType == LiveRoomType.VIDEO
+                        ) {
+                            listOf("Theme", "Layout", "Background", "Mic Decor", "Voice Waves", "Partner Seat")
+                        } else {
+                            listOf("Theme", "Background", "Mic Decor", "Voice Waves")
+                        }
+                        val safeTabIndex = themeSheetTab.coerceIn(0, tabs.lastIndex)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            tabs.forEachIndexed { idx, label ->
+                                val active = safeTabIndex == idx
+                                Text(
+                                    text = label,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (active) Color(0xFF18181B) else Color(0xFF9CA3AF),
+                                    modifier = Modifier
+                                        .clickable { themeSheetTab = idx }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("room_theme_tab_${label.lowercase().replace(" ", "_")}")
+                                )
+                            }
+                        }
+
+                        when (tabs[safeTabIndex]) {
+                            "Theme" -> {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(2),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 240.dp, max = 360.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    gridItems(HirayaCatalogs.LIVE_THEMES, key = { it.id }) { preset ->
                                         val selected = themeId == preset.id && coverUri == null
-                                        Column(
-                                            modifier = Modifier
-                                                .width(96.dp)
-                                                .clickable {
-                                                    coverUri = null
-                                                    themeId = preset.id
-                                                },
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ClickBouncePresetBox(
+                                            onClick = {
+                                                coverUri = null
+                                                themeId = preset.id
+                                                backgroundId = preset.drawableKey
+                                                micDecorId = preset.defaultMicDecorId
+                                                audioLayout = preset.defaultAudioLayout
+                                                voiceWaveId = preset.defaultVoiceWaveId
+                                                partnerSeatStyle = preset.defaultPartnerSeatStyle
+                                            }
                                         ) {
-                                            HirayaImage(
-                                                urlOrKey = preset.drawableKey,
-                                                contentDescription = preset.name,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(120.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .border(
-                                                        width = if (selected) 2.dp else 1.dp,
-                                                        color = if (selected) HirayaLiveCtaCyan else HirayaBorder,
-                                                        shape = RoundedCornerShape(12.dp)
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(1.65f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .border(
+                                                            width = if (selected) 2.dp else 1.dp,
+                                                            color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                            shape = RoundedCornerShape(10.dp)
+                                                        )
+                                                ) {
+                                                    HirayaImage(
+                                                        urlOrKey = preset.drawableKey,
+                                                        contentDescription = preset.name,
+                                                        modifier = Modifier.fillMaxSize()
                                                     )
-                                            )
-                                            Text(
-                                                text = preset.name,
-                                                fontSize = 11.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (selected) HirayaLiveCtaCyan else HirayaTextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .background(Color.Black.copy(alpha = 0.22f))
+                                                    )
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .padding(horizontal = 12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        MicDecorSlotIcon(
+                                                            decorId = preset.defaultMicDecorId,
+                                                            isLocked = false,
+                                                            size = 34.dp
+                                                        )
+                                                        MicWaveAvatarRing(
+                                                            voiceWaveId = preset.defaultVoiceWaveId,
+                                                            isSpeaking = false,
+                                                            size = 44.dp,
+                                                            animated = false
+                                                        ) {
+                                                            HirayaAvatar(
+                                                                imageUrl = account.profilePicture,
+                                                                displayName = account.displayName,
+                                                                size = 34.dp,
+                                                                showRing = false
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Text(
+                                                    text = preset.name,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (selected) Color(0xFF18181B) else Color(0xFF6B7280),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                            1 -> {
+                            "Layout" -> {
                                 if (selectedType == LiveRoomType.VOICE) {
-                                    HirayaCatalogs.VOICE_LAYOUTS.forEach { (id, label) ->
-                                        val selected = audioLayout == id
-                                        Surface(
-                                            color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                            modifier = Modifier.fillMaxWidth().clickable { audioLayout = id }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                    LazyVerticalGrid(
+                                        columns = GridCells.Fixed(2),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 220.dp, max = 320.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        gridItems(HirayaCatalogs.VOICE_LAYOUTS, key = { it.first }) { (layoutId, label) ->
+                                            val selected = audioLayout == layoutId
+                                            ClickBouncePresetBox(
+                                                onClick = { audioLayout = layoutId }
                                             ) {
-                                                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(1.45f)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(Color(0xFF1A1430))
+                                                            .border(
+                                                                width = if (selected) 2.dp else 1.dp,
+                                                                color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                                shape = RoundedCornerShape(10.dp)
+                                                            )
+                                                            .padding(10.dp),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        AudioLayoutMiniSchematic(
+                                                            layoutId = layoutId,
+                                                            partnerStyle = partnerSeatStyle,
+                                                            modifier = Modifier.fillMaxSize()
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) Color(0xFF18181B) else Color(0xFF6B7280),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 } else {
-                                    listOf(
-                                        "asymmetric" to "Hero Host + Grid (Recommended)",
-                                        "grid" to "Uniform Stage Grid"
-                                    ).forEach { (id, label) ->
-                                        val selected = multiGuestLayout == id
-                                        Surface(
-                                            color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                            modifier = Modifier.fillMaxWidth().clickable { multiGuestLayout = id }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        listOf(
+                                            "asymmetric" to "Asymmetric (1+5)",
+                                            "equal" to "Equal Grid"
+                                        ).forEach { (id, label) ->
+                                            val selected = multiGuestLayout == id
+                                            ClickBouncePresetBox(
+                                                onClick = { multiGuestLayout = id },
+                                                modifier = Modifier.weight(1f)
                                             ) {
-                                                Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                                if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Surface(
+                                                        color = Color(0xFF1A1430),
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(
+                                                            width = if (selected) 2.dp else 1.dp,
+                                                            color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB)
+                                                        ),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(92.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                                            Icon(
+                                                                imageVector = if (id == "asymmetric") Icons.Rounded.Dashboard else Icons.Rounded.GridView,
+                                                                contentDescription = label,
+                                                                tint = if (selected) Color(0xFF14D7E2) else Color.White.copy(alpha = 0.85f),
+                                                                modifier = Modifier.size(30.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        color = if (selected) Color(0xFF18181B) else Color(0xFF6B7280),
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
-                            2 -> {
-                                Surface(
-                                    color = HirayaInnerPanel,
-                                    shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.45f)),
+                            "Background" -> {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(3),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable {
-                                            coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                                        }
+                                        .heightIn(min = 240.dp, max = 360.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Image, contentDescription = null, tint = HirayaLiveCtaCyan)
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Custom Photo Backdrop", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                            Text("Pick an image from your gallery for this stage", color = HirayaTextSecondary, fontSize = 11.sp)
+                                    item(key = "customize_bg") {
+                                        ClickBouncePresetBox(
+                                            onClick = {
+                                                coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.76f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFFF3F4F6))
+                                                .border(
+                                                    width = if (coverUri != null) 2.dp else 1.dp,
+                                                    color = if (coverUri != null) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                ),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Add,
+                                                        contentDescription = "Customize background",
+                                                        tint = Color(0xFF4B5563),
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                    Text(
+                                                        text = "customize",
+                                                        fontSize = 11.sp,
+                                                        color = Color(0xFF4B5563)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    gridItems(HirayaCatalogs.LIVE_THEMES, key = { "bg_${it.id}" }) { preset ->
+                                        val selected = backgroundId == preset.drawableKey && coverUri == null
+                                        ClickBouncePresetBox(
+                                            onClick = {
+                                                coverUri = null
+                                                backgroundId = preset.drawableKey
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .aspectRatio(0.76f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(
+                                                    width = if (selected) 2.dp else 1.dp,
+                                                    color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                    shape = RoundedCornerShape(10.dp)
+                                                )
+                                        ) {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                HirayaImage(
+                                                    urlOrKey = preset.drawableKey,
+                                                    contentDescription = preset.name,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Surface(
+                                                    color = Color(0xFF14D7E2),
+                                                    shape = RoundedCornerShape(4.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomStart)
+                                                        .padding(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = preset.name,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color.White,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
-                            3 -> {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            "Mic Decor" -> {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp)
+                                ) {
                                     HirayaCatalogs.MIC_DECORS.forEach { (id, label) ->
                                         val selected = micDecorId == id
-                                        Surface(
-                                            color = if (selected) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                            modifier = Modifier.weight(1f).clickable { micDecorId = id }
+                                        ClickBouncePresetBox(
+                                            onClick = { micDecorId = id },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(116.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        when (id) {
+                                                            "plus" -> listOf(Color(0xFF4F46E5), Color(0xFF06B6D4))
+                                                            "sofa" -> listOf(Color(0xFF28123D), Color(0xFF180828))
+                                                            else -> listOf(Color(0xFF154E77), Color(0xFF2372A8))
+                                                        }
+                                                    )
+                                                )
+                                                .border(
+                                                    width = if (selected) 2.dp else 1.dp,
+                                                    color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    MicDecorSlotIcon(decorId = id, isLocked = false, size = 48.dp)
+                                                    Text(
+                                                        text = label,
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = Color.White.copy(alpha = 0.92f)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            "Partner Seat" -> {
+                                val partnerOptions = listOf(
+                                    "none" to "Off",
+                                    "pink_heart" to "Pink Heartbeat",
+                                    "white_ecg" to "White ECG"
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp)
+                                ) {
+                                    partnerOptions.forEach { (styleId, label) ->
+                                        val selected = partnerSeatStyle == styleId
+                                        ClickBouncePresetBox(
+                                            onClick = {
+                                                partnerSeatStyle = styleId
+                                                if (styleId != "none" &&
+                                                    audioLayout != "audio_9_pyramid" &&
+                                                    audioLayout != "audio_9_circle"
+                                                ) {
+                                                    audioLayout = "audio_9_pyramid"
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(116.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color(0xFF1E173B), Color(0xFF120C26))
+                                                    )
+                                                )
+                                                .border(
+                                                    width = if (selected) 2.dp else 1.dp,
+                                                    color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                    shape = RoundedCornerShape(12.dp)
+                                                )
                                         ) {
                                             Column(
-                                                modifier = Modifier.padding(vertical = 10.dp),
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(horizontal = 6.dp, vertical = 10.dp),
                                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                verticalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                MicDecorSlotIcon(decorId = id, isLocked = false, size = 30.dp)
-                                                Text(label.split(" ").last(), fontSize = 10.sp, color = Color.White)
+                                                Spacer(Modifier.height(4.dp))
+                                                if (styleId == "none") {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clip(CircleShape)
+                                                            .border(1.5.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.Block,
+                                                            contentDescription = "Off",
+                                                            tint = Color.White.copy(alpha = 0.72f),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                } else {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.Center
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.White.copy(alpha = 0.22f))
+                                                                .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+                                                        )
+                                                        PartnerHeartbeatConnector(
+                                                            style = styleId,
+                                                            modifier = Modifier.width(26.dp).height(18.dp)
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(22.dp)
+                                                                .clip(CircleShape)
+                                                                .background(Color.White.copy(alpha = 0.16f))
+                                                                .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White.copy(alpha = 0.92f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                             else -> {
-                                HirayaCatalogs.VOICE_WAVES.forEach { (id, label) ->
-                                    val selected = voiceWaveId == id
-                                    Surface(
-                                        color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                        modifier = Modifier.fillMaxWidth().clickable { voiceWaveId = id }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(4),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 180.dp, max = 300.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    gridItems(HirayaCatalogs.VOICE_WAVES, key = { it.first }) { (id, label) ->
+                                        val selected = voiceWaveId == id
+                                        ClickBouncePresetBox(
+                                            onClick = { voiceWaveId = id }
                                         ) {
-                                            Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                            if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(0.92f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color(0xFF1C1635))
+                                                        .border(
+                                                            width = if (selected) 2.dp else 1.dp,
+                                                            color = if (selected) Color(0xFF14D7E2) else Color(0xFFE5E7EB),
+                                                            shape = RoundedCornerShape(10.dp)
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    MicWaveAvatarRing(
+                                                        voiceWaveId = id,
+                                                        isSpeaking = selected,
+                                                        size = 56.dp,
+                                                        animated = selected
+                                                    ) {
+                                                        HirayaAvatar(
+                                                            imageUrl = account.profilePicture,
+                                                            displayName = account.displayName,
+                                                            size = 42.dp,
+                                                            showRing = false
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 10.sp,
+                                                    color = if (selected) Color(0xFF18181B) else Color(0xFF6B7280),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1593,24 +2066,25 @@ fun LiveSetupStudioScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(LIVE_BEAUTY_FILTERS, key = { it.id }) { preset ->
                                 val selected = filterId == preset.id
-                                Surface(
-                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.clickable { filterId = preset.id }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ClickBouncePresetBox(onClick = { filterId = preset.id }) {
+                                    Surface(
+                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(preset.accentHex)
-                                        )
-                                        Text(preset.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(12.dp)
+                                                    .clip(CircleShape)
+                                                    .background(preset.accentHex)
+                                            )
+                                            Text(preset.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }
@@ -1619,14 +2093,19 @@ fun LiveSetupStudioScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf("off" to "Off", "soft" to "Soft White", "warm" to "Warm Halo").forEach { (mode, label) ->
                                 val selected = fillLightMode == mode
-                                Surface(
-                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.weight(1f).clickable { fillLightMode = mode }
+                                ClickBouncePresetBox(
+                                    onClick = { fillLightMode = mode },
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Surface(
+                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Box(modifier = Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }
@@ -1638,19 +2117,20 @@ fun LiveSetupStudioScreen(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(LIVE_MAGIC_EFFECTS, key = { it.id }) { eff ->
                                 val selected = effectId == eff.id
-                                Surface(
-                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                    modifier = Modifier.clickable { effectId = eff.id }
-                                ) {
-                                    Text(
-                                        text = eff.label,
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                    )
+                                ClickBouncePresetBox(onClick = { effectId = eff.id }) {
+                                    Surface(
+                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder)
+                                    ) {
+                                        Text(
+                                            text = eff.label,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1661,62 +2141,112 @@ fun LiveSetupStudioScreen(
                         Text("Mic Speaking Aura Ring", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
                         HirayaCatalogs.VOICE_WAVES.forEach { (id, label) ->
                             val selected = voiceWaveId == id
-                            Surface(
-                                color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
-                                modifier = Modifier.fillMaxWidth().clickable { voiceWaveId = id }
+                            ClickBouncePresetBox(
+                                onClick = { voiceWaveId = id },
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    color = if (selected) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(label, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
                     }
 
                     StudioToolSheet.ANNOUNCEMENT, StudioToolSheet.SETTINGS -> {
-                        Text("Room Settings & Welcome Notice", style = MaterialTheme.typography.titleMedium.copy(color = Color.White, fontWeight = FontWeight.Bold))
+                        val textPrimary = if (isWhiteSheet) Color(0xFF18181B) else Color.White
+                        val textSecondary = if (isWhiteSheet) Color(0xFF6B7280) else HirayaGold
+                        val chipBg = if (isWhiteSheet) Color(0xFFF3F4F6) else HirayaInnerPanel
+                        val chipBorder = if (isWhiteSheet) Color(0xFFE5E7EB) else HirayaBorder
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Spacer(Modifier.size(32.dp))
+                            Text(
+                                text = if (sheet == StudioToolSheet.ANNOUNCEMENT) "Announcement" else "Settings",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textPrimary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { activeSheet = null }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = textPrimary)
+                            }
+                        }
+                        if (sheet == StudioToolSheet.SETTINGS) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Flip", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = textPrimary)
+                                Switch(
+                                    checked = !useFrontCamera,
+                                    onCheckedChange = { useFrontCamera = !useFrontCamera }
+                                )
+                            }
+                            HorizontalDivider(color = Color(0xFFE5E7EB))
+                        }
                         OutlinedTextField(
                             value = announcement,
                             onValueChange = { if (it.length <= 280) announcement = it },
                             label = { Text("Room Welcome Notice") },
                             maxLines = 3,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = textPrimary,
+                                unfocusedTextColor = textPrimary,
+                                cursorColor = Color(0xFF14D7E2),
+                                focusedBorderColor = Color(0xFF14D7E2),
+                                unfocusedBorderColor = chipBorder,
+                                focusedLabelColor = Color(0xFF0E9AA3),
+                                unfocusedLabelColor = textSecondary
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Text("Access Mode", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                        Text("Access Mode", style = MaterialTheme.typography.labelMedium.copy(color = textSecondary))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             listOf("public" to "Public Stage", "private" to "Private (Approval)").forEach { (mode, label) ->
                                 val selected = accessMode == mode
                                 Surface(
-                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                    color = if (selected) Color(0xFF14D7E2).copy(alpha = 0.12f) else chipBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.2.dp, if (selected) Color(0xFF14D7E2) else chipBorder),
                                     modifier = Modifier.weight(1f).clickable { accessMode = mode }
                                 ) {
                                     Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                                        Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(label, color = textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
                         }
                         if (selectedType == LiveRoomType.MULTI_GUEST || selectedType == LiveRoomType.VOICE) {
-                            Text("Guest Seat Join Mode", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                            Text("Guest Seat Join Mode", style = MaterialTheme.typography.labelMedium.copy(color = textSecondary))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 listOf("open" to "Open Mode", "invitation" to "Invitation Mode").forEach { (mode, label) ->
                                     val selected = seatJoinMode == mode
                                     Surface(
-                                        color = if (selected) HirayaViolet else HirayaInnerPanel,
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                        color = if (selected) Color(0xFF14D7E2).copy(alpha = 0.12f) else chipBg,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.2.dp, if (selected) Color(0xFF14D7E2) else chipBorder),
                                         modifier = Modifier.weight(1f).clickable { seatJoinMode = mode }
                                     ) {
                                         Box(modifier = Modifier.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                                            Text(label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(label, color = textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
@@ -1769,6 +2299,76 @@ fun LiveSetupStudioScreen(
                             }
                         }
                     }
+
+                    StudioToolSheet.CREATOR_CENTER -> {
+                        Text("Creator Center", style = MaterialTheme.typography.titleMedium.copy(color = Color.White, fontWeight = FontWeight.Bold))
+                        Surface(
+                            color = HirayaInnerPanel,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, HirayaBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Lv.${account.userLevel}", color = HirayaGold, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                    Text("Host Level", color = HirayaTextSecondary, fontSize = 11.sp)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("${account.xp}", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                    Text("Creator XP", color = HirayaTextSecondary, fontSize = 11.sp)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("VIP ${account.vipLevel}", color = HirayaLiveCtaCyan, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+                                    Text("Tier", color = HirayaTextSecondary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        Text("Live Category", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SETUP_CATEGORY_CHIPS.forEach { (label, _) ->
+                                val selected = category.equals(label, true)
+                                Surface(
+                                    color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, if (selected) HirayaLiveCtaCyan else HirayaBorder),
+                                    modifier = Modifier.clickable { category = label }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text("Active Event Spotlight", style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold))
+                        activeEvents.take(2).forEach { ev ->
+                            Surface(
+                                color = HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, HirayaBorder),
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    selectedEventTitle = ev.title
+                                    activeSheet = null
+                                }
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(ev.title, color = HirayaGold, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Text(ev.subtitle, color = HirayaTextSecondary, fontSize = 11.5.sp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1794,17 +2394,42 @@ private fun MultiGuestSetupStagePreview(
     onTapEmptySeat: () -> Unit,
     onRequestCamPerm: () -> Unit
 ) {
-    BoxWithConstraints(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val gridHeight = minOf(maxWidth * 0.90f, maxHeight).coerceAtLeast(180.dp)
-        if (guestSeatCount == 5 && layoutVariant != "grid") {
-            // Authentic 1+5 Asymmetric Layout: 2x2 Host on top-left + Seats 1,2 stacked right + 3,4,5 bottom
+    val totalBoxes = when {
+        guestSeatCount <= 3 -> 4
+        guestSeatCount <= 5 -> 6
+        guestSeatCount <= 8 -> 9
+        else -> 12
+    }
+    val seatIconSize = when (totalBoxes) {
+        4 -> 52.dp
+        6 -> 40.dp
+        9 -> 40.dp
+        else -> 34.dp
+    }
+    val gridCols = when (totalBoxes) {
+        4 -> 2
+        6, 9 -> 3
+        else -> 4
+    }
+    val gridRows = if (totalBoxes == 4) 2 else 3
+
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val idealGridHeight = maxWidth * (gridRows.toFloat() / gridCols.toFloat())
+        val gridHeight = minOf(idealGridHeight, maxHeight).coerceAtLeast(160.dp)
+        val gridWidth = gridHeight * (gridCols.toFloat() / gridRows.toFloat())
+
+        if (totalBoxes == 6 && layoutVariant != "grid") {
+            // Exact 6-box layout: 2x2 Host square on top-left + 2 1x1 squares stacked right + 3 1x1 squares bottom
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .width(gridWidth)
                     .height(gridHeight)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.26f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .clipToBounds()
+                    .background(Color(0xFF1A0F2E).copy(alpha = 0.22f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f))
             ) {
                 Row(
                     modifier = Modifier
@@ -1834,18 +2459,16 @@ private fun MultiGuestSetupStagePreview(
                             .fillMaxHeight()
                     ) {
                         SetupEmptySeatTile(
-                            seatNumber = 1,
                             micDecorId = micDecorId,
-                            iconSize = 30.dp,
+                            iconSize = seatIconSize,
                             onTap = onTapEmptySeat,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
                         )
                         SetupEmptySeatTile(
-                            seatNumber = 2,
                             micDecorId = micDecorId,
-                            iconSize = 30.dp,
+                            iconSize = seatIconSize,
                             onTap = onTapEmptySeat,
                             modifier = Modifier
                                 .weight(1f)
@@ -1858,11 +2481,10 @@ private fun MultiGuestSetupStagePreview(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    (3..5).forEach { seatNum ->
+                    repeat(3) {
                         SetupEmptySeatTile(
-                            seatNumber = seatNum,
                             micDecorId = micDecorId,
-                            iconSize = 30.dp,
+                            iconSize = seatIconSize,
                             onTap = onTapEmptySeat,
                             modifier = Modifier
                                 .weight(1f)
@@ -1872,29 +2494,20 @@ private fun MultiGuestSetupStagePreview(
                 }
             }
         } else {
-            val cols = when {
-                guestSeatCount <= 3 -> 2
-                guestSeatCount <= 8 -> 3
-                else -> 4
-            }
-            val totalTiles = 1 + guestSeatCount
-            val rows = (totalTiles + cols - 1) / cols
-
+            // 4-box (2x2), 9-box (3x3), or 12-box (4x3) square-tile grids
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .width(gridWidth)
                     .height(gridHeight)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black.copy(alpha = 0.26f))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .clipToBounds()
+                    .background(Color(0xFF1A0F2E).copy(alpha = 0.22f))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.16f))
             ) {
-                for (r in 0 until rows) {
+                for (r in 0 until gridRows) {
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        for (c in 0 until cols) {
-                            val idx = r * cols + c
-                            if (idx >= totalTiles) {
-                                Spacer(modifier = Modifier.weight(1f).fillMaxHeight())
-                            } else if (idx == 0) {
+                        for (c in 0 until gridCols) {
+                            val idx = r * gridCols + c
+                            if (idx == 0) {
                                 SetupHostPreviewTile(
                                     account = account,
                                     voiceWaveId = voiceWaveId,
@@ -1914,9 +2527,8 @@ private fun MultiGuestSetupStagePreview(
                                 )
                             } else {
                                 SetupEmptySeatTile(
-                                    seatNumber = idx,
                                     micDecorId = micDecorId,
-                                    iconSize = if (guestSeatCount >= 8) 26.dp else 32.dp,
+                                    iconSize = seatIconSize,
                                     onTap = onTapEmptySeat,
                                     modifier = Modifier
                                         .weight(1f)
@@ -1949,8 +2561,13 @@ private fun SetupHostPreviewTile(
 ) {
     Box(
         modifier = modifier
+            .clip(RectangleShape)
+            .clipToBounds()
             .background(Color.Black.copy(alpha = 0.35f))
             .border(0.5.dp, Color.White.copy(alpha = 0.16f))
+            .clickable {
+                if (!hasCameraPermission) onRequestCamPerm() else onToggleCam()
+            }
     ) {
         if (previewCamOn && hasCameraPermission) {
             LiveCameraPreviewSurface(
@@ -1969,199 +2586,273 @@ private fun SetupHostPreviewTile(
             ) {
                 MicWaveAvatarRing(
                     voiceWaveId = voiceWaveId,
-                    isSpeaking = true,
-                    size = 48.dp
+                    isSpeaking = false,
+                    size = 48.dp,
+                    animated = false
                 ) {
                     HirayaAvatar(
                         imageUrl = account.profilePicture,
                         displayName = account.displayName,
-                        size = 44.dp,
+                        size = 42.dp,
                         showRing = false
                     )
                 }
             }
         }
 
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (accessMode == "private") {
             Surface(
                 color = Color.Black.copy(alpha = 0.52f),
-                shape = RoundedCornerShape(999.dp)
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(5.dp)
             ) {
                 Text(
-                    text = if (accessMode == "private") "Private" else "Host",
+                    text = "Private",
                     fontSize = 8.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = HirayaLiveCtaCyan,
+                    color = HirayaGold,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clickable {
-                            if (!hasCameraPermission) onRequestCamPerm() else onToggleCam()
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (previewCamOn && hasCameraPermission) Icons.Rounded.Videocam else Icons.Rounded.VideocamOff,
-                        contentDescription = "Toggle cam",
-                        tint = if (previewCamOn && hasCameraPermission) Color.White else HirayaRose,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clickable(onClick = onFlipCam),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Cameraswitch,
-                        contentDescription = "Flip cam",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .padding(horizontal = 6.dp, vertical = 3.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = account.displayName,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.Rounded.Mic,
-                contentDescription = null,
-                tint = HirayaLiveCtaCyan,
-                modifier = Modifier.size(12.dp)
-            )
         }
     }
 }
 
 @Composable
 private fun SetupEmptySeatTile(
-    seatNumber: Int,
     micDecorId: String,
-    iconSize: androidx.compose.ui.unit.Dp,
+    iconSize: Dp,
     onTap: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
-            .background(Color.White.copy(alpha = 0.06f))
-            .border(0.5.dp, Color.White.copy(alpha = 0.14f))
-            .clickable(onClick = onTap)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.16f))
+            .clickable(onClick = onTap),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "$seatNumber",
-            fontSize = 9.5.sp,
-            color = Color.White.copy(alpha = 0.6f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(5.dp)
+        MicDecorSlotIcon(
+            decorId = micDecorId,
+            isLocked = false,
+            size = iconSize
         )
-        Box(modifier = Modifier.align(Alignment.Center)) {
-            MicDecorSlotIcon(
-                decorId = micDecorId,
-                isLocked = false,
-                size = iconSize
-            )
-        }
     }
 }
 
 @Composable
 private fun AudioSetupStagePreview(
     account: UserAccount,
+    guestSlots: Int,
     audioLayout: String,
     micDecorId: String,
     voiceWaveId: String,
+    partnerSeatStyle: String,
     onTapSlot: () -> Unit
 ) {
-    val guestSlots = if (audioLayout == "audio_12_classic") 11 else 8
+    val isTwelve = guestSlots > 8
+    val slotSize = if (isTwelve) 38.dp else 44.dp
+    val waveAnimated = voiceWaveId != "none"
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isTwelve) 16.dp else 20.dp)
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            MicWaveAvatarRing(voiceWaveId = voiceWaveId, isSpeaking = true, size = 76.dp) {
-                HirayaAvatar(
-                    imageUrl = account.profilePicture,
-                    displayName = account.displayName,
-                    size = 70.dp,
-                    showRing = false
-                )
-            }
-            Surface(
-                color = Color.Black.copy(alpha = 0.62f),
-                shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                modifier = Modifier.offset(y = (-8).dp)
-            ) {
+        when (audioLayout) {
+            "audio_9_pyramid" -> {
+                // Partner Stage: Host + PartnerConnector + Seat 0; then Row 2 (5 cols); Row 3 (2 centered or 5 cols)
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    Icon(Icons.Rounded.Mic, contentDescription = null, tint = HirayaLiveCtaCyan, modifier = Modifier.size(11.dp))
-                    Text(
-                        text = account.displayName.substringBefore(" "),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                    AudioHostAvatarCell(
+                        account = account,
+                        voiceWaveId = voiceWaveId,
+                        avatarSize = 54.dp,
+                        ringSize = 68.dp,
+                        animated = waveAnimated
+                    )
+                    PartnerHeartbeatConnector(
+                        style = partnerSeatStyle,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    AudioSlotPreviewItem(
+                        micDecorId = micDecorId,
+                        slotSize = 50.dp,
+                        onTap = onTapSlot
                     )
                 }
-            }
-        }
-
-        if (audioLayout == "audio_9_pyramid") {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                (1..3).forEach { idx -> AudioSlotPreviewItem(idx, micDecorId, onTapSlot) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                (4..8).forEach { idx -> AudioSlotPreviewItem(idx, micDecorId, onTapSlot) }
-            }
-        } else {
-            val cols = 4
-            val rows = (guestSlots + cols - 1) / cols
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                for (r in 0 until rows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    (1..5).forEach { _ ->
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    }
+                }
+                if (isTwelve) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        for (c in 0 until cols) {
-                            val idx = r * cols + c + 1
-                            if (idx <= guestSlots) {
-                                AudioSlotPreviewItem(idx, micDecorId, onTapSlot)
-                            } else {
-                                Spacer(Modifier.size(44.dp))
-                            }
+                        (6..10).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    }
+                }
+            }
+            "audio_9_circle" -> {
+                // Heart / Diamond Partner Formation
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(56.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AudioHostAvatarCell(
+                            account = account,
+                            voiceWaveId = voiceWaveId,
+                            avatarSize = 46.dp,
+                            ringSize = 58.dp,
+                            animated = waveAnimated
+                        )
+                        PartnerHeartbeatConnector(
+                            style = partnerSeatStyle,
+                            modifier = Modifier.width(28.dp).height(18.dp)
+                        )
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    }
+                    AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                }
+                if (isTwelve) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (5..8).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(26.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (5..7).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                }
+            }
+            "audio_12_classic" -> {
+                // Center Spotlight: Host alone on top; then 2 rows of guests below
+                AudioHostAvatarCell(
+                    account = account,
+                    voiceWaveId = voiceWaveId,
+                    avatarSize = 60.dp,
+                    ringSize = 76.dp,
+                    animated = waveAnimated
+                )
+                if (isTwelve) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (0..5).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (6..10).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (0..3).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (4..7).forEach { _ ->
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        }
+                    }
+                }
+            }
+            else -> {
+                // Standard Grid: 9 total = 5 + 4 (left-aligned with 5th Spacer); 12 total = 6 + 6
+                val cols = if (isTwelve) 6 else 5
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AudioHostAvatarCell(
+                        account = account,
+                        voiceWaveId = voiceWaveId,
+                        avatarSize = if (isTwelve) 40.dp else 46.dp,
+                        ringSize = if (isTwelve) 52.dp else 58.dp,
+                        animated = waveAnimated
+                    )
+                    repeat(cols - 1) {
+                        AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val secondRowSeats = guestSlots - (cols - 1)
+                    repeat(cols) { colIdx ->
+                        if (colIdx < secondRowSeats) {
+                            AudioSlotPreviewItem(micDecorId = micDecorId, slotSize = slotSize, onTap = onTapSlot)
+                        } else {
+                            Spacer(Modifier.size(slotSize))
                         }
                     }
                 }
@@ -2171,22 +2862,105 @@ private fun AudioSetupStagePreview(
 }
 
 @Composable
+private fun AudioHostAvatarCell(
+    account: UserAccount,
+    voiceWaveId: String,
+    avatarSize: Dp,
+    ringSize: Dp,
+    animated: Boolean
+) {
+    MicWaveAvatarRing(
+        voiceWaveId = voiceWaveId,
+        isSpeaking = animated,
+        size = ringSize,
+        animated = animated
+    ) {
+        HirayaAvatar(
+            imageUrl = account.profilePicture,
+            displayName = account.displayName,
+            size = avatarSize,
+            showRing = false
+        )
+    }
+}
+
+@Composable
 private fun AudioSlotPreviewItem(
-    number: Int,
     micDecorId: String,
+    slotSize: Dp,
     onTap: () -> Unit
 ) {
-    Column(
-        modifier = Modifier.clickable(onClick = onTap),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+    Box(
+        modifier = Modifier
+            .size(slotSize)
+            .clip(CircleShape)
+            .clickable(onClick = onTap),
+        contentAlignment = Alignment.Center
     ) {
-        MicDecorSlotIcon(decorId = micDecorId, isLocked = false, size = 44.dp)
-        Text(
-            text = "Seat $number",
-            fontSize = 10.sp,
-            color = Color.White.copy(alpha = 0.72f)
-        )
+        MicDecorSlotIcon(decorId = micDecorId, isLocked = false, size = slotSize)
+    }
+}
+
+@Composable
+private fun AudioLayoutMiniSchematic(
+    layoutId: String,
+    partnerStyle: String,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val hostColor = Color(0xFF14D7E2)
+        val dotColor = Color.White.copy(alpha = 0.72f)
+        val bondColor = if (partnerStyle == "pink_heart") Color(0xFFF472B6) else Color.White.copy(alpha = 0.85f)
+        val rHost = (h * 0.12f).coerceAtLeast(4.dp.toPx())
+        val rSeat = (h * 0.085f).coerceAtLeast(2.8.dp.toPx())
+
+        when (layoutId) {
+            "audio_9_pyramid" -> {
+                val hostC = Offset(w * 0.38f, h * 0.22f)
+                val partnerC = Offset(w * 0.62f, h * 0.22f)
+                drawLine(bondColor, hostC, partnerC, strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(hostColor, rHost, hostC)
+                drawCircle(dotColor, rSeat, partnerC)
+                for (i in 0 until 5) {
+                    val x = w * (0.14f + i * 0.18f)
+                    drawCircle(dotColor, rSeat, Offset(x, h * 0.54f))
+                }
+                drawCircle(dotColor, rSeat, Offset(w * 0.40f, h * 0.82f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.60f, h * 0.82f))
+            }
+            "audio_9_circle" -> {
+                drawCircle(dotColor, rSeat, Offset(w * 0.34f, h * 0.20f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.66f, h * 0.20f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.14f, h * 0.50f))
+                val hostC = Offset(w * 0.39f, h * 0.50f)
+                val partnerC = Offset(w * 0.61f, h * 0.50f)
+                drawLine(bondColor, hostC, partnerC, strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
+                drawCircle(hostColor, rHost * 0.9f, hostC)
+                drawCircle(dotColor, rSeat, partnerC)
+                drawCircle(dotColor, rSeat, Offset(w * 0.86f, h * 0.50f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.28f, h * 0.82f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.50f, h * 0.82f))
+                drawCircle(dotColor, rSeat, Offset(w * 0.72f, h * 0.82f))
+            }
+            "audio_12_classic" -> {
+                drawCircle(hostColor, rHost * 1.05f, Offset(w * 0.50f, h * 0.22f))
+                for (i in 0 until 4) {
+                    drawCircle(dotColor, rSeat, Offset(w * (0.20f + i * 0.20f), h * 0.54f))
+                    drawCircle(dotColor, rSeat, Offset(w * (0.20f + i * 0.20f), h * 0.82f))
+                }
+            }
+            else -> {
+                drawCircle(hostColor, rHost * 0.92f, Offset(w * 0.14f, h * 0.34f))
+                for (i in 1 until 5) {
+                    drawCircle(dotColor, rSeat, Offset(w * (0.14f + i * 0.18f), h * 0.34f))
+                }
+                for (i in 0 until 4) {
+                    drawCircle(dotColor, rSeat, Offset(w * (0.14f + i * 0.18f), h * 0.68f))
+                }
+            }
+        }
     }
 }
 
@@ -2206,41 +2980,71 @@ private fun StudioBottomToolbarRow(
     ) {
         when (selectedType) {
             LiveRoomType.MULTI_GUEST, LiveRoomType.VIDEO -> {
-                StudioToolbarItem(Icons.Rounded.Group, "Seats") { onOpenSheet(StudioToolSheet.SEATS) }
-                StudioToolbarItem(Icons.Rounded.Image, "Theme") { onOpenSheet(StudioToolSheet.THEME) }
-                StudioToolbarItem(Icons.Rounded.AutoFixHigh, "Beauty", hasBeautyOrFilter) { onOpenSheet(StudioToolSheet.BEAUTY) }
-                StudioToolbarItem(Icons.Rounded.AutoAwesome, "Magic", hasMagic) { onOpenSheet(StudioToolSheet.MAGIC) }
-                StudioToolbarItem(Icons.Rounded.Settings, "Settings") { onOpenSheet(StudioToolSheet.SETTINGS) }
+                StudioCustomToolbarItem("Seats", { StudioSeatsArmchairIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SEATS)
+                }
+                StudioCustomToolbarItem("Theme", { StudioThemeShirtIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.THEME)
+                }
+                StudioCustomToolbarItem("Beauty", { StudioBeautyFaceIcon(modifier = Modifier.size(24.dp)) }, hasBeautyOrFilter) {
+                    onOpenSheet(StudioToolSheet.BEAUTY)
+                }
+                StudioCustomToolbarItem("Magic", { StudioMagicWandIcon(modifier = Modifier.size(24.dp)) }, hasMagic) {
+                    onOpenSheet(StudioToolSheet.MAGIC)
+                }
+                StudioCustomToolbarItem("Settings", { StudioSettingsGearIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SETTINGS)
+                }
             }
             LiveRoomType.STANDARD_LIVE, LiveRoomType.CAMERA -> {
                 StudioToolbarItem(Icons.Rounded.Cameraswitch, "Flip", onClick = onFlipCamera)
-                StudioToolbarItem(Icons.Rounded.AutoFixHigh, "Beauty", hasBeautyOrFilter) { onOpenSheet(StudioToolSheet.BEAUTY) }
-                StudioToolbarItem(Icons.Rounded.AutoAwesome, "Magic", hasMagic) { onOpenSheet(StudioToolSheet.MAGIC) }
+                StudioCustomToolbarItem("Beauty", { StudioBeautyFaceIcon(modifier = Modifier.size(24.dp)) }, hasBeautyOrFilter) {
+                    onOpenSheet(StudioToolSheet.BEAUTY)
+                }
+                StudioCustomToolbarItem("Magic", { StudioMagicWandIcon(modifier = Modifier.size(24.dp)) }, hasMagic) {
+                    onOpenSheet(StudioToolSheet.MAGIC)
+                }
                 StudioToolbarItem(Icons.Rounded.EmojiEvents, "Events") { onOpenSheet(StudioToolSheet.EVENTS) }
-                StudioToolbarItem(Icons.Rounded.Settings, "Settings") { onOpenSheet(StudioToolSheet.SETTINGS) }
+                StudioCustomToolbarItem("Settings", { StudioSettingsGearIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SETTINGS)
+                }
             }
             LiveRoomType.VOICE -> {
-                StudioToolbarItem(Icons.Rounded.Group, "Seats") { onOpenSheet(StudioToolSheet.SEATS) }
-                StudioToolbarItem(Icons.Rounded.Image, "Theme") { onOpenSheet(StudioToolSheet.THEME) }
-                StudioToolbarItem(Icons.Rounded.GraphicEq, "Mixer") { onOpenSheet(StudioToolSheet.MIXER) }
-                StudioToolbarItem(Icons.Rounded.EmojiEvents, "Events") { onOpenSheet(StudioToolSheet.EVENTS) }
-                StudioToolbarItem(Icons.Rounded.Settings, "Settings") { onOpenSheet(StudioToolSheet.SETTINGS) }
+                StudioCustomToolbarItem("Seats", { StudioSeatsArmchairIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SEATS)
+                }
+                StudioCustomToolbarItem("Theme", { StudioThemeShirtIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.THEME)
+                }
+                StudioCustomToolbarItem("Mixer", { StudioMixerSlidersIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.MIXER)
+                }
+                StudioCustomToolbarItem("Creator Center", { SoloLiveCreatorCenterIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.CREATOR_CENTER)
+                }
+                StudioCustomToolbarItem("Settings", { StudioSettingsGearIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SETTINGS)
+                }
             }
             LiveRoomType.GAME_LIVE -> {
                 StudioToolbarItem(Icons.Rounded.SportsEsports, "Games") { onOpenSheet(StudioToolSheet.GAMES) }
                 StudioToolbarItem(Icons.Rounded.EmojiEvents, "Events") { onOpenSheet(StudioToolSheet.EVENTS) }
-                StudioToolbarItem(Icons.Rounded.AutoFixHigh, "Beauty", hasBeautyOrFilter) { onOpenSheet(StudioToolSheet.BEAUTY) }
+                StudioCustomToolbarItem("Beauty", { StudioBeautyFaceIcon(modifier = Modifier.size(24.dp)) }, hasBeautyOrFilter) {
+                    onOpenSheet(StudioToolSheet.BEAUTY)
+                }
                 StudioToolbarItem(Icons.Rounded.Cameraswitch, "Flip", onClick = onFlipCamera)
-                StudioToolbarItem(Icons.Rounded.Settings, "Settings") { onOpenSheet(StudioToolSheet.SETTINGS) }
+                StudioCustomToolbarItem("Settings", { StudioSettingsGearIcon(modifier = Modifier.size(24.dp)) }) {
+                    onOpenSheet(StudioToolSheet.SETTINGS)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun StudioToolbarItem(
-    icon: ImageVector,
+private fun StudioCustomToolbarItem(
     label: String,
+    iconContent: @Composable () -> Unit,
     showDot: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -2250,15 +3054,10 @@ private fun StudioToolbarItem(
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Box {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color.White.copy(alpha = 0.92f),
-                modifier = Modifier.size(24.dp)
-            )
+            iconContent()
             if (showDot) {
                 Box(
                     modifier = Modifier
@@ -2273,8 +3072,726 @@ private fun StudioToolbarItem(
             text = label,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.9f),
+            color = Color.White.copy(alpha = 0.92f),
             maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun StudioToolbarItem(
+    icon: ImageVector,
+    label: String,
+    showDot: Boolean = false,
+    onClick: () -> Unit
+) {
+    StudioCustomToolbarItem(
+        label = label,
+        iconContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White.copy(alpha = 0.95f),
+                modifier = Modifier.size(24.dp)
+            )
+        },
+        showDot = showDot,
+        onClick = onClick
+    )
+}
+
+@Composable
+internal fun StudioSeatsArmchairIcon(
+    tint: Color = Color.White,
+    strokeDp: Dp = 1.8.dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = strokeDp.toPx()
+
+        val outline = Path().apply {
+            moveTo(w * 0.22f, h * 0.44f)
+            lineTo(w * 0.22f, h * 0.27f)
+            quadraticTo(w * 0.22f, h * 0.16f, w * 0.34f, h * 0.16f)
+            lineTo(w * 0.66f, h * 0.16f)
+            quadraticTo(w * 0.78f, h * 0.16f, w * 0.78f, h * 0.27f)
+            lineTo(w * 0.78f, h * 0.44f)
+            quadraticTo(w * 0.89f, h * 0.44f, w * 0.89f, h * 0.56f)
+            lineTo(w * 0.89f, h * 0.67f)
+            quadraticTo(w * 0.89f, h * 0.76f, w * 0.78f, h * 0.76f)
+            lineTo(w * 0.22f, h * 0.76f)
+            quadraticTo(w * 0.11f, h * 0.76f, w * 0.11f, h * 0.67f)
+            lineTo(w * 0.11f, h * 0.56f)
+            quadraticTo(w * 0.11f, h * 0.44f, w * 0.22f, h * 0.44f)
+            close()
+        }
+        drawPath(
+            path = outline,
+            color = tint,
+            style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+        // Seat cushion line
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.26f, h * 0.60f),
+            end = Offset(w * 0.74f, h * 0.60f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // Legs
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.24f, h * 0.76f),
+            end = Offset(w * 0.21f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.76f, h * 0.76f),
+            end = Offset(w * 0.79f, h * 0.88f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun StudioThemeShirtIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        val shirt = Path().apply {
+            moveTo(w * 0.36f, h * 0.16f)
+            quadraticTo(w * 0.50f, h * 0.28f, w * 0.64f, h * 0.16f)
+            lineTo(w * 0.90f, h * 0.28f)
+            lineTo(w * 0.82f, h * 0.50f)
+            lineTo(w * 0.72f, h * 0.46f)
+            lineTo(w * 0.72f, h * 0.85f)
+            lineTo(w * 0.28f, h * 0.85f)
+            lineTo(w * 0.28f, h * 0.46f)
+            lineTo(w * 0.18f, h * 0.50f)
+            lineTo(w * 0.10f, h * 0.28f)
+            close()
+        }
+        drawPath(
+            path = shirt,
+            color = tint,
+            style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun StudioBeautyFaceIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        // Stylized face oval
+        drawOval(
+            color = tint,
+            topLeft = Offset(w * 0.18f, h * 0.20f),
+            size = Size(w * 0.62f, h * 0.68f),
+            style = Stroke(width = stroke)
+        )
+        // Soft fringe/hair arc
+        val hair = Path().apply {
+            moveTo(w * 0.22f, h * 0.42f)
+            quadraticTo(w * 0.44f, h * 0.26f, w * 0.68f, h * 0.36f)
+        }
+        drawPath(
+            path = hair,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        // Sparkle star top-right
+        val sx = w * 0.80f
+        val sy = h * 0.22f
+        val r = w * 0.10f
+        drawLine(tint, Offset(sx - r, sy), Offset(sx + r, sy), strokeWidth = stroke * 0.85f, cap = StrokeCap.Round)
+        drawLine(tint, Offset(sx, sy - r), Offset(sx, sy + r), strokeWidth = stroke * 0.85f, cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun StudioMagicWandIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        // Wand shaft
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.18f, h * 0.84f),
+            end = Offset(w * 0.56f, h * 0.46f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // 4-point star at tip
+        val cx = w * 0.64f
+        val cy = h * 0.38f
+        val r = w * 0.22f
+        val rIn = w * 0.07f
+        val star = Path().apply {
+            moveTo(cx, cy - r)
+            lineTo(cx + rIn, cy - rIn)
+            lineTo(cx + r, cy)
+            lineTo(cx + rIn, cy + rIn)
+            lineTo(cx, cy + r)
+            lineTo(cx - rIn, cy + rIn)
+            lineTo(cx - r, cy)
+            lineTo(cx - rIn, cy - rIn)
+            close()
+        }
+        drawPath(
+            path = star,
+            color = tint,
+            style = Stroke(width = stroke * 0.9f, join = StrokeJoin.Round)
+        )
+        // Accent sparkle dots
+        drawCircle(tint, radius = 1.5.dp.toPx(), center = Offset(w * 0.28f, h * 0.24f))
+        drawCircle(tint, radius = 1.3.dp.toPx(), center = Offset(w * 0.82f, h * 0.64f))
+    }
+}
+
+@Composable
+private fun StudioMixerSlidersIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        val knobR = w * 0.085f
+        val cols = listOf(0.24f to 0.34f, 0.50f to 0.64f, 0.76f to 0.42f)
+        cols.forEach { (xFrac, knobFrac) ->
+            val x = w * xFrac
+            val ky = h * knobFrac
+            drawLine(
+                color = tint,
+                start = Offset(x, h * 0.16f),
+                end = Offset(x, (ky - knobR).coerceAtLeast(h * 0.16f)),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(x, (ky + knobR).coerceAtMost(h * 0.84f)),
+                end = Offset(x, h * 0.84f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawCircle(
+                color = tint,
+                radius = knobR,
+                center = Offset(x, ky),
+                style = Stroke(width = stroke)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StudioSettingsGearIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        val cx = w * 0.50f
+        val cy = h * 0.50f
+
+        // Center ring
+        drawCircle(
+            color = tint,
+            radius = w * 0.14f,
+            center = Offset(cx, cy),
+            style = Stroke(width = stroke)
+        )
+        // Outer gear body
+        drawCircle(
+            color = tint,
+            radius = w * 0.30f,
+            center = Offset(cx, cy),
+            style = Stroke(width = stroke)
+        )
+        // 8 crisp gear teeth
+        for (i in 0 until 8) {
+            val angle = i * (Math.PI / 4.0)
+            val cosA = kotlin.math.cos(angle).toFloat()
+            val sinA = kotlin.math.sin(angle).toFloat()
+            drawLine(
+                color = tint,
+                start = Offset(cx + cosA * (w * 0.30f), cy + sinA * (h * 0.30f)),
+                end = Offset(cx + cosA * (w * 0.42f), cy + sinA * (h * 0.42f)),
+                strokeWidth = stroke * 1.15f,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoloLiveBottomToolbar(
+    expanded: Boolean,
+    cameraOn: Boolean,
+    fillLightOn: Boolean,
+    hasBeautyOrFilter: Boolean,
+    hasMagic: Boolean,
+    onFlipCamera: () -> Unit,
+    onOpenBeauty: () -> Unit,
+    onOpenMagic: () -> Unit,
+    onOpenCreatorCenter: () -> Unit,
+    onToggleExpand: () -> Unit,
+    onToggleCamera: () -> Unit,
+    onCycleFillLight: () -> Unit,
+    onOpenRoomIntro: () -> Unit,
+    onShare: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Row 1: Flip | Beauty | Magic | Creator Center | Expand/Collapse
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top
+        ) {
+            SoloLiveToolbarCell(
+                label = "Flip",
+                onClick = onFlipCamera,
+                modifier = Modifier.weight(1f)
+            ) {
+                SoloLiveFlipIcon(modifier = Modifier.size(26.dp))
+            }
+            SoloLiveToolbarCell(
+                label = "Beauty",
+                showDot = hasBeautyOrFilter,
+                onClick = onOpenBeauty,
+                modifier = Modifier.weight(1f)
+            ) {
+                StudioBeautyFaceIcon(modifier = Modifier.size(26.dp))
+            }
+            SoloLiveToolbarCell(
+                label = "Magic",
+                showDot = hasMagic,
+                onClick = onOpenMagic,
+                modifier = Modifier.weight(1f)
+            ) {
+                StudioMagicWandIcon(modifier = Modifier.size(26.dp))
+            }
+            SoloLiveToolbarCell(
+                label = "Creator\nCenter",
+                onClick = onOpenCreatorCenter,
+                modifier = Modifier.weight(1f)
+            ) {
+                SoloLiveCreatorCenterIcon(modifier = Modifier.size(26.dp))
+            }
+            SoloLiveToolbarCell(
+                label = if (expanded) "Collapse" else "Expand",
+                onClick = onToggleExpand,
+                modifier = Modifier.weight(1f)
+            ) {
+                SoloLiveExpandCollapseIcon(expanded = expanded, modifier = Modifier.size(26.dp))
+            }
+        }
+
+        // Row 2 (Expandable): Camera | Fill Light | Room Intro | Share | Settings
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                SoloLiveToolbarCell(
+                    label = "Camera",
+                    showDot = cameraOn,
+                    onClick = onToggleCamera,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    SoloLiveCameraIcon(cameraOn = cameraOn, modifier = Modifier.size(26.dp))
+                }
+                SoloLiveToolbarCell(
+                    label = "Fill Light",
+                    showDot = fillLightOn,
+                    onClick = onCycleFillLight,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    SoloLiveFillLightIcon(fillLightOn = fillLightOn, modifier = Modifier.size(26.dp))
+                }
+                SoloLiveToolbarCell(
+                    label = "Room Intro",
+                    onClick = onOpenRoomIntro,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    SoloLiveRoomIntroIcon(modifier = Modifier.size(26.dp))
+                }
+                SoloLiveToolbarCell(
+                    label = "Share",
+                    onClick = onShare,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    SoloLiveShareIcon(modifier = Modifier.size(26.dp))
+                }
+                SoloLiveToolbarCell(
+                    label = "Settings",
+                    onClick = onOpenSettings,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StudioSettingsGearIcon(modifier = Modifier.size(26.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SoloLiveToolbarCell(
+    label: String,
+    showDot: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconContent: @Composable () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box {
+            iconContent()
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(HirayaLiveCtaCyan)
+                )
+            }
+        }
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.Normal,
+            color = Color.White.copy(alpha = 0.92f),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SoloLiveFlipIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        // Camera body frame
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.24f),
+            size = Size(w * 0.72f, h * 0.54f),
+            cornerRadius = CornerRadius(w * 0.12f, h * 0.12f),
+            style = Stroke(width = stroke, join = StrokeJoin.Round)
+        )
+        // Top shutter notch
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.36f, h * 0.24f),
+            end = Offset(w * 0.42f, h * 0.15f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.42f, h * 0.15f),
+            end = Offset(w * 0.58f, h * 0.15f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.58f, h * 0.15f),
+            end = Offset(w * 0.64f, h * 0.24f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        // Circular flip arrows inside
+        drawArc(
+            color = tint,
+            startAngle = 205f,
+            sweepAngle = 140f,
+            useCenter = false,
+            topLeft = Offset(w * 0.33f, h * 0.35f),
+            size = Size(w * 0.34f, h * 0.32f),
+            style = Stroke(width = stroke * 0.88f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = tint,
+            startAngle = 25f,
+            sweepAngle = 140f,
+            useCenter = false,
+            topLeft = Offset(w * 0.33f, h * 0.35f),
+            size = Size(w * 0.34f, h * 0.32f),
+            style = Stroke(width = stroke * 0.88f, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun SoloLiveCreatorCenterIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        // Monitor screen
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.18f),
+            size = Size(w * 0.72f, h * 0.52f),
+            cornerRadius = CornerRadius(w * 0.10f, h * 0.10f),
+            style = Stroke(width = stroke)
+        )
+        // Trend line inside monitor
+        val chart = Path().apply {
+            moveTo(w * 0.28f, h * 0.52f)
+            lineTo(w * 0.44f, h * 0.38f)
+            lineTo(w * 0.54f, h * 0.46f)
+            lineTo(w * 0.70f, h * 0.32f)
+        }
+        drawPath(
+            path = chart,
+            color = tint,
+            style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        // Stand
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.50f, h * 0.70f),
+            end = Offset(w * 0.50f, h * 0.83f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.83f),
+            end = Offset(w * 0.66f, h * 0.83f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun SoloLiveExpandCollapseIcon(
+    expanded: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.20f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
+            contentDescription = if (expanded) "Collapse" else "Expand",
+            tint = Color.White,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun SoloLiveCameraIcon(
+    cameraOn: Boolean,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(w * 0.14f, h * 0.28f),
+            size = Size(w * 0.72f, h * 0.48f),
+            cornerRadius = CornerRadius(w * 0.12f, h * 0.12f),
+            style = Stroke(width = stroke)
+        )
+        drawCircle(
+            color = tint,
+            radius = w * 0.12f,
+            center = Offset(w * 0.50f, h * 0.52f),
+            style = Stroke(width = stroke * 0.9f)
+        )
+        if (!cameraOn) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.20f, h * 0.20f),
+                end = Offset(w * 0.80f, h * 0.82f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoloLiveFillLightIcon(
+    fillLightOn: Boolean,
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+        val bulbColor = if (fillLightOn) HirayaGold else tint
+
+        // Bulb head
+        drawArc(
+            color = bulbColor,
+            startAngle = 140f,
+            sweepAngle = 260f,
+            useCenter = false,
+            topLeft = Offset(w * 0.26f, h * 0.18f),
+            size = Size(w * 0.48f, h * 0.48f),
+            style = Stroke(width = stroke, cap = StrokeCap.Round)
+        )
+        // Base lines
+        drawLine(
+            color = bulbColor,
+            start = Offset(w * 0.39f, h * 0.68f),
+            end = Offset(w * 0.61f, h * 0.68f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = bulbColor,
+            start = Offset(w * 0.42f, h * 0.79f),
+            end = Offset(w * 0.58f, h * 0.79f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        if (!fillLightOn) {
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.22f, h * 0.20f),
+                end = Offset(w * 0.78f, h * 0.82f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+@Composable
+private fun SoloLiveRoomIntroIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        // Pentagonal room badge outline
+        val house = Path().apply {
+            moveTo(w * 0.18f, h * 0.40f)
+            lineTo(w * 0.50f, h * 0.18f)
+            lineTo(w * 0.82f, h * 0.40f)
+            lineTo(w * 0.82f, h * 0.80f)
+            lineTo(w * 0.18f, h * 0.80f)
+            close()
+        }
+        drawPath(
+            path = house,
+            color = tint,
+            style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+        // Inner pencil/intro lines
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.50f),
+            end = Offset(w * 0.66f, h * 0.50f),
+            strokeWidth = stroke * 0.88f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.34f, h * 0.64f),
+            end = Offset(w * 0.56f, h * 0.64f),
+            strokeWidth = stroke * 0.88f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun SoloLiveShareIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val stroke = 1.8.dp.toPx()
+
+        val arrow = Path().apply {
+            moveTo(w * 0.18f, h * 0.76f)
+            quadraticTo(w * 0.24f, h * 0.42f, w * 0.56f, h * 0.42f)
+            lineTo(w * 0.56f, h * 0.24f)
+            lineTo(w * 0.86f, h * 0.50f)
+            lineTo(w * 0.56f, h * 0.76f)
+            lineTo(w * 0.56f, h * 0.58f)
+            quadraticTo(w * 0.34f, h * 0.58f, w * 0.18f, h * 0.76f)
+            close()
+        }
+        drawPath(
+            path = arrow,
+            color = tint,
+            style = Stroke(width = stroke, join = StrokeJoin.Round, cap = StrokeCap.Round)
         )
     }
 }

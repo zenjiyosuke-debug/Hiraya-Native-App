@@ -162,7 +162,9 @@ fun HirayaImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    fallbackDrawableRes: Int? = null
+    fallbackDrawableRes: Int? = null,
+    maxDecodePx: Int = 720,
+    crossfade: Boolean = true
 ) {
     val context = LocalContext.current
     val localRes = remember(urlOrKey) { HirayaDrawables.resolveLocalDrawable(urlOrKey) }
@@ -181,7 +183,9 @@ fun HirayaImage(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(decodedBytes)
-                    .crossfade(true)
+                    .size(maxDecodePx)
+                    .allowHardware(true)
+                    .apply { if (crossfade) crossfade(true) }
                     .build(),
                 contentDescription = contentDescription,
                 modifier = modifier,
@@ -192,7 +196,9 @@ fun HirayaImage(
             AsyncImage(
                 model = ImageRequest.Builder(context)
                     .data(urlOrKey)
-                    .crossfade(true)
+                    .size(maxDecodePx)
+                    .allowHardware(true)
+                    .apply { if (crossfade) crossfade(true) }
                     .build(),
                 contentDescription = contentDescription,
                 modifier = modifier,
@@ -261,6 +267,8 @@ fun HirayaAvatar(
                 HirayaImage(
                     urlOrKey = imageUrl,
                     contentDescription = "$displayName avatar",
+                    maxDecodePx = 192,
+                    crossfade = false,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

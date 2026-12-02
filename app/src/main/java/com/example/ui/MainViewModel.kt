@@ -28,6 +28,7 @@ import com.example.data.model.FollowRelation
 import com.example.data.model.GiftTransaction
 import com.example.data.model.GroupMessage
 import com.example.data.model.HirayaEvent
+import com.example.data.model.HostInitialLiveMedia
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -178,6 +179,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _minimizedRoomId = MutableStateFlow<String?>(null)
     val minimizedRoomId: StateFlow<String?> = _minimizedRoomId.asStateFlow()
+
+    private val _hostInitialMediaByRoom = MutableStateFlow<Map<String, HostInitialLiveMedia>>(emptyMap())
+    val hostInitialMediaByRoom: StateFlow<Map<String, HostInitialLiveMedia>> = _hostInitialMediaByRoom.asStateFlow()
 
     private val _selectedConversationId = MutableStateFlow<String?>(null)
     val selectedConversationId: StateFlow<String?> = _selectedConversationId.asStateFlow()
@@ -576,6 +580,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeActiveLiveRooms()
             }
         }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val members: StateFlow<List<MemberDirectoryProfile>> = readyAccountFlow
@@ -811,6 +816,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeRoom(id)
             }
         }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
@@ -821,6 +827,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeSeats(id)
             }
         }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeRoomViewers: StateFlow<List<LiveRoomViewer>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
@@ -831,6 +838,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeViewers(id)
             }
         }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeRoomMessages: StateFlow<List<LiveRoomMessage>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
@@ -841,6 +849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> liveRepo.observeRoomMessages(id)
             }
         }
+        .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val activeRoomSeatRequests: StateFlow<List<LiveSeatRequest>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
@@ -1488,8 +1497,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _milestoneCelebration.value = null
         inspectedRoomIdFlow.value = roomId
         if (isGuestAccount(acc)) return true
+        val prevSeat = if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
+            activeRoomSeats.value.firstOrNull { it.roomId == prevRoomId && it.uid == acc.uid }
+        } else null
         viewModelScope.launch {
             if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
+                if (prevSeat != null) {
+                    liveRepo.leaveSeat(prevRoomId, prevSeat.seatIndex)
+                }
                 liveRepo.leaveViewer(prevRoomId, acc.uid)
             }
             liveRepo.joinViewer(roomId, acc)
@@ -1513,6 +1528,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun handleObservedRoomEnded(roomId: String) {
+        if (roomId.isBlank()) return
+        val acc = currentAccount.value
+        val uid = acc?.uid
+        if (_activeRoomId.value == roomId || _minimizedRoomId.value == roomId) {
+            liveKitController.disconnect()
+        }
+        if (_minimizedRoomId.value == roomId) {
+            _minimizedRoomId.value = null
+        }
+        if (isGuestAccount(acc)) {
+            if (!uid.isNullOrBlank()) {
+                _guestSeatsByRoom.update { map ->
+                    val current = map[roomId].orEmpty().filterNot { it.uid == uid }
+                    map + (roomId to current)
+                }
+            }
+            return
+        }
+        if (!uid.isNullOrBlank()) {
+            val seat = activeRoomSeats.value.firstOrNull { it.roomId == roomId && it.uid == uid }
+            viewModelScope.launch {
+                if (seat != null) {
+                    liveRepo.leaveSeat(roomId, seat.seatIndex)
+                }
+                liveRepo.leaveViewer(roomId, uid)
+            }
+        }
+    }
+
     fun leaveActiveOrMinimizedRoom() {
         val roomId = _activeRoomId.value ?: _minimizedRoomId.value
         val acc = currentAccount.value
@@ -1530,8 +1575,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
+            val seat = activeRoomSeats.value.firstOrNull { it.uid == uid }
             viewModelScope.launch {
-                val seat = activeRoomSeats.value.firstOrNull { it.uid == uid }
                 if (seat != null) {
                     liveRepo.leaveSeat(roomId, seat.seatIndex)
                 }
@@ -1544,7 +1589,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         room: LiveRoom,
         canPublish: Boolean,
         cameraEnabled: Boolean,
-        micEnabled: Boolean
+        micEnabled: Boolean,
+        useFrontCamera: Boolean = true
     ) {
         val acc = currentAccount.value ?: return
         viewModelScope.launch {
@@ -1554,7 +1600,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 localUid = acc.uid,
                 canPublish = canPublish,
                 cameraEnabled = cameraEnabled,
-                micEnabled = micEnabled
+                micEnabled = micEnabled,
+                useFrontCamera = useFrontCamera
             )
         }
     }
@@ -1577,6 +1624,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         category: String,
         coverUri: Uri?,
         setupConfig: LiveRoomSetupConfig,
+        initialMedia: HostInitialLiveMedia = HostInitialLiveMedia(),
         onRoomCreated: (String) -> Unit
     ) {
         val acc = currentAccount.value ?: return
@@ -1623,6 +1671,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         updatedAt = now
                     )
                     _guestRooms.update { listOf(newRoom) + it }
+                    _hostInitialMediaByRoom.update { it + (roomId to initialMedia) }
                     _guestRoomMessagesByRoom.update { map ->
                         map + (roomId to listOf(
                             LiveRoomMessage(
@@ -1660,6 +1709,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     setupConfig = setupConfig,
                     knownFollowerUids = knownFollowerUids
                 ).onSuccess { roomId ->
+                    _hostInitialMediaByRoom.update { it + (roomId to initialMedia) }
                     enterRoom(roomId)
                     onRoomCreated(roomId)
                 }.onFailure { err ->
@@ -1915,6 +1965,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 .onFailure { showBanner(it.message ?: "Unable to change seat join mode.", isError = true) }
+        }
+    }
+
+    fun updateRoomSetupConfig(room: LiveRoom, setupConfig: LiveRoomSetupConfig) {
+        if (isDebugGuestActive) {
+            _guestRooms.update { rooms ->
+                rooms.map { r ->
+                    if (r.id == room.id) {
+                        val updatedCover = if (r.coverUrl.startsWith("drawable://")) {
+                            "drawable://${setupConfig.backgroundId}"
+                        } else {
+                            r.coverUrl
+                        }
+                        r.copy(setupConfig = setupConfig, coverUrl = updatedCover)
+                    } else r
+                }
+            }
+            return
+        }
+        viewModelScope.launch {
+            liveRepo.updateRoomSetupConfig(room, setupConfig)
+                .onFailure { showBanner(it.message ?: "Unable to update room theme.", isError = true) }
         }
     }
 

@@ -1,15 +1,29 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.util.Range
 import android.view.ViewGroup
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -46,20 +60,26 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -78,6 +98,38 @@ import com.example.ui.theme.HirayaRose
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun ClickBouncePresetBox(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val scale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            }
+            .clickable {
+                scope.launch {
+                    scale.snapTo(0.93f)
+                    scale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.55f,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
+                }
+                onClick()
+            },
+        content = content
+    )
+}
 
 data class BeautyFilterPreset(
     val id: String,
@@ -136,6 +188,31 @@ val LIVE_STAGE_STICKERS = listOf(
     LiveStickerChoice("rose", "moods", "🌹", "Pinoy Rose")
 )
 
+@OptIn(ExperimentalCamera2Interop::class)
+private fun resolvePreferredHighFpsRange(
+    context: Context,
+    useFrontCamera: Boolean
+): Range<Int>? = runCatching {
+    val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+    val targetFacing = if (useFrontCamera) {
+        CameraCharacteristics.LENS_FACING_FRONT
+    } else {
+        CameraCharacteristics.LENS_FACING_BACK
+    }
+    for (id in manager.cameraIdList) {
+        val chars = manager.getCameraCharacteristics(id)
+        if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
+        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
+        val best = ranges
+            .filter { it.upper >= 30 }
+            .maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { it.upper })
+            ?: ranges.maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
+        if (best != null) return best
+    }
+    null
+}.getOrNull()
+
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun LiveCameraPreviewSurface(
     useFrontCamera: Boolean,
@@ -151,7 +228,11 @@ fun LiveCameraPreviewSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
 
-    Box(modifier = modifier.background(Color(0xFF0E081D))) {
+    Box(
+        modifier = modifier
+            .clipToBounds()
+            .background(Color(0xFF0E081D))
+    ) {
         if (cameraEnabled && hasCameraPermission) {
             AndroidView(
                 factory = { ctx ->
@@ -160,21 +241,63 @@ fun LiveCameraPreviewSurface(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
+                        clipChildren = true
+                        clipToPadding = true
+                        clipToOutline = true
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        scaleX = if (useFrontCamera) -1f else 1f
                         previewViewRef = this
                     }
                 },
-                modifier = Modifier.fillMaxSize()
+                update = { view ->
+                    // Un-mirror front camera preview so orientation matches true non-mirrored video
+                    val targetScaleX = if (useFrontCamera) -1f else 1f
+                    if (view.scaleX != targetScaleX) {
+                        view.scaleX = targetScaleX
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
             )
 
             DisposableEffect(previewViewRef, useFrontCamera, cameraEnabled, hasCameraPermission) {
                 val view = previewViewRef
+                var boundPreview: Preview? = null
+                var cameraProvider: ProcessCameraProvider? = null
+                var disposed = false
                 if (view != null) {
                     val future = ProcessCameraProvider.getInstance(context)
                     future.addListener({
+                        if (disposed) return@addListener
                         val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
-                        val preview = Preview.Builder().build().also {
+                        cameraProvider = provider
+
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    android.util.Size(720, 1280),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                                )
+                            )
+                            .build()
+
+                        val previewBuilder = Preview.Builder()
+                            .setResolutionSelector(resolutionSelector)
+
+                        val fpsRange = resolvePreferredHighFpsRange(context, useFrontCamera)
+                        if (fpsRange != null) {
+                            runCatching {
+                                Camera2Interop.Extender(previewBuilder)
+                                    .setCaptureRequestOption(
+                                        CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                                        fpsRange
+                                    )
+                            }
+                        }
+
+                        val preview = previewBuilder.build().also {
                             it.surfaceProvider = view.surfaceProvider
                         }
                         val selector = if (useFrontCamera) {
@@ -182,14 +305,31 @@ fun LiveCameraPreviewSurface(
                         } else {
                             CameraSelector.DEFAULT_BACK_CAMERA
                         }
-                        runCatching {
-                            provider.unbindAll()
+                        val bound = runCatching {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview)
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                val fallbackPreview = Preview.Builder()
+                                    .setResolutionSelector(resolutionSelector)
+                                    .build().also { p -> p.surfaceProvider = view.surfaceProvider }
+                                provider.bindToLifecycle(lifecycleOwner, selector, fallbackPreview)
+                                boundPreview = fallbackPreview
+                                true
+                            }.getOrDefault(false)
+                        }
+                        if (bound && boundPreview == null) {
+                            boundPreview = preview
                         }
                     }, ContextCompat.getMainExecutor(context))
                 }
                 onDispose {
-                    runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
+                    disposed = true
+                    val previewToUnbind = boundPreview
+                    val provider = cameraProvider
+                    if (previewToUnbind != null && provider != null) {
+                        runCatching { provider.unbind(previewToUnbind) }
+                    }
                 }
             }
 
@@ -366,56 +506,432 @@ fun MicWaveAvatarRing(
     isSpeaking: Boolean,
     size: Dp,
     modifier: Modifier = Modifier,
+    animated: Boolean = isSpeaking,
     content: @Composable BoxScope.() -> Unit
 ) {
     val waveColor = when (voiceWaveId) {
         "gold_halo", "gold_crown_halo" -> HirayaGold
-        "aqua_ring" -> HirayaCyan
+        "aqua_ring", "sky_equalizer" -> HirayaCyan
         "pink_neon" -> HirayaMagenta
+        "ruby_velvet" -> Color(0xFFF43F5E)
+        "amber_flame" -> Color(0xFFF59E0B)
+        "sunset_crimson" -> Color(0xFFFB7185)
+        "cosmic_star" -> Color(0xFF60A5FA)
         "none" -> if (isSpeaking) HirayaEmerald else Color.White.copy(alpha = 0.45f)
         else -> HirayaVioletSoft
     }
+    val secondaryColor = when (voiceWaveId) {
+        "gold_halo", "gold_crown_halo" -> Color(0xFFFEF08A)
+        "aqua_ring", "sky_equalizer" -> HirayaLiveCtaCyan
+        "pink_neon" -> Color(0xFFF472B6)
+        "ruby_velvet" -> Color(0xFFFDA4AF)
+        "amber_flame" -> Color(0xFFFACC15)
+        "sunset_crimson" -> Color(0xFFF97316)
+        "cosmic_star" -> Color(0xFFC084FC)
+        "none" -> HirayaEmerald
+        else -> HirayaLiveCtaCyan
+    }
 
-    val pulse = if (isSpeaking || voiceWaveId != "none") {
-        val transition = rememberInfiniteTransition(label = "mic_wave")
-        val anim by transition.animateFloat(
-            initialValue = 1f,
-            targetValue = if (isSpeaking) 1.18f else 1.07f,
+    val shouldAnimate = animated && isSpeaking
+    val phaseA: Float
+    val pulseNorm: Float
+    if (shouldAnimate) {
+        val transition = rememberInfiniteTransition(label = "mic_spectrum")
+        val a by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(if (isSpeaking) 750 else 1500, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wave_cycle"
+        )
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
-            label = "wave_scale"
+            label = "wave_pulse"
         )
-        anim
+        phaseA = a
+        pulseNorm = p
     } else {
-        1f
+        phaseA = 0f
+        pulseNorm = 0.25f
     }
+
+    val barCount = if (size <= 36.dp) 16 else 24
+    val twoPi = (Math.PI * 2.0).toFloat()
 
     Box(
         modifier = modifier
             .size(size)
             .drawBehind {
-                if (isSpeaking || voiceWaveId != "none") {
-                    val baseR = this.size.minDimension / 2f
+                val center = Offset(this.size.width / 2f, this.size.height / 2f)
+                val baseR = this.size.minDimension / 2f
+                val innerR = baseR * 0.84f
+                val maxBarLen = (baseR * 0.34f).coerceAtLeast(3.dp.toPx())
+                val barStroke = if (size <= 36.dp) 1.4.dp.toPx() else 2.0.dp.toPx()
+
+                fun drawFourPointStar(cx: Float, cy: Float, starR: Float, starColor: Color) {
+                    val starPath = Path().apply {
+                        moveTo(cx, cy - starR)
+                        lineTo(cx + starR * 0.28f, cy - starR * 0.28f)
+                        lineTo(cx + starR, cy)
+                        lineTo(cx + starR * 0.28f, cy + starR * 0.28f)
+                        lineTo(cx, cy + starR)
+                        lineTo(cx - starR * 0.28f, cy + starR * 0.28f)
+                        lineTo(cx - starR, cy)
+                        lineTo(cx - starR * 0.28f, cy - starR * 0.28f)
+                        close()
+                    }
+                    drawPath(starPath, color = starColor)
+                }
+
+                if (shouldAnimate) {
+                    val radA = phaseA * twoPi
+                    val radB = ((phaseA * 2f) % 1f) * twoPi
+
+                    when (voiceWaveId) {
+                        "aqua_ring" -> {
+                            // Dual expanding aqua ripple rings + floating aqua bubble particles
+                            val r1 = phaseA
+                            val r2 = (phaseA + 0.5f) % 1f
+                            drawCircle(
+                                color = waveColor.copy(alpha = (1f - r1) * 0.72f),
+                                radius = innerR + maxBarLen * (0.2f + r1 * 1.15f),
+                                center = center,
+                                style = Stroke(width = 2.0.dp.toPx())
+                            )
+                            drawCircle(
+                                color = secondaryColor.copy(alpha = (1f - r2) * 0.65f),
+                                radius = innerR + maxBarLen * (0.2f + r2 * 1.15f),
+                                center = center,
+                                style = Stroke(width = 1.6.dp.toPx())
+                            )
+                            drawCircle(
+                                color = waveColor.copy(alpha = 0.50f + 0.30f * pulseNorm),
+                                radius = innerR,
+                                center = center,
+                                style = Stroke(width = 1.6.dp.toPx())
+                            )
+                            for (p in 0 until 8) {
+                                val life = (phaseA + p * 0.125f) % 1f
+                                val ang = (p * 0.785398f) + kotlin.math.sin((radA + p).toDouble()).toFloat() * 0.24f
+                                val dist = innerR + maxBarLen * (0.25f + life * 1.25f)
+                                val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
+                                val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
+                                val pAlpha = (1f - life).coerceIn(0f, 1f) * 0.90f
+                                val pR = (1.6f + (1f - life) * 1.6f).dp.toPx() * (if (size <= 36.dp) 0.72f else 1f)
+                                drawCircle(
+                                    color = if (p % 2 == 0) secondaryColor.copy(alpha = pAlpha) else Color.White.copy(alpha = pAlpha),
+                                    radius = pR,
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+
+                        "amber_flame", "sunset_crimson" -> {
+                            // Fiery radial bars + rising flame ember particles
+                            drawCircle(
+                                color = waveColor.copy(alpha = 0.40f + 0.35f * pulseNorm),
+                                radius = innerR,
+                                center = center,
+                                style = Stroke(width = 1.8.dp.toPx())
+                            )
+                            for (i in 0 until barCount) {
+                                val theta = (i.toFloat() / barCount) * twoPi
+                                val w1 = kotlin.math.sin((theta * 4f + radA).toDouble()).toFloat()
+                                val w2 = kotlin.math.cos((theta * 7f - radB).toDouble()).toFloat()
+                                val amp = ((w1 * 0.55f + w2 * 0.45f) + 1f) * 0.5f
+                                val len = maxBarLen * (0.22f + 0.85f * amp)
+                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
+                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
+                                drawLine(
+                                    color = if (i % 2 == 0) waveColor.copy(alpha = 0.75f + 0.25f * amp) else secondaryColor.copy(alpha = 0.82f),
+                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
+                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
+                                    strokeWidth = barStroke,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            for (p in 0 until 8) {
+                                val life = (phaseA + p * 0.125f) % 1f
+                                val spreadAngle = -1.5708f + ((p - 3.5f) * 0.48f)
+                                val driftX = kotlin.math.sin((radA * 2f + p).toDouble()).toFloat() * maxBarLen * 0.32f
+                                val px = center.x + kotlin.math.cos(spreadAngle.toDouble()).toFloat() * (innerR * 0.85f) + driftX
+                                val py = center.y + kotlin.math.sin(spreadAngle.toDouble()).toFloat() * (innerR * 0.75f) - life * maxBarLen * 1.65f
+                                val pAlpha = (1f - life).coerceIn(0f, 1f)
+                                val pR = (2.1f * (1f - life * 0.45f)).dp.toPx() * (if (size <= 36.dp) 0.75f else 1f)
+                                drawCircle(
+                                    color = if (p % 2 == 0) secondaryColor.copy(alpha = pAlpha) else waveColor.copy(alpha = pAlpha),
+                                    radius = pR,
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+
+                        "cosmic_star", "gold_halo", "gold_crown_halo" -> {
+                            // Orbiting arcs + twinkling 4-point star particles
+                            val sweepDeg = 135f
+                            val startDeg = phaseA * 360f
+                            drawCircle(
+                                color = waveColor.copy(alpha = 0.25f + 0.30f * pulseNorm),
+                                radius = innerR,
+                                center = center,
+                                style = Stroke(width = 1.6.dp.toPx())
+                            )
+                            drawArc(
+                                color = waveColor.copy(alpha = 0.88f),
+                                startAngle = startDeg,
+                                sweepAngle = sweepDeg,
+                                useCenter = false,
+                                topLeft = Offset(center.x - innerR * 1.08f, center.y - innerR * 1.08f),
+                                size = Size(innerR * 2.16f, innerR * 2.16f),
+                                style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            drawArc(
+                                color = secondaryColor.copy(alpha = 0.78f),
+                                startAngle = startDeg + 180f,
+                                sweepAngle = sweepDeg * 0.75f,
+                                useCenter = false,
+                                topLeft = Offset(center.x - innerR * 1.18f, center.y - innerR * 1.18f),
+                                size = Size(innerR * 2.36f, innerR * 2.36f),
+                                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                            val halfBars = barCount / 2
+                            for (i in 0 until halfBars) {
+                                val theta = (i.toFloat() / halfBars) * twoPi + radA * 0.4f
+                                val amp = (kotlin.math.sin((theta * 3f + radB).toDouble()).toFloat() + 1f) * 0.5f
+                                val len = maxBarLen * (0.20f + 0.65f * amp)
+                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
+                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
+                                drawLine(
+                                    color = waveColor.copy(alpha = 0.55f + 0.40f * amp),
+                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
+                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
+                                    strokeWidth = barStroke * 0.9f,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            for (p in 0 until 7) {
+                                val orbitAngle = (p.toFloat() / 7f) * twoPi + radA * (if (p % 2 == 0) 1f else -0.6f)
+                                val twinkle = ((kotlin.math.sin((radB + p * 1.3f).toDouble()).toFloat() + 1f) * 0.5f)
+                                val orbitR = innerR + maxBarLen * (0.55f + 0.55f * ((p % 3) / 2f))
+                                val px = center.x + kotlin.math.cos(orbitAngle.toDouble()).toFloat() * orbitR
+                                val py = center.y + kotlin.math.sin(orbitAngle.toDouble()).toFloat() * orbitR
+                                val starR = (2.4f + twinkle * 2.2f).dp.toPx() * (if (size <= 36.dp) 0.68f else 1f)
+                                drawFourPointStar(
+                                    cx = px,
+                                    cy = py,
+                                    starR = starR,
+                                    starColor = if (p % 2 == 0) Color.White.copy(alpha = 0.45f + 0.55f * twinkle)
+                                    else secondaryColor.copy(alpha = 0.45f + 0.55f * twinkle)
+                                )
+                            }
+                        }
+
+                        "pink_neon", "ruby_velvet" -> {
+                            // Neon pulse rings + outward floating sparkle/heart glints
+                            val ringExpand = phaseA
+                            drawCircle(
+                                color = waveColor.copy(alpha = (1f - ringExpand) * 0.72f),
+                                radius = innerR + maxBarLen * (0.15f + ringExpand * 1.1f),
+                                center = center,
+                                style = Stroke(width = 2.0.dp.toPx())
+                            )
+                            drawCircle(
+                                color = secondaryColor.copy(alpha = 0.48f + 0.40f * pulseNorm),
+                                radius = innerR,
+                                center = center,
+                                style = Stroke(width = 1.8.dp.toPx())
+                            )
+                            for (i in 0 until barCount) {
+                                val theta = (i.toFloat() / barCount) * twoPi
+                                val w1 = kotlin.math.sin((theta * 3f - radA).toDouble()).toFloat()
+                                val w2 = kotlin.math.cos((theta * 5f + radB).toDouble()).toFloat()
+                                val amp = ((w1 * 0.5f + w2 * 0.5f) + 1f) * 0.5f
+                                val len = maxBarLen * (0.18f + 0.72f * amp)
+                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
+                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
+                                drawLine(
+                                    color = if (i % 2 == 0) waveColor.copy(alpha = 0.78f) else secondaryColor.copy(alpha = 0.85f),
+                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
+                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
+                                    strokeWidth = barStroke,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            for (p in 0 until 6) {
+                                val life = (phaseA + p * 0.166f) % 1f
+                                val ang = (p.toFloat() / 6f) * twoPi + 0.35f
+                                val dist = innerR + maxBarLen * (0.35f + life * 1.15f)
+                                val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
+                                val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
+                                val pAlpha = (1f - life).coerceIn(0f, 1f)
+                                val dotR = (2.1f * (1f - life * 0.35f)).dp.toPx() * (if (size <= 36.dp) 0.70f else 1f)
+                                drawCircle(
+                                    color = secondaryColor.copy(alpha = pAlpha),
+                                    radius = dotR,
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+
+                        else -> {
+                            // sky_equalizer, violet_pulse, default: reactive spectrum equalizer + orbiting motes
+                            drawCircle(
+                                color = waveColor.copy(alpha = 0.32f + pulseNorm * 0.35f),
+                                radius = innerR,
+                                center = center,
+                                style = Stroke(width = 1.5.dp.toPx())
+                            )
+                            drawCircle(
+                                color = secondaryColor.copy(alpha = 0.18f * pulseNorm),
+                                radius = innerR + maxBarLen * 0.78f,
+                                center = center,
+                                style = Stroke(width = 2.4.dp.toPx())
+                            )
+                            for (i in 0 until barCount) {
+                                val theta = (i.toFloat() / barCount) * twoPi
+                                val w1 = kotlin.math.sin((theta * 3f + radA).toDouble()).toFloat()
+                                val w2 = kotlin.math.cos((theta * 6f - radB).toDouble()).toFloat()
+                                val w3 = kotlin.math.sin((theta * 2f - radA * 1.5f).toDouble()).toFloat()
+                                val normAmp = ((w1 * 0.45f + w2 * 0.35f + w3 * 0.20f) + 1f) * 0.5f
+                                val barLen = maxBarLen * (0.20f + 0.82f * normAmp.coerceIn(0f, 1f))
+                                val cosT = kotlin.math.cos(theta.toDouble()).toFloat()
+                                val sinT = kotlin.math.sin(theta.toDouble()).toFloat()
+                                val startPt = Offset(center.x + cosT * innerR, center.y + sinT * innerR)
+                                val endPt = Offset(
+                                    center.x + cosT * (innerR + barLen),
+                                    center.y + sinT * (innerR + barLen)
+                                )
+                                val barColor = if (i % 2 == 0) {
+                                    waveColor.copy(alpha = 0.68f + 0.32f * normAmp)
+                                } else {
+                                    secondaryColor.copy(alpha = 0.62f + 0.38f * normAmp)
+                                }
+                                drawLine(
+                                    color = barColor,
+                                    start = startPt,
+                                    end = endPt,
+                                    strokeWidth = barStroke,
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                            if (voiceWaveId == "violet_pulse" || voiceWaveId == "sky_equalizer") {
+                                for (p in 0 until 6) {
+                                    val ang = (p.toFloat() / 6f) * twoPi + radA
+                                    val dist = innerR + maxBarLen * (0.75f + 0.35f * pulseNorm)
+                                    val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
+                                    val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
+                                    drawCircle(
+                                        color = secondaryColor.copy(alpha = 0.55f + 0.40f * pulseNorm),
+                                        radius = (1.6f).dp.toPx() * (if (size <= 36.dp) 0.72f else 1f),
+                                        center = Offset(px, py)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else if (voiceWaveId != "none") {
+                    // Clean zero-cost static ring & accent particles when idle / unselected preset
                     drawCircle(
-                        color = waveColor.copy(alpha = if (isSpeaking) 0.48f else 0.25f),
-                        radius = baseR * pulse,
-                        style = Stroke(width = if (isSpeaking) 2.5.dp.toPx() else 1.5.dp.toPx())
+                        color = waveColor.copy(alpha = if (isSpeaking) 0.65f else 0.38f),
+                        radius = innerR * 1.03f,
+                        center = center,
+                        style = Stroke(width = 1.5.dp.toPx())
                     )
-                    if (isSpeaking) {
-                        drawCircle(
-                            color = waveColor.copy(alpha = 0.2f),
-                            radius = baseR * (pulse + 0.09f),
-                            style = Stroke(width = 1.5.dp.toPx())
-                        )
+                    if (!animated && size >= 34.dp) {
+                        val accentSpots = 4
+                        val spotR = innerR + maxBarLen * 0.45f
+                        for (p in 0 until accentSpots) {
+                            val ang = (p.toFloat() / accentSpots) * twoPi + 0.4f
+                            val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * spotR
+                            val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * spotR
+                            if (voiceWaveId in setOf("cosmic_star", "gold_halo", "gold_crown_halo")) {
+                                drawFourPointStar(px, py, 2.2.dp.toPx(), secondaryColor.copy(alpha = 0.75f))
+                            } else {
+                                drawCircle(
+                                    color = secondaryColor.copy(alpha = 0.70f),
+                                    radius = 1.6.dp.toPx(),
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            .clip(CircleShape),
+            },
         contentAlignment = Alignment.Center,
         content = content
     )
+}
+
+@Composable
+fun PartnerHeartbeatConnector(
+    style: String,
+    modifier: Modifier = Modifier
+) {
+    if (style != "pink_heart" && style != "white_ecg") {
+        Spacer(modifier = modifier.size(width = 18.dp, height = 16.dp))
+        return
+    }
+    val lineColor = if (style == "pink_heart") Color(0xFFF472B6) else Color.White.copy(alpha = 0.90f)
+    Box(
+        modifier = modifier.size(width = 36.dp, height = 22.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cy = h * 0.50f
+            val stroke = 1.5.dp.toPx()
+
+            // Soft glowing backdrop line
+            drawLine(
+                color = lineColor.copy(alpha = 0.28f),
+                start = Offset(0f, cy),
+                end = Offset(w, cy),
+                strokeWidth = stroke * 2.2f,
+                cap = StrokeCap.Round
+            )
+
+            if (style == "white_ecg") {
+                val ecg = Path().apply {
+                    moveTo(w * 0.04f, cy)
+                    lineTo(w * 0.28f, cy)
+                    lineTo(w * 0.38f, h * 0.16f)
+                    lineTo(w * 0.50f, h * 0.84f)
+                    lineTo(w * 0.62f, h * 0.26f)
+                    lineTo(w * 0.72f, cy)
+                    lineTo(w * 0.96f, cy)
+                }
+                drawPath(
+                    path = ecg,
+                    color = lineColor,
+                    style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            } else {
+                drawLine(
+                    color = lineColor.copy(alpha = 0.85f),
+                    start = Offset(w * 0.04f, cy),
+                    end = Offset(w * 0.96f, cy),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        if (style == "pink_heart") {
+            Icon(
+                imageVector = Icons.Rounded.Favorite,
+                contentDescription = "Partner seat bond",
+                tint = Color(0xFFFF4D8D),
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
 }
 
 @Composable
@@ -517,6 +1033,301 @@ fun BeansMiniIcon(
 }
 
 @Composable
+fun HeartPlusSeatIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    ) {
+        val w = size.width
+        val h = size.height
+        val heartPath = Path().apply {
+            moveTo(w * 0.50f, h * 0.87f)
+            cubicTo(w * 0.22f, h * 0.69f, w * 0.06f, h * 0.49f, w * 0.08f, h * 0.30f)
+            cubicTo(w * 0.09f, h * 0.14f, w * 0.24f, h * 0.07f, w * 0.38f, h * 0.12f)
+            cubicTo(w * 0.44f, h * 0.14f, w * 0.48f, h * 0.19f, w * 0.50f, h * 0.24f)
+            cubicTo(w * 0.52f, h * 0.19f, w * 0.56f, h * 0.14f, w * 0.62f, h * 0.12f)
+            cubicTo(w * 0.76f, h * 0.07f, w * 0.91f, h * 0.14f, w * 0.92f, h * 0.30f)
+            cubicTo(w * 0.94f, h * 0.49f, w * 0.78f, h * 0.69f, w * 0.50f, h * 0.87f)
+            close()
+        }
+        // Soft frosted body
+        drawPath(
+            path = heartPath,
+            brush = Brush.verticalGradient(
+                listOf(
+                    tint.copy(alpha = 0.36f),
+                    tint.copy(alpha = 0.22f)
+                )
+            )
+        )
+        // Subtle crisp rim
+        drawPath(
+            path = heartPath,
+            color = tint.copy(alpha = 0.22f),
+            style = Stroke(width = (w * 0.03f).coerceAtLeast(1.dp.toPx()), join = StrokeJoin.Round)
+        )
+        // Cutout "+" in the center
+        val plusStroke = (w * 0.075f).coerceAtLeast(1.6.dp.toPx())
+        val cy = h * 0.46f
+        val arm = w * 0.16f
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(w * 0.50f - arm, cy),
+            end = Offset(w * 0.50f + arm, cy),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(w * 0.50f, cy - arm),
+            end = Offset(w * 0.50f, cy + arm),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        // Faint translucent "+" shimmer so it stays readable over bright themes too
+        drawLine(
+            color = tint.copy(alpha = 0.32f),
+            start = Offset(w * 0.50f - arm, cy),
+            end = Offset(w * 0.50f + arm, cy),
+            strokeWidth = plusStroke * 0.72f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.32f),
+            start = Offset(w * 0.50f, cy - arm),
+            end = Offset(w * 0.50f, cy + arm),
+            strokeWidth = plusStroke * 0.72f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun FilledSofaPlusSeatIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    ) {
+        val w = size.width
+        val h = size.height
+        val fillColor = tint.copy(alpha = 0.30f)
+
+        // Backrest silhouette
+        drawRoundRect(
+            color = fillColor,
+            topLeft = Offset(w * 0.18f, h * 0.15f),
+            size = Size(w * 0.64f, h * 0.44f),
+            cornerRadius = CornerRadius(w * 0.16f, h * 0.16f)
+        )
+        // Seat & armrests silhouette
+        drawRoundRect(
+            color = fillColor,
+            topLeft = Offset(w * 0.08f, h * 0.38f),
+            size = Size(w * 0.84f, h * 0.38f),
+            cornerRadius = CornerRadius(w * 0.16f, h * 0.16f)
+        )
+        // Short tapered sofa feet
+        val footStroke = (w * 0.09f).coerceAtLeast(1.8.dp.toPx())
+        drawLine(
+            color = fillColor,
+            start = Offset(w * 0.22f, h * 0.74f),
+            end = Offset(w * 0.20f, h * 0.86f),
+            strokeWidth = footStroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = fillColor,
+            start = Offset(w * 0.78f, h * 0.74f),
+            end = Offset(w * 0.80f, h * 0.86f),
+            strokeWidth = footStroke,
+            cap = StrokeCap.Round
+        )
+
+        // Cutout "+" in the center
+        val plusStroke = (w * 0.075f).coerceAtLeast(1.6.dp.toPx())
+        val cy = h * 0.45f
+        val arm = w * 0.145f
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(w * 0.50f - arm, cy),
+            end = Offset(w * 0.50f + arm, cy),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(w * 0.50f, cy - arm),
+            end = Offset(w * 0.50f, cy + arm),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.36f),
+            start = Offset(w * 0.50f - arm, cy),
+            end = Offset(w * 0.50f + arm, cy),
+            strokeWidth = plusStroke * 0.72f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.36f),
+            start = Offset(w * 0.50f, cy - arm),
+            end = Offset(w * 0.50f, cy + arm),
+            strokeWidth = plusStroke * 0.72f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun CirclePlusSeatIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    ) {
+        val w = size.width
+        val h = size.height
+        val radius = minOf(w, h) * 0.41f
+        val center = Offset(w * 0.5f, h * 0.5f)
+        drawCircle(
+            brush = Brush.verticalGradient(
+                listOf(tint.copy(alpha = 0.30f), tint.copy(alpha = 0.18f))
+            ),
+            radius = radius,
+            center = center
+        )
+        drawCircle(
+            color = tint.copy(alpha = 0.55f),
+            radius = radius,
+            center = center,
+            style = Stroke(width = (w * 0.052f).coerceAtLeast(1.3.dp.toPx()))
+        )
+        val plusStroke = (w * 0.072f).coerceAtLeast(1.6.dp.toPx())
+        val arm = w * 0.16f
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(center.x - arm, center.y),
+            end = Offset(center.x + arm, center.y),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = Color.Transparent,
+            start = Offset(center.x, center.y - arm),
+            end = Offset(center.x, center.y + arm),
+            strokeWidth = plusStroke,
+            cap = StrokeCap.Round,
+            blendMode = BlendMode.Clear
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.68f),
+            start = Offset(center.x - arm, center.y),
+            end = Offset(center.x + arm, center.y),
+            strokeWidth = plusStroke * 0.75f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint.copy(alpha = 0.68f),
+            start = Offset(center.x, center.y - arm),
+            end = Offset(center.x, center.y + arm),
+            strokeWidth = plusStroke * 0.75f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+fun OutlinedSofaPlusSeatIcon(
+    tint: Color = Color.White,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeWidth = (w * 0.068f).coerceAtLeast(1.3.dp.toPx())
+        val lineColor = tint.copy(alpha = 0.62f)
+
+        // Outer armchair outline path
+        val sofaPath = Path().apply {
+            // Top arch of backrest
+            moveTo(w * 0.20f, h * 0.40f)
+            lineTo(w * 0.20f, h * 0.28f)
+            quadraticTo(w * 0.20f, h * 0.16f, w * 0.34f, h * 0.16f)
+            lineTo(w * 0.66f, h * 0.16f)
+            quadraticTo(w * 0.80f, h * 0.16f, w * 0.80f, h * 0.28f)
+            lineTo(w * 0.80f, h * 0.40f)
+            // Right armrest
+            quadraticTo(w * 0.90f, h * 0.40f, w * 0.90f, h * 0.52f)
+            lineTo(w * 0.90f, h * 0.66f)
+            quadraticTo(w * 0.90f, h * 0.76f, w * 0.78f, h * 0.76f)
+            lineTo(w * 0.22f, h * 0.76f)
+            // Left armrest
+            quadraticTo(w * 0.10f, h * 0.76f, w * 0.10f, h * 0.66f)
+            lineTo(w * 0.10f, h * 0.52f)
+            quadraticTo(w * 0.10f, h * 0.40f, w * 0.20f, h * 0.40f)
+            close()
+        }
+        drawPath(
+            path = sofaPath,
+            color = tint.copy(alpha = 0.08f)
+        )
+        drawPath(
+            path = sofaPath,
+            color = lineColor,
+            style = Stroke(width = strokeWidth, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        )
+        // Feet
+        drawLine(
+            color = lineColor,
+            start = Offset(w * 0.24f, h * 0.76f),
+            end = Offset(w * 0.22f, h * 0.86f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = lineColor,
+            start = Offset(w * 0.76f, h * 0.76f),
+            end = Offset(w * 0.78f, h * 0.86f),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+        // Centered "+"
+        val cy = h * 0.46f
+        val arm = w * 0.13f
+        drawLine(
+            color = lineColor,
+            start = Offset(w * 0.50f - arm, cy),
+            end = Offset(w * 0.50f + arm, cy),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = lineColor,
+            start = Offset(w * 0.50f, cy - arm),
+            end = Offset(w * 0.50f, cy + arm),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
 fun MicDecorSlotIcon(
     decorId: String,
     isLocked: Boolean,
@@ -526,30 +1337,47 @@ fun MicDecorSlotIcon(
         modifier = Modifier.size(size),
         contentAlignment = Alignment.Center
     ) {
-        if (!isLocked && decorId == "sofa") {
-            SofaSeatIcon(
-                tint = HirayaVioletSoft,
-                modifier = Modifier.size(size * 0.76f)
-            )
-        } else {
-            val icon = when {
-                isLocked -> Icons.Rounded.Lock
-                decorId == "heart" -> Icons.Rounded.Favorite
-                decorId == "crown" -> Icons.Rounded.WorkspacePremium
-                else -> Icons.Rounded.Add
+        when {
+            isLocked -> {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = "Locked seat",
+                    tint = Color(0xFFFDA4AF),
+                    modifier = Modifier.size(size * 0.62f)
+                )
             }
-            val tint = when {
-                isLocked -> Color(0xFFFDA4AF)
-                decorId == "heart" -> Color(0xFFF472B6)
-                decorId == "crown" -> HirayaGold
-                else -> Color.White.copy(alpha = 0.92f)
+            decorId == "heart" -> {
+                HeartPlusSeatIcon(
+                    tint = Color.White,
+                    modifier = Modifier.size(size)
+                )
             }
-            Icon(
-                imageVector = icon,
-                contentDescription = if (isLocked) "Locked seat" else "Open seat",
-                tint = tint,
-                modifier = Modifier.size(size * 0.72f)
-            )
+            decorId == "sofa" -> {
+                FilledSofaPlusSeatIcon(
+                    tint = Color.White,
+                    modifier = Modifier.size(size)
+                )
+            }
+            decorId == "crown" -> {
+                Icon(
+                    imageVector = Icons.Rounded.WorkspacePremium,
+                    contentDescription = "Open seat",
+                    tint = HirayaGold,
+                    modifier = Modifier.size(size * 0.72f)
+                )
+            }
+            decorId == "plus" || decorId == "circle" -> {
+                CirclePlusSeatIcon(
+                    tint = Color.White,
+                    modifier = Modifier.size(size)
+                )
+            }
+            else -> {
+                CirclePlusSeatIcon(
+                    tint = Color.White,
+                    modifier = Modifier.size(size)
+                )
+            }
         }
     }
 }

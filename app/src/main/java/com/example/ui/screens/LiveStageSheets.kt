@@ -112,11 +112,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
 import com.example.core.TimeUtils
+import com.example.data.catalog.HirayaCatalogs
 import com.example.data.domain.RoomDailyTaskEngine
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveRoomSetupConfig
 import com.example.data.model.LiveRoomViewer
 import com.example.data.model.LiveSeatRequest
 import com.example.data.model.MysteryPackRevealResult
@@ -699,6 +701,8 @@ internal fun LiveStickersBottomSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RoomStageCustomizeSheet(
+    isHost: Boolean = false,
+    room: LiveRoom? = null,
     isVoiceOnly: Boolean,
     filterId: String,
     fillLightMode: String,
@@ -706,17 +710,207 @@ internal fun RoomStageCustomizeSheet(
     onSelectFilter: (String) -> Unit,
     onSelectFillLight: (String) -> Unit,
     onSelectEffect: (String) -> Unit,
+    onUpdateRoomSetup: (LiveRoom, LiveRoomSetupConfig) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
+    val activeSetup = room?.setupConfig ?: LiveRoomSetupConfig()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaSurface) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Stage Filter & Magic Effects", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text("Stage Customize & Effects", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+
+            if (isHost && room != null && room.maxSeats > 0) {
+                Text("Room Theme (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaGold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HirayaCatalogs.LIVE_THEMES.forEach { preset ->
+                        val active = activeSetup.baseThemeId == preset.id
+                        ClickBouncePresetBox(
+                            onClick = {
+                                val updated = activeSetup.copy(
+                                    backgroundId = preset.drawableKey,
+                                    micDecorId = preset.defaultMicDecorId,
+                                    audioLayout = if (isVoiceOnly) preset.defaultAudioLayout else activeSetup.audioLayout,
+                                    voiceWaveId = preset.defaultVoiceWaveId
+                                ).withThemeAndPartner(preset.id, preset.defaultPartnerSeatStyle)
+                                onUpdateRoomSetup(room, updated)
+                            }
+                        ) {
+                            Surface(
+                                color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    MicDecorSlotIcon(decorId = preset.defaultMicDecorId, isLocked = false, size = 18.dp)
+                                    Text(preset.name, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isVoiceOnly) {
+                    Text("Stage Layout (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HirayaCatalogs.VOICE_LAYOUTS.forEach { (layoutId, label) ->
+                            val active = activeSetup.audioLayout == layoutId
+                            ClickBouncePresetBox(
+                                onClick = {
+                                    onUpdateRoomSetup(room, activeSetup.copy(audioLayout = layoutId))
+                                }
+                            ) {
+                                Surface(
+                                    color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text("Partner Seat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(
+                            "none" to "Off",
+                            "pink_heart" to "Pink Heartbeat",
+                            "white_ecg" to "White ECG"
+                        ).forEach { (styleId, label) ->
+                            val active = activeSetup.partnerSeatStyle == styleId
+                            ClickBouncePresetBox(
+                                onClick = {
+                                    val targetLayout = if (styleId != "none" &&
+                                        activeSetup.audioLayout != "audio_9_pyramid" &&
+                                        activeSetup.audioLayout != "audio_9_circle"
+                                    ) {
+                                        "audio_9_pyramid"
+                                    } else {
+                                        activeSetup.audioLayout
+                                    }
+                                    onUpdateRoomSetup(
+                                        room,
+                                        activeSetup.copy(audioLayout = targetLayout).withThemeAndPartner(newPartnerStyle = styleId)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    color = if (active) HirayaViolet.copy(alpha = 0.30f) else HirayaInnerPanel,
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        PartnerHeartbeatConnector(
+                                            style = styleId,
+                                            modifier = Modifier.width(30.dp).height(16.dp)
+                                        )
+                                        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("Mic Decor (Circle+, Sofa+, Heart+)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    HirayaCatalogs.MIC_DECORS.forEach { (id, label) ->
+                        val active = activeSetup.micDecorId == id
+                        ClickBouncePresetBox(
+                            onClick = {
+                                onUpdateRoomSetup(room, activeSetup.copy(micDecorId = id))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                color = if (active) HirayaViolet.copy(alpha = 0.30f) else HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    MicDecorSlotIcon(decorId = id, isLocked = false, size = 28.dp)
+                                    Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("Voice Waves", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HirayaCatalogs.VOICE_WAVES.forEach { (id, label) ->
+                        val active = activeSetup.voiceWaveId == id
+                        ClickBouncePresetBox(
+                            onClick = {
+                                onUpdateRoomSetup(room, activeSetup.copy(voiceWaveId = id))
+                            }
+                        ) {
+                            Surface(
+                                color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    MicWaveAvatarRing(
+                                        voiceWaveId = id,
+                                        isSpeaking = active,
+                                        size = 34.dp,
+                                        animated = active
+                                    ) {
+                                        HirayaAvatar(
+                                            imageUrl = room.hostAvatar,
+                                            displayName = room.hostName,
+                                            size = 26.dp,
+                                            showRing = false
+                                        )
+                                    }
+                                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!isVoiceOnly) {
                 Text("Color Filter", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
@@ -726,19 +920,20 @@ internal fun RoomStageCustomizeSheet(
                 ) {
                     LIVE_BEAUTY_FILTERS.forEach { preset ->
                         val active = filterId == preset.id
-                        Surface(
-                            color = if (active) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.12f)),
-                            modifier = Modifier.clickable { onSelectFilter(preset.id) }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ClickBouncePresetBox(onClick = { onSelectFilter(preset.id) }) {
+                            Surface(
+                                color = if (active) HirayaViolet.copy(alpha = 0.25f) else HirayaInnerPanel,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.12f))
                             ) {
-                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(preset.accentHex))
-                                Text(preset.label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(preset.accentHex))
+                                    Text(preset.label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
                             }
                         }
                     }
@@ -748,20 +943,25 @@ internal fun RoomStageCustomizeSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("off" to "Off", "soft" to "Soft", "warm" to "Warm").forEach { (id, label) ->
                         val active = fillLightMode == id
-                        Surface(
-                            color = if (active) HirayaViolet else HirayaInnerPanel,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (active) HirayaVioletBright else Color.White.copy(alpha = 0.12f)),
-                            modifier = Modifier.weight(1f).clickable { onSelectFillLight(id) }
+                        ClickBouncePresetBox(
+                            onClick = { onSelectFillLight(id) },
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                color = if (active) HirayaViolet else HirayaInnerPanel,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (active) HirayaVioletBright else Color.White.copy(alpha = 0.12f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Rounded.Flare, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                Row(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Rounded.Flare, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(label, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
                             }
                         }
                     }
@@ -775,19 +975,20 @@ internal fun RoomStageCustomizeSheet(
             ) {
                 LIVE_MAGIC_EFFECTS.forEach { preset ->
                     val active = effectId == preset.id
-                    Surface(
-                        color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, if (active) preset.accentColor else Color.White.copy(alpha = 0.12f)),
-                        modifier = Modifier.clickable { onSelectEffect(preset.id) }
-                    ) {
-                        Text(
-                            text = preset.label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White
-                        )
+                    ClickBouncePresetBox(onClick = { onSelectEffect(preset.id) }) {
+                        Surface(
+                            color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (active) preset.accentColor else Color.White.copy(alpha = 0.12f))
+                        ) {
+                            Text(
+                                text = preset.label,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             }
@@ -911,16 +1112,24 @@ internal fun LiveSeatRequestsSheet(
                             ),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(42.dp)
                                 .clickable { onUpdateSeatCount(room, totalBoxes) }
                                 .testTag("live_seat_count_$totalBoxes")
                         ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 10.dp),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
+                                StudioSeatsArmchairIcon(
+                                    tint = if (selected) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.78f),
+                                    strokeDp = 1.5.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "$totalBoxes Slots",
-                                    fontSize = 12.sp,
+                                    text = "$totalBoxes",
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )

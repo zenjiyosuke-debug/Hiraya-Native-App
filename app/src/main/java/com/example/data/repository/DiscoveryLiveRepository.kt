@@ -454,6 +454,17 @@ class DiscoveryLiveRepository(
                     return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to end room."))
                 }
             }
+            backgroundScope.launch {
+                runCatching {
+                    val seatsSnap = firestore.collection("liveRooms").document(roomId)
+                        .collection("seats").get().await()
+                    if (!seatsSnap.isEmpty) {
+                        val batch = firestore.batch()
+                        seatsSnap.documents.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -509,6 +520,46 @@ class DiscoveryLiveRepository(
         throw e
     } catch (e: Exception) {
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
+    }
+
+    suspend fun updateRoomSetupConfig(room: LiveRoom, setupConfig: LiveRoomSetupConfig): Result<Unit> {
+        val normalized = setupConfig.copy(
+            themeId = setupConfig.themeId.trim().ifBlank { "hiraya_royal" },
+            backgroundId = setupConfig.backgroundId.trim().ifBlank { "home_bg" },
+            micDecorId = setupConfig.micDecorId.takeIf { it in setOf("plus", "sofa", "heart", "crown") } ?: "plus",
+            voiceWaveId = setupConfig.voiceWaveId.trim().ifBlank { "violet_pulse" }
+        )
+        suspend fun write(cfgMap: Map<String, Any>) {
+            firestore.collection("liveRooms").document(room.id).update(
+                mapOf(
+                    "setupConfig" to cfgMap,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        return try {
+            val fullMap = normalized.toMap()
+            val coreMap = normalized.toCoreMap()
+            try {
+                write(fullMap)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isPermissionDenied = fs?.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                    e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true
+                if (isPermissionDenied && fullMap.size > coreMap.size) {
+                    write(coreMap)
+                } else {
+                    throw e
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/${room.id}"), e))
+        }
     }
 
     fun observeSeats(roomId: String): Flow<List<LiveRoomSeat>> = callbackFlow {
@@ -664,23 +715,36 @@ class DiscoveryLiveRepository(
         runCatching {
             val ts = FieldValue.serverTimestamp()
             val ref = firestore.collection("liveRooms").document(roomId).collection("viewers").document(uid)
-            val snap = ref.get().await()
-            val payload = mapOf(
-                "uid" to uid,
-                "roomId" to roomId,
-                "username" to account.username.take(32),
-                "displayName" to account.displayName.take(60),
-                "avatarUrl" to account.profilePicture.take(65536),
-                "bigoId" to account.bigoId.take(64),
-                "familyRole" to account.familyRole.take(32),
-                "familyName" to account.familyName.take(40),
-                "userLevel" to account.userLevel.coerceIn(1, 999),
-                "vipLevel" to account.vipLevel.coerceIn(0, 99),
-                "isVerifiedBadge" to account.isVerifiedBadge,
-                "joinedAt" to (snap.getTimestamp("joinedAt") ?: ts),
-                "lastSeenAt" to ts
-            )
-            ref.set(payload).await()
+            val updated = runCatching {
+                ref.update(
+                    mapOf(
+                        "displayName" to account.displayName.take(60),
+                        "avatarUrl" to account.profilePicture.take(65536),
+                        "userLevel" to account.userLevel.coerceIn(1, 999),
+                        "vipLevel" to account.vipLevel.coerceIn(0, 99),
+                        "lastSeenAt" to ts
+                    )
+                ).await()
+                true
+            }.getOrDefault(false)
+            if (!updated) {
+                val payload = mapOf(
+                    "uid" to uid,
+                    "roomId" to roomId,
+                    "username" to account.username.take(32),
+                    "displayName" to account.displayName.take(60),
+                    "avatarUrl" to account.profilePicture.take(65536),
+                    "bigoId" to account.bigoId.take(64),
+                    "familyRole" to account.familyRole.take(32),
+                    "familyName" to account.familyName.take(40),
+                    "userLevel" to account.userLevel.coerceIn(1, 999),
+                    "vipLevel" to account.vipLevel.coerceIn(0, 99),
+                    "isVerifiedBadge" to account.isVerifiedBadge,
+                    "joinedAt" to ts,
+                    "lastSeenAt" to ts
+                )
+                ref.set(payload).await()
+            }
         }
     }
 
