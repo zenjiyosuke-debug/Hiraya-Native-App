@@ -6,17 +6,11 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -52,7 +46,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -101,8 +94,6 @@ import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
 import com.example.ui.screens.EventsMissionsScreen
 import com.example.ui.screens.HirayaLaunchSplashScreen
-import com.example.ui.screens.HirayaPromoVideoScreen
-import com.example.ui.screens.rememberPrebufferedPromoPlayer
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
@@ -140,203 +131,87 @@ object SettingsRoute
 @Serializable
 object AdminRoute
 
-private enum class LaunchIntroStage {
-    SPLASH_IMAGE,
-    PROMO_VIDEO,
-    APP_READY
-}
-
 @Composable
 fun HirayaAppRoot(
-    viewModel: MainViewModel?,
-    launchStartElapsedMs: Long = SystemClock.elapsedRealtime()
+    viewModel: MainViewModel,
+    introFinished: Boolean = true
 ) {
     val context = LocalContext.current
-    var launchStage by rememberSaveable { mutableStateOf(LaunchIntroStage.SPLASH_IMAGE) }
-    var isExitingVideo by remember { mutableStateOf(false) }
+    val accountState by viewModel.accountState.collectAsStateWithLifecycle()
+    val isSigningIn by viewModel.isSigningIn.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF292826))
-    ) {
-        // Layer 0: App content (renders during video exit cross-dissolve and after video finishes)
-        if (launchStage == LaunchIntroStage.APP_READY || isExitingVideo) {
-            val appAlpha by animateFloatAsState(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-                label = "app_entry_alpha"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = appAlpha }
-            ) {
-                if (viewModel == null) {
-                    HirayaLaunchSplashScreen(showProgress = false)
-                } else {
-                    val accountState by viewModel.accountState.collectAsStateWithLifecycle()
-                    val isSigningIn by viewModel.isSigningIn.collectAsStateWithLifecycle()
-                    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
-                    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
-                    val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
-
-                    when (val state = accountState) {
-                        AccountStreamState.Loading -> {
-                            HirayaLaunchSplashScreen(showProgress = false)
-                        }
-
-                        AccountStreamState.Unauthenticated -> {
-                            AuthScreen(
-                                isSigningIn = isSigningIn,
-                                statusMessage = statusMessage,
-                                statusIsError = statusIsError,
-                                onDismissBanner = viewModel::clearBanner,
-                                onGoogleSignIn = { viewModel.signInWithGoogle(context) },
-                                onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
-                                attemptSilentSignInOnEnter = (launchStage == LaunchIntroStage.APP_READY),
-                                onDebugGuestSignIn = viewModel::enterDebugGuestMode
-                            )
-                        }
-
-                        is AccountStreamState.NeedsProfile -> {
-                            CompleteProfileScreen(
-                                firebaseUser = state.firebaseUser,
-                                isBusy = isBusy,
-                                statusMessage = statusMessage,
-                                statusIsError = statusIsError,
-                                onDismissBanner = viewModel::clearBanner,
-                                onSubmitProfile = viewModel::completeProfile,
-                                onSignOut = viewModel::signOut
-                            )
-                        }
-
-                        is AccountStreamState.Error -> {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(HirayaVoid)
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier.widthIn(max = 420.dp)
-                                ) {
-                                    Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
-                                    Text(
-                                        text = state.message,
-                                        style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
-                                        modifier = Modifier.padding(vertical = 12.dp)
-                                    )
-                                    HirayaGradientButton(
-                                        text = "Sign Out & Retry",
-                                        onClick = viewModel::signOut,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
-                        }
-
-                        is AccountStreamState.Ready -> {
-                            key(state.account.uid) {
-                                AuthenticatedAppShell(
-                                    account = state.account,
-                                    viewModel = viewModel
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Layer 1 & 2: Pre-buffered TextureView promo video + smooth splash overlay
-        if (launchStage != LaunchIntroStage.APP_READY) {
-            var videoFirstFrameReady by remember { mutableStateOf(false) }
-
-            val triggerVideoExit = {
-                if (!isExitingVideo && launchStage == LaunchIntroStage.PROMO_VIDEO) {
-                    isExitingVideo = true
-                }
+    Crossfade(
+        targetState = accountState,
+        animationSpec = tween(durationMillis = 360),
+        label = "hiraya_account_crossfade"
+    ) { state ->
+        when (state) {
+            AccountStreamState.Loading -> {
+                HirayaLaunchSplashScreen(showProgress = false)
             }
 
-            val exoPlayer = rememberPrebufferedPromoPlayer(
-                onFirstFrameRendered = { videoFirstFrameReady = true },
-                onFinishedOrError = triggerVideoExit
-            )
-
-            // Smoothly fade audio & video into the app when skipping or when video ends
-            LaunchedEffect(isExitingVideo) {
-                if (isExitingVideo) {
-                    val steps = 8
-                    val stepDelay = 320L / steps
-                    for (i in 1..steps) {
-                        exoPlayer.volume = (1f - i.toFloat() / steps).coerceAtLeast(0f)
-                        delay(stepDelay)
-                    }
-                    delay(200L)
-                    exoPlayer.pause()
-                    launchStage = LaunchIntroStage.APP_READY
-                }
+            AccountStreamState.Unauthenticated -> {
+                AuthScreen(
+                    isSigningIn = isSigningIn,
+                    statusMessage = statusMessage,
+                    statusIsError = statusIsError,
+                    onDismissBanner = viewModel::clearBanner,
+                    onGoogleSignIn = { viewModel.signInWithGoogle(context) },
+                    onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
+                    attemptSilentSignInOnEnter = introFinished,
+                    onDebugGuestSignIn = viewModel::enterDebugGuestMode
+                )
             }
 
-            // Target ~3.2s total from activity launch to video start (minimum 1.6s visible splash)
-            LaunchedEffect(launchStage) {
-                if (launchStage == LaunchIntroStage.SPLASH_IMAGE) {
-                    val minComposeMs = 1_600L
-                    val targetTotalMs = 3_200L
-                    val maxTotalMs = 3_900L
-                    val elapsedAtStart = (SystemClock.elapsedRealtime() - launchStartElapsedMs).coerceAtLeast(0L)
-                    val waitMs = (targetTotalMs - elapsedAtStart).coerceAtLeast(minComposeMs)
-                    delay(waitMs)
-                    while (!videoFirstFrameReady &&
-                        (SystemClock.elapsedRealtime() - launchStartElapsedMs) < maxTotalMs
+            is AccountStreamState.NeedsProfile -> {
+                CompleteProfileScreen(
+                    firebaseUser = state.firebaseUser,
+                    isBusy = isBusy,
+                    statusMessage = statusMessage,
+                    statusIsError = statusIsError,
+                    onDismissBanner = viewModel::clearBanner,
+                    onSubmitProfile = viewModel::completeProfile,
+                    onSignOut = viewModel::signOut
+                )
+            }
+
+            is AccountStreamState.Error -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(HirayaVoid)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.widthIn(max = 420.dp)
                     ) {
-                        delay(40L)
+                        Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
+                        Text(
+                            text = state.message,
+                            style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
+                            modifier = Modifier.padding(vertical = 12.dp)
+                        )
+                        HirayaGradientButton(
+                            text = "Sign Out & Retry",
+                            onClick = viewModel::signOut,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
-                    exoPlayer.play()
-                    launchStage = LaunchIntroStage.PROMO_VIDEO
                 }
             }
 
-            val videoAlpha by animateFloatAsState(
-                targetValue = if (isExitingVideo) 0f else 1f,
-                animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-                label = "promo_video_alpha"
-            )
-            val videoScale by animateFloatAsState(
-                targetValue = if (isExitingVideo) 0.985f else 1f,
-                animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
-                label = "promo_video_scale"
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = videoAlpha
-                        scaleX = videoScale
-                        scaleY = videoScale
-                    }
-            ) {
-                HirayaPromoVideoScreen(
-                    exoPlayer = exoPlayer,
-                    showSkipButton = (launchStage == LaunchIntroStage.PROMO_VIDEO && !isExitingVideo),
-                    onSkip = triggerVideoExit
-                )
-            }
-
-            AnimatedVisibility(
-                visible = (launchStage == LaunchIntroStage.SPLASH_IMAGE),
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(durationMillis = 550, easing = FastOutSlowInEasing)) +
-                    scaleOut(targetScale = 1.03f, animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing))
-            ) {
-                HirayaLaunchSplashScreen(
-                    showProgress = true,
-                    durationMillis = 2_800
-                )
+            is AccountStreamState.Ready -> {
+                key(state.account.uid) {
+                    AuthenticatedAppShell(
+                        account = state.account,
+                        viewModel = viewModel
+                    )
+                }
             }
         }
     }

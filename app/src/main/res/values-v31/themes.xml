@@ -2,6 +2,14 @@
 <resources>
     <style name="Theme.Hiraya" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@drawable/launch_window_bg</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:enforceStatusBarContrast">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:windowSplashScreenBackground">#292826</item>
         <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_hiraya</item>
         <item name="android:windowSplashScreenIconBackgroundColor">#292826</item>

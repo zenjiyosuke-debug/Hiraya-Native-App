@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root_intro_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#292826">
+
+    <!-- Layer 0: Main Jetpack Compose app shell (mounted seamlessly underneath) -->
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/compose_app_view"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Layer 1: Fullscreen TextureView promo video + top-right Skip pill -->
+    <FrameLayout
+        android:id="@+id/promo_video_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#0B0A0C">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/promo_player_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            app:resize_mode="zoom"
+            app:shutter_background_color="@android:color/transparent"
+            app:surface_type="texture_view"
+            app:use_controller="false" />
+
+        <FrameLayout
+            android:id="@+id/promo_skip_button"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="12dp"
+            android:clickable="true"
+            android:contentDescription="Skip intro video"
+            android:focusable="true"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:background="@drawable/bg_skip_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="11dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="5dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Skip"
+                    android:textColor="#FFF4DC"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_marginStart="3dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_skip_next_gold" />
+            </LinearLayout>
+        </FrameLayout>
+    </FrameLayout>
+
+    <!-- Layer 2: Instant Zygote-rendered fullscreen splash image -->
+    <FrameLayout
+        android:id="@+id/splash_overlay_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#292826">
+
+        <ImageView
+            android:id="@+id/splash_hero_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="HIRAYA — Live Connect Shine"
+            android:scaleType="centerCrop"
+            android:src="@drawable/img_launch_splash" />
+
+        <FrameLayout
+            android:id="@+id/splash_progress_track"
+            android:layout_width="136dp"
+            android:layout_height="3dp"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="24dp"
+            android:background="@drawable/bg_progress_track"
+            android:clipToOutline="true">
+
+            <View
+                android:id="@+id/splash_progress_fill"
+                android:layout_width="10dp"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_progress_fill" />
+        </FrameLayout>
+    </FrameLayout>
+
+</FrameLayout>
