@@ -12,12 +12,17 @@ import android.media.MediaRecorder
 import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.Build
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -277,7 +282,7 @@ internal object HirayaYouTubeWarmer {
             runCatching {
                 val origin = "https://${appContext.packageName}"
                 val wv = WebView(appContext).apply {
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    setLayerType(View.LAYER_TYPE_NONE, null)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -2729,7 +2734,7 @@ private fun formatYouTubeTime(totalSeconds: Float): String {
     return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 }
 
-private object HirayaYouTubeEmbedProxy {
+internal object HirayaYouTubeEmbedProxy {
     @Volatile
     private var sharedClient: OkHttpClient? = null
 
@@ -2746,12 +2751,7 @@ private object HirayaYouTubeEmbedProxy {
         }
     }
 
-    private const val HIDE_YOUTUBE_CHROME_CSS = """
-        .html5-video-player > *:not(.html5-video-container),
-        button,
-        a,
-        [role="button"],
-        svg,
+    internal const val HIDE_YOUTUBE_CHROME_CSS = """
         .ytp-chrome-top,
         .ytp-chrome-top-buttons,
         .ytp-title,
@@ -2776,11 +2776,19 @@ private object HirayaYouTubeEmbedProxy {
         a.ytp-impression-link,
         a[href*="youtube.com/watch"],
         a[href*="youtu.be"],
+        button[aria-label*="Copy" i],
+        button[aria-label*="Share" i],
+        a[aria-label*="YouTube" i],
+        button[aria-label*="YouTube" i],
         .ytp-paid-content-overlay,
         .ytp-chrome-bottom,
         .ytp-chrome-controls,
         .ytm-chrome-top,
+        .ytm-chrome-controls,
         .player-controls-top,
+        .player-controls-bottom,
+        .ytm-autonav-bar,
+        .ytm-endscreen-overlay,
         .ytp-gradient-top,
         .ytp-gradient-bottom,
         .ytp-progress-bar-container,
@@ -2809,13 +2817,6 @@ private object HirayaYouTubeEmbedProxy {
         .captions-text,
         .ytp-caption-segment,
         .ytp-subtitles-button,
-        [class*="caption"],
-        [class*="copylink"],
-        [class*="copy-link"],
-        [class*="watermark"],
-        [aria-label*="Copy" i],
-        [aria-label*="Share" i],
-        [aria-label*="YouTube" i],
         .iv-branding,
         .annotation,
         .ytp-spinner {
@@ -2834,19 +2835,84 @@ private object HirayaYouTubeEmbedProxy {
             color: transparent !important;
             background: transparent !important;
         }
-        html, body, #player, .html5-video-player, .html5-video-container {
+        html, body {
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            background: #000 !important;
+            overflow: hidden !important;
+        }
+        #player,
+        #movie_player,
+        .html5-video-player,
+        .html5-video-container {
+            display: block !important;
+            opacity: 1 !important;
+            visibility: visible !important;
+            width: 100% !important;
+            height: 100% !important;
+            max-width: none !important;
+            max-height: none !important;
             background: #000 !important;
         }
-        .html5-video-container,
+        .html5-video-container {
+            position: relative !important;
+            z-index: 1 !important;
+        }
+        video,
         video.html5-main-video {
             display: block !important;
             opacity: 1 !important;
             visibility: visible !important;
-        }
-        video.html5-main-video {
+            position: absolute !important;
+            top: 0 !important;
+            left: 0 !important;
+            width: 100% !important;
+            height: 100% !important;
+            max-width: none !important;
+            max-height: none !important;
             object-fit: contain !important;
         }
     """
+
+    internal data class HtmlInjectionResult(
+        val html: String,
+        val chosenNonce: String?,
+        val styleHasUnsafeInline: Boolean
+    )
+
+    internal fun injectCleanCssIntoHtml(html: String, cspHeader: String): HtmlInjectionResult {
+        val styleNonceFromCsp = Regex("style-src[^;]*'nonce-([A-Za-z0-9+/=_-]+)'")
+            .find(cspHeader)?.groupValues?.getOrNull(1)
+        val styleNonceFromHtml = Regex(
+            "<style[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.getOrNull(1)
+        val scriptNonceFromHtml = Regex(
+            "<script[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
+            RegexOption.IGNORE_CASE
+        ).find(html)?.groupValues?.getOrNull(1)
+        val styleHasUnsafeInline = Regex("style-src[^;]*'unsafe-inline'")
+            .containsMatchIn(cspHeader)
+        val chosenNonce = styleNonceFromCsp
+            ?: styleNonceFromHtml
+            ?: if (!styleHasUnsafeInline) scriptNonceFromHtml else null
+        val nonceAttr = if (!chosenNonce.isNullOrBlank()) """ nonce="$chosenNonce"""" else ""
+        val styleTag = """<style id="hiraya-clean-yt-css"$nonceAttr>$HIDE_YOUTUBE_CHROME_CSS</style>"""
+
+        val headEnd = html.indexOf("</head>", ignoreCase = true)
+        val modifiedHtml = if (headEnd >= 0) {
+            html.substring(0, headEnd) + styleTag + html.substring(headEnd)
+        } else {
+            styleTag + html
+        }
+        return HtmlInjectionResult(
+            html = modifiedHtml,
+            chosenNonce = chosenNonce,
+            styleHasUnsafeInline = styleHasUnsafeInline
+        )
+    }
 
     fun maybeInterceptEmbedHtml(
         appContext: Context,
@@ -2894,30 +2960,10 @@ private object HirayaYouTubeEmbedProxy {
                 if (html.isBlank()) return@runCatching null
 
                 val cspHeader = resp.headers("Content-Security-Policy").joinToString("; ")
-                val styleNonceFromCsp = Regex("style-src[^;]*'nonce-([A-Za-z0-9+/=_-]+)'")
-                    .find(cspHeader)?.groupValues?.getOrNull(1)
-                val styleNonceFromHtml = Regex(
-                    "<style[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
-                    RegexOption.IGNORE_CASE
-                ).find(html)?.groupValues?.getOrNull(1)
-                val scriptNonceFromHtml = Regex(
-                    "<script[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
-                    RegexOption.IGNORE_CASE
-                ).find(html)?.groupValues?.getOrNull(1)
-                val styleHasUnsafeInline = Regex("style-src[^;]*'unsafe-inline'")
-                    .containsMatchIn(cspHeader)
-                val chosenNonce = styleNonceFromCsp
-                    ?: styleNonceFromHtml
-                    ?: if (!styleHasUnsafeInline) scriptNonceFromHtml else null
-                val nonceAttr = if (!chosenNonce.isNullOrBlank()) """ nonce="$chosenNonce"""" else ""
-                val styleTag = """<style id="hiraya-clean-yt-css"$nonceAttr>$HIDE_YOUTUBE_CHROME_CSS</style>"""
-
-                val headEnd = html.indexOf("</head>", ignoreCase = true)
-                val modifiedHtml = if (headEnd >= 0) {
-                    html.substring(0, headEnd) + styleTag + html.substring(headEnd)
-                } else {
-                    styleTag + html
-                }
+                val injection = injectCleanCssIntoHtml(html, cspHeader)
+                val modifiedHtml = injection.html
+                val chosenNonce = injection.chosenNonce
+                val styleHasUnsafeInline = injection.styleHasUnsafeInline
 
                 val responseHeaders = linkedMapOf<String, String>()
                 val cm = runCatching { CookieManager.getInstance() }.getOrNull()
@@ -2964,7 +3010,7 @@ private object HirayaYouTubeEmbedProxy {
     }
 }
 
-private fun buildYouTubeEmbedHtml(
+internal fun buildYouTubeEmbedHtml(
     videoId: String,
     startSec: Int,
     shouldPlay: Boolean,
@@ -2997,7 +3043,10 @@ private fun buildYouTubeEmbedHtml(
               }
               #yt-player {
                 position: fixed;
-                inset: 0;
+                top: 0;
+                left: 0;
+                right: 0;
+                bottom: 0;
                 width: 100%;
                 height: 100%;
                 border: 0;
@@ -3013,9 +3062,9 @@ private fun buildYouTubeEmbedHtml(
               allow="autoplay; encrypted-media; picture-in-picture"
               frameborder="0">
             </iframe>
-            <script src="https://www.youtube.com/iframe_api" async></script>
             <script>
               var ytPlayer = null;
+              var playerInitialized = false;
               window.hirayaLoop = true;
               window.hirayaDesiredPlay = $shouldPlay;
               window.hirayaInitialStart = $startSec;
@@ -3031,7 +3080,7 @@ private fun buildYouTubeEmbedHtml(
                   var muted = typeof ytPlayer.isMuted === 'function' ? ytPlayer.isMuted() : false;
                   var vol = typeof ytPlayer.getVolume === 'function' ? Math.round(ytPlayer.getVolume()) : 80;
                   if (state === 1 && fastPollActive) {
-                    fastPollActive = false
+                    fastPollActive = false;
                     restartPoll(250);
                   }
                   if (window.AndroidYtBridge) {
@@ -3062,7 +3111,9 @@ private fun buildYouTubeEmbedHtml(
                   }
                 } catch (err) {}
               }
-              function onYouTubeIframeAPIReady() {
+              function initHirayaYtPlayer() {
+                if (playerInitialized || !window.YT || typeof window.YT.Player !== 'function') return;
+                playerInitialized = true;
                 ytPlayer = new YT.Player('yt-player', {
                   events: {
                     onReady: function(e) {
@@ -3111,6 +3162,10 @@ private fun buildYouTubeEmbedHtml(
                     }
                   }
                 });
+              }
+              window.onYouTubeIframeAPIReady = initHirayaYtPlayer;
+              if (window.YT && typeof window.YT.Player === 'function') {
+                initHirayaYtPlayer();
               }
               window.hirayaLoadVideo = function(videoId, startSec, shouldPlay) {
                 window.hirayaDesiredPlay = !!shouldPlay;
@@ -3187,6 +3242,7 @@ private fun buildYouTubeEmbedHtml(
                 window.hirayaLoop = !!loop;
               };
             </script>
+            <script src="https://www.youtube.com/iframe_api" async></script>
           </body>
         </html>
     """.trimIndent()
@@ -3373,9 +3429,11 @@ private fun YouTubeWatchTogetherCard(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     setBackgroundColor(android.graphics.Color.BLACK)
-                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    setLayerType(View.LAYER_TYPE_NONE, null)
+                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) }
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.allowContentAccess = true
                     settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.loadsImagesAutomatically = true
                     settings.useWideViewPort = true
@@ -3390,6 +3448,19 @@ private fun YouTubeWatchTogetherCard(
                         }
 
                         override fun getDefaultVideoPoster(): android.graphics.Bitmap = blankPoster
+
+                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                            if (consoleMessage != null &&
+                                (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR ||
+                                    consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)
+                            ) {
+                                Log.w(
+                                    "HirayaYouTube",
+                                    "WebView console [${consoleMessage.messageLevel()}]: ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                                )
+                            }
+                            return super.onConsoleMessage(consoleMessage)
+                        }
                     }
                     val appCtx = ctx.applicationContext
                     webViewClient = object : WebViewClient() {
@@ -3412,6 +3483,37 @@ private fun YouTubeWatchTogetherCard(
                             return !(url.startsWith(appOrigin) ||
                                 url.startsWith("https://www.youtube-nocookie.com/embed/") ||
                                 url.startsWith("https://www.youtube.com/embed/"))
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            super.onReceivedError(view, request, error)
+                            if (request?.isForMainFrame == true) {
+                                Log.e(
+                                    "HirayaYouTube",
+                                    "WebView main frame error ${error?.errorCode}: ${error?.description} (${request.url})"
+                                )
+                            }
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: WebView?,
+                            detail: RenderProcessGoneDetail?
+                        ): Boolean {
+                            val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                detail?.didCrash() == true
+                            } else {
+                                true
+                            }
+                            Log.e("HirayaYouTube", "WebView render process gone (didCrash=$crashed)")
+                            mainHandler.post {
+                                isPlayerBridgeReady = false
+                                playerErrorCode = -1
+                            }
+                            return true
                         }
                     }
                     onResume()
