@@ -265,6 +265,7 @@ fun LiveSetupStudioScreen(
     var coverUri by remember { mutableStateOf<Uri?>(null) }
 
     var previewCamOn by remember { mutableStateOf(true) }
+    var isPreparingLaunch by remember { mutableStateOf(false) }
     var useFrontCamera by remember { mutableStateOf(true) }
     var filterId by remember { mutableStateOf("none") }
     var beautyAdjust by remember { mutableStateOf(BeautyAdjustState()) }
@@ -343,7 +344,16 @@ fun LiveSetupStudioScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) coverUri = uri }
 
+    var prevBusy by remember { mutableStateOf(isBusy) }
+    LaunchedEffect(isBusy) {
+        if (prevBusy && !isBusy) {
+            isPreparingLaunch = false
+        }
+        prevBusy = isBusy
+    }
+
     val launchStart = {
+        isPreparingLaunch = true
         val seats = when (selectedType) {
             LiveRoomType.STANDARD_LIVE, LiveRoomType.CAMERA, LiveRoomType.GAME_LIVE -> 0
             LiveRoomType.VOICE -> if (seatCount >= 11) 11 else 8
@@ -417,7 +427,7 @@ fun LiveSetupStudioScreen(
         if (isSoloLiveMode) {
             LiveCameraPreviewSurface(
                 useFrontCamera = useFrontCamera,
-                cameraEnabled = previewCamOn && !isBusy,
+                cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
                 hasCameraPermission = hasCameraPermission,
                 filterId = filterId,
                 fillLightMode = fillLightMode,
@@ -897,7 +907,7 @@ fun LiveSetupStudioScreen(
                             micDecorId = micDecorId,
                             voiceWaveId = voiceWaveId,
                             accessMode = accessMode,
-                            previewCamOn = previewCamOn && !isBusy,
+                            previewCamOn = previewCamOn && !isBusy && !isPreparingLaunch,
                             useFrontCamera = useFrontCamera,
                             hasCameraPermission = hasCameraPermission,
                             filterId = filterId,
@@ -1041,7 +1051,7 @@ fun LiveSetupStudioScreen(
                                 ) {
                                     LiveCameraPreviewSurface(
                                         useFrontCamera = useFrontCamera,
-                                        cameraEnabled = previewCamOn && !isBusy,
+                                        cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
                                         hasCameraPermission = hasCameraPermission,
                                         filterId = filterId,
                                         fillLightMode = fillLightMode,

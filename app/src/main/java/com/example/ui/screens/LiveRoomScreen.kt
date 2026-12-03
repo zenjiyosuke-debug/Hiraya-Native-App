@@ -87,11 +87,14 @@ import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -99,6 +102,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -107,6 +111,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -273,6 +280,7 @@ fun LiveStageScreen(
     onSwitchLiveKitCamera: () -> Unit,
     onSearchYouTube: (String) -> Unit,
     onStartYouTube: (String, YouTubeSearchResult) -> Unit,
+    onSyncYouTubePlayback: (String, Boolean, Long) -> Unit = { _, _, _ -> },
     onStopYouTube: (String) -> Unit,
     onMinimize: () -> Unit,
     onLeave: () -> Unit,
@@ -340,7 +348,7 @@ fun LiveStageScreen(
     val isHost = room.hostUid == account.uid
     val isRoomAdmin = account.uid in room.adminIds
     val canManageSeats = isHost || isRoomAdmin
-    val canManageYouTube = isHost || isRoomAdmin
+    val canManageYouTube = isHost
     val mySeat = seats.firstOrNull { it.uid == account.uid }
     val canPublishLive = isHost || mySeat != null
     val firstOpenSeatIndex = remember(room.maxSeats, room.lockedSeats, seats) {
@@ -349,6 +357,7 @@ fun LiveStageScreen(
         }
     }
 
+    var userModifiedMedia by remember(room.id) { mutableStateOf(false) }
     var useFrontCamera by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.useFrontCamera ?: true) else true)
     }
@@ -378,6 +387,17 @@ fun LiveStageScreen(
     }
     var effectId by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.effectId ?: "none") else "none")
+    }
+    LaunchedEffect(room.id, isHost, initialHostMedia) {
+        if (isHost && initialHostMedia != null && !userModifiedMedia) {
+            useFrontCamera = initialHostMedia.useFrontCamera
+            cameraEnabled = !room.typeEnum.isVoiceOnly && initialHostMedia.cameraEnabled
+            micEnabled = initialHostMedia.micEnabled
+            filterId = initialHostMedia.filterId
+            fillLightMode = initialHostMedia.fillLightMode
+            effectId = initialHostMedia.effectId
+            beautyAdjust = initialHostMedia.beautyAdjust
+        }
     }
     var activeStickerEmoji by remember { mutableStateOf<String?>(null) }
     var stickerBurstNonce by remember { mutableIntStateOf(0) }
@@ -812,7 +832,7 @@ fun LiveStageScreen(
 
     LaunchedEffect(room.id, isHost, canPublishLive) {
         if (isHost && !room.typeEnum.isVoiceOnly) {
-            delay(240L)
+            delay(90L)
         }
         onConnectLiveKit(
             room,
@@ -823,7 +843,7 @@ fun LiveStageScreen(
         )
     }
 
-    LaunchedEffect(canPublishLive, cameraEnabled, micEnabled, hasCameraPermission, hasAudioPermission) {
+    LaunchedEffect(liveKitStatus, canPublishLive, cameraEnabled, micEnabled, hasCameraPermission, hasAudioPermission) {
         onSyncLiveKitControls(
             canPublishLive,
             !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
@@ -832,9 +852,9 @@ fun LiveStageScreen(
     }
 
     val currentYouTubeId = room.youtubeVideo?.videoId.orEmpty()
-    LaunchedEffect(currentYouTubeId, canPublishLive) {
+    LaunchedEffect(currentYouTubeId, canPublishLive, cameraEnabled, micEnabled) {
         if (canPublishLive) {
-            delay(180L)
+            delay(90L)
             onSyncLiveKitControls(
                 true,
                 !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
@@ -963,6 +983,7 @@ fun LiveStageScreen(
     }
 
     val toggleMicAction = {
+        userModifiedMedia = true
         val nextMic = !micEnabled
         if (nextMic && !hasAudioPermission) {
             if (deniedAudioInDialog) {
@@ -980,6 +1001,7 @@ fun LiveStageScreen(
     }
 
     val toggleCameraAction = {
+        userModifiedMedia = true
         if (!hasCameraPermission) {
             if (deniedCameraInDialog) {
                 PermissionUtils.openAppSettings(context)
@@ -997,6 +1019,7 @@ fun LiveStageScreen(
     }
 
     val flipCameraAction = {
+        userModifiedMedia = true
         useFrontCamera = !useFrontCamera
         if (liveKitStatus == LiveKitStatus.CONNECTED) {
             onSwitchLiveKitCamera()
@@ -1251,6 +1274,18 @@ fun LiveStageScreen(
                 room.maxSeats > 0 -> (screenHeight * 0.37f).coerceIn(205.dp, 305.dp)
                 else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
+            var hudChromeVisible by remember(room.id) { mutableStateOf(isHost) }
+            LaunchedEffect(room.id, isHost) {
+                if (!hudChromeVisible) {
+                    delay(95L)
+                    hudChromeVisible = true
+                }
+            }
+            val hudChromeAlpha by animateFloatAsState(
+                targetValue = if (hudChromeVisible) 1f else 0f,
+                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                label = "bigo_staged_hud_alpha"
+            )
 
             Column(
                 modifier = Modifier
@@ -1264,44 +1299,46 @@ fun LiveStageScreen(
                     .padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                CompactLiveHostHeader(
-                    room = room,
-                    isHost = isHost,
-                    isFollowingHost = isFollowingHost,
-                    isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
-                    hostVerified = hostMember?.isVerifiedBadge == true,
-                    hostBigoId = room.hostBigoId.ifBlank { hostMember?.bigoId.orEmpty() },
-                    viewers = viewers,
-                    seatedGuestCount = seats.size,
-                    giftTransactions = giftTransactions,
-                    topSupporters = topSupporters,
-                    dailyTask = dailyTask,
-                    taskCycle = taskCycle,
-                    taskConfig = taskConfig,
-                    currentUid = account.uid,
-                    claimedIds = userTaskClaims.map { it.id }.toSet(),
-                    localHeartBonus = localHeartBonus,
-                    heartTapProgress = heartTapProgress,
-                    liveKitStatus = liveKitStatus,
-                    isFullscreen = isFullscreenStage,
-                    onToggleFullscreen = { isFullscreenStage = !isFullscreenStage },
-                    onToggleSignalPopover = { showSignalPopover = !showSignalPopover },
-                    onToggleFollowHost = onToggleFollowHost,
-                    onOpenMenu = { showMenuSheet = true },
-                    onOpenRanking = { tab -> activeRankingTab = tab },
-                    onOpenRichRank = { activeRankingTab = LiveRankTab.RICH },
-                    onOpenTasks = {
-                        tasksSheetInitialTab = 1
-                        showTasksSheet = true
-                    },
-                    onOpenTasksTab = { tabIdx ->
-                        tasksSheetInitialTab = tabIdx
-                        showTasksSheet = true
-                    },
-                    onOpenViewers = { showViewersSheet = true },
-                    onMinimize = onMinimize,
-                    onCloseOrExit = { showExitConfirmDialog = true }
-                )
+                Box(modifier = Modifier.graphicsLayer { alpha = hudChromeAlpha }) {
+                    CompactLiveHostHeader(
+                        room = room,
+                        isHost = isHost,
+                        isFollowingHost = isFollowingHost,
+                        isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
+                        hostVerified = hostMember?.isVerifiedBadge == true,
+                        hostBigoId = room.hostBigoId.ifBlank { hostMember?.bigoId.orEmpty() },
+                        viewers = viewers,
+                        seatedGuestCount = seats.size,
+                        giftTransactions = giftTransactions,
+                        topSupporters = topSupporters,
+                        dailyTask = dailyTask,
+                        taskCycle = taskCycle,
+                        taskConfig = taskConfig,
+                        currentUid = account.uid,
+                        claimedIds = userTaskClaims.map { it.id }.toSet(),
+                        localHeartBonus = localHeartBonus,
+                        heartTapProgress = heartTapProgress,
+                        liveKitStatus = liveKitStatus,
+                        isFullscreen = isFullscreenStage,
+                        onToggleFullscreen = { isFullscreenStage = !isFullscreenStage },
+                        onToggleSignalPopover = { showSignalPopover = !showSignalPopover },
+                        onToggleFollowHost = onToggleFollowHost,
+                        onOpenMenu = { showMenuSheet = true },
+                        onOpenRanking = { tab -> activeRankingTab = tab },
+                        onOpenRichRank = { activeRankingTab = LiveRankTab.RICH },
+                        onOpenTasks = {
+                            tasksSheetInitialTab = 1
+                            showTasksSheet = true
+                        },
+                        onOpenTasksTab = { tabIdx ->
+                            tasksSheetInitialTab = tabIdx
+                            showTasksSheet = true
+                        },
+                        onOpenViewers = { showViewersSheet = true },
+                        onMinimize = onMinimize,
+                        onCloseOrExit = { showExitConfirmDialog = true }
+                    )
+                }
 
                 // Permission Notice Banner when Camera or Mic is denied while publishing
                 AnimatedVisibility(
@@ -1311,9 +1348,9 @@ fun LiveStageScreen(
                     modifier = Modifier.padding(horizontal = 12.dp)
                 ) {
                     Surface(
-                        color = Color(0xEB2A142E),
+                        color = Color(0xD91A0D2E),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.6f)),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.20f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1330,14 +1367,14 @@ fun LiveStageScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
-                                color = HirayaCyan,
+                                color = HirayaLiveCtaCyan,
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.clickable { PermissionUtils.openAppSettings(context) }
                             ) {
                                 Text(
                                     text = "Settings",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaVoid,
+                                        color = Color.White,
                                         fontWeight = FontWeight.ExtraBold
                                     ),
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1350,7 +1387,7 @@ fun LiveStageScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Dismiss permission alert",
-                                    tint = Color.White.copy(alpha = 0.7f),
+                                    tint = Color.White.copy(alpha = 0.85f),
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1452,6 +1489,9 @@ fun LiveStageScreen(
                             yt = activeYouTube,
                             canManage = canManageYouTube,
                             onOpenPlaylist = { showYouTubeSheet = true },
+                            onSyncPlayback = { playing, posMs ->
+                                onSyncYouTubePlayback(room.id, playing, posMs)
+                            },
                             onStop = { onStopYouTube(room.id) }
                         )
                         if (room.maxSeats > 0) {
@@ -1611,10 +1651,9 @@ fun LiveStageScreen(
                     exit = fadeOut()
                 ) {
                     Surface(
-                        color = Color(0xEB1B0A2B),
+                        color = Color(0xCC120A22),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.8.dp, HirayaCrimson.copy(alpha = 0.55f)),
-                        shadowElevation = 6.dp,
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { dismissedLiveKitMsg = true }
@@ -1627,7 +1666,7 @@ fun LiveStageScreen(
                         ) {
                             Text(
                                 text = liveKitMessage.orEmpty(),
-                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary),
+                                style = MaterialTheme.typography.labelSmall.copy(color = Color.White.copy(alpha = 0.92f)),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1636,7 +1675,7 @@ fun LiveStageScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Dismiss stream notice",
-                                tint = HirayaTextSecondary,
+                                tint = Color.White.copy(alpha = 0.80f),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -1649,6 +1688,7 @@ fun LiveStageScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .graphicsLayer { alpha = hudChromeAlpha }
                     .then(
                         if (isTypingActive) {
                             Modifier.background(
@@ -2178,9 +2218,9 @@ fun LiveStageScreen(
     if (showExitConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showExitConfirmDialog = false },
-            containerColor = Color(0xFF1A0D30),
-            titleContentColor = Color.White,
-            textContentColor = HirayaTextSecondary,
+            containerColor = Color.White,
+            titleContentColor = Color(0xFF0F172A),
+            textContentColor = Color(0xFF475569),
             title = {
                 SyncImmersiveDialogWindow()
                 Text(
@@ -2220,12 +2260,12 @@ fun LiveStageScreen(
             dismissButton = {
                 OutlinedButton(
                     onClick = { showExitConfirmDialog = false },
-                    border = BorderStroke(1.dp, HirayaBorder),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                     modifier = Modifier.testTag("cancel_exit_live_button")
                 ) {
                     Text(
                         text = if (isHost) "Stay Live" else "Stay",
-                        color = Color.White,
+                        color = Color(0xFF0F172A),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -2528,11 +2568,11 @@ internal fun LiveKitVideoRendererView(
 }
 
 private class HirayaYouTubeBridge(
-    private val onProgress: (posSec: Float, durationSec: Float, playing: Boolean, muted: Boolean) -> Unit
+    private val onProgress: (posSec: Float, durationSec: Float, playerState: Int, playing: Boolean, muted: Boolean, volume: Int) -> Unit
 ) {
     @JavascriptInterface
-    fun postState(posSec: Float, durationSec: Float, playing: Boolean, muted: Boolean) {
-        onProgress(posSec, durationSec, playing, muted)
+    fun postState(posSec: Float, durationSec: Float, playerState: Int, playing: Boolean, muted: Boolean, volume: Int) {
+        onProgress(posSec, durationSec, playerState, playing, muted, volume)
     }
 }
 
@@ -2549,6 +2589,7 @@ private fun YouTubeWatchTogetherCard(
     yt: LiveRoomYouTubeState,
     canManage: Boolean,
     onOpenPlaylist: () -> Unit,
+    onSyncPlayback: (Boolean, Long) -> Unit = { _, _ -> },
     onStop: () -> Unit
 ) {
     val safeVideoId = remember(yt.videoId) {
@@ -2560,14 +2601,34 @@ private fun YouTubeWatchTogetherCard(
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var showHud by remember(safeVideoId) { mutableStateOf(false) }
+    var showHud by remember(safeVideoId) { mutableStateOf(!canManage) }
     var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
-    var isPlaying by remember(safeVideoId) { mutableStateOf(true) }
-    var isMuted by remember { mutableStateOf(false) }
+    var isPlaying by remember(safeVideoId) { mutableStateOf(yt.isPlaying) }
+    var playerState by remember(safeVideoId) { mutableIntStateOf(-1) }
+    var hasStartedVideoFrame by remember(safeVideoId) { mutableStateOf(false) }
+    var isSeekStabilizing by remember(safeVideoId) { mutableStateOf(false) }
+    var seekStabilizeNonce by remember(safeVideoId) { mutableIntStateOf(0) }
+    var isMuted by remember(safeVideoId) { mutableStateOf(false) }
+    var volumeLevel by remember(safeVideoId) { mutableIntStateOf(80) }
     var isLooping by remember(safeVideoId) { mutableStateOf(true) }
-    var currentPosSec by remember(safeVideoId) { mutableStateOf(0f) }
-    var durationSec by remember(safeVideoId) { mutableStateOf(0f) }
+    var currentPosSec by remember(safeVideoId) {
+        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
+        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
+            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
+        } else 0f
+        mutableFloatStateOf(base + elapsed)
+    }
+    var durationSec by remember { mutableFloatStateOf(0f) }
     var dragSeekFraction by remember { mutableStateOf<Float?>(null) }
+
+    val initialStartSec = remember(safeVideoId) {
+        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
+        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
+            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
+        } else 0f
+        (base + elapsed).toInt().coerceAtLeast(0)
+    }
+    val initialShouldAutoplay = remember(safeVideoId) { if (yt.isPlaying) 1 else 0 }
 
     val embedHtml = remember(safeVideoId, appOrigin) {
         """
@@ -2597,7 +2658,7 @@ private fun YouTubeWatchTogetherCard(
           <body>
             <iframe
               id="yt-player"
-              src="https://www.youtube.com/embed/$safeVideoId?enablejsapi=1&autoplay=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&origin=$appOrigin"
+              src="https://www.youtube.com/embed/$safeVideoId?enablejsapi=1&autoplay=$initialShouldAutoplay&start=$initialStartSec&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&origin=$appOrigin"
               referrerpolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media; picture-in-picture"
               frameborder="0">
@@ -2606,16 +2667,19 @@ private fun YouTubeWatchTogetherCard(
             <script>
               var ytPlayer = null;
               window.hirayaLoop = true;
+              window.hirayaDesiredPlay = ${yt.isPlaying};
+              window.hirayaInitialStart = $initialStartSec;
               function pushSnapshot() {
                 if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
                 try {
                   var pos = ytPlayer.getCurrentTime() || 0;
                   var dur = ytPlayer.getDuration() || 0;
-                  var state = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : 1;
+                  var state = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
                   var playing = (state === 1 || state === 3);
                   var muted = typeof ytPlayer.isMuted === 'function' ? ytPlayer.isMuted() : false;
+                  var vol = typeof ytPlayer.getVolume === 'function' ? Math.round(ytPlayer.getVolume()) : 80;
                   if (window.AndroidYtBridge) {
-                    window.AndroidYtBridge.postState(pos, dur, playing, muted);
+                    window.AndroidYtBridge.postState(pos, dur, state, playing, muted, vol);
                   }
                 } catch (e) {}
               }
@@ -2623,11 +2687,18 @@ private fun YouTubeWatchTogetherCard(
                 ytPlayer = new YT.Player('yt-player', {
                   events: {
                     onReady: function(e) {
-                      try { e.target.playVideo(); } catch (err) {}
+                      try {
+                        e.target.setVolume(80);
+                        if (window.hirayaInitialStart > 0) {
+                          e.target.seekTo(window.hirayaInitialStart, true);
+                        }
+                        if (window.hirayaDesiredPlay) e.target.playVideo();
+                        else e.target.pauseVideo();
+                      } catch (err) {}
                       pushSnapshot();
                     },
                     onStateChange: function(e) {
-                      if (e.data === 0 && window.hirayaLoop) {
+                      if (e.data === 0 && window.hirayaLoop && window.hirayaDesiredPlay) {
                         try {
                           e.target.seekTo(0, true);
                           e.target.playVideo();
@@ -2642,16 +2713,13 @@ private fun YouTubeWatchTogetherCard(
               window.hirayaTogglePlay = function() {
                 if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
                 var st = ytPlayer.getPlayerState();
-                if (st === 1) ytPlayer.pauseVideo();
-                else ytPlayer.playVideo();
-                setTimeout(pushSnapshot, 80);
-              };
-              window.hirayaSeekBy = function(delta) {
-                if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
-                var dur = ytPlayer.getDuration() || 0;
-                var cur = ytPlayer.getCurrentTime() || 0;
-                var target = Math.max(0, Math.min(dur > 0 ? dur : cur + 30, cur + delta));
-                ytPlayer.seekTo(target, true);
+                if (st === 1) {
+                  window.hirayaDesiredPlay = false;
+                  ytPlayer.pauseVideo();
+                } else {
+                  window.hirayaDesiredPlay = true;
+                  ytPlayer.playVideo();
+                }
                 setTimeout(pushSnapshot, 80);
               };
               window.hirayaSeekTo = function(sec) {
@@ -2659,11 +2727,41 @@ private fun YouTubeWatchTogetherCard(
                 ytPlayer.seekTo(Math.max(0, sec), true);
                 setTimeout(pushSnapshot, 80);
               };
+              window.hirayaSyncState = function(shouldPlay, targetSec) {
+                window.hirayaDesiredPlay = !!shouldPlay;
+                if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
+                var st = ytPlayer.getPlayerState();
+                var cur = ytPlayer.getCurrentTime ? (ytPlayer.getCurrentTime() || 0) : 0;
+                if (typeof targetSec === 'number' && targetSec >= 0 && Math.abs(cur - targetSec) > 1.8) {
+                  ytPlayer.seekTo(targetSec, true);
+                }
+                if (shouldPlay && st !== 1 && st !== 3) {
+                  ytPlayer.playVideo();
+                } else if (!shouldPlay && (st === 1 || st === 3)) {
+                  ytPlayer.pauseVideo();
+                }
+                setTimeout(pushSnapshot, 80);
+              };
               window.hirayaSetMuted = function(mute) {
                 if (!ytPlayer) return;
                 if (mute) ytPlayer.mute();
                 else ytPlayer.unMute();
-                setTimeout(pushSnapshot, 80);
+                setTimeout(pushSnapshot, 60);
+              };
+              window.hirayaSetVolume = function(vol) {
+                if (!ytPlayer) return;
+                var v = Math.max(0, Math.min(100, Math.round(vol)));
+                try {
+                  if (v <= 0) {
+                    ytPlayer.mute();
+                  } else {
+                    if (typeof ytPlayer.isMuted === 'function' && ytPlayer.isMuted()) {
+                      ytPlayer.unMute();
+                    }
+                    ytPlayer.setVolume(v);
+                  }
+                } catch (err) {}
+                setTimeout(pushSnapshot, 60);
               };
               window.hirayaSetLoop = function(loop) {
                 window.hirayaLoop = !!loop;
@@ -2674,24 +2772,66 @@ private fun YouTubeWatchTogetherCard(
         """.trimIndent()
     }
 
-    LaunchedEffect(showHud, interactionNonce, isPlaying) {
-        if (showHud && isPlaying) {
+    LaunchedEffect(seekStabilizeNonce) {
+        if (seekStabilizeNonce > 0) {
+            delay(500L)
+            isSeekStabilizing = false
+        }
+    }
+
+    LaunchedEffect(showHud, interactionNonce, isPlaying, canManage) {
+        if (showHud && (isPlaying || !canManage)) {
             delay(3600L)
             showHud = false
         }
     }
 
+    // Host real-time heartbeat sync while playing so late joiners land at accurate timestamp
+    LaunchedEffect(canManage, safeVideoId, isPlaying) {
+        if (!canManage || !isPlaying) return@LaunchedEffect
+        while (true) {
+            delay(6_000L)
+            if (isPlaying && playerState == 1) {
+                onSyncPlayback(true, (currentPosSec * 1000f).toLong().coerceAtLeast(0L))
+            }
+        }
+    }
+
+    // Viewer / Guest real-time sync to host's authoritative YouTube state
+    LaunchedEffect(canManage, safeVideoId, yt.isPlaying, yt.positionMs, yt.updatedAtMs) {
+        if (canManage) return@LaunchedEffect
+        val baseSec = (yt.positionMs / 1000f).coerceAtLeast(0f)
+        val elapsedSec = if (yt.isPlaying && yt.updatedAtMs > 0L) {
+            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
+        } else 0f
+        val targetSec = (baseSec + elapsedSec).coerceAtLeast(0f)
+        isPlaying = yt.isPlaying
+        webViewRef?.evaluateJavascript(
+            "window.hirayaSyncState && window.hirayaSyncState(${yt.isPlaying}, $targetSec);",
+            null
+        )
+    }
+
     val bridge = remember(safeVideoId) {
-        HirayaYouTubeBridge { pos, dur, playing, muted ->
+        HirayaYouTubeBridge { pos, dur, st, playing, muted, vol ->
             mainHandler.post {
+                playerState = st
+                if (st == 1 && pos > 0.12f) {
+                    hasStartedVideoFrame = true
+                }
                 if (dragSeekFraction == null) {
                     currentPosSec = pos.coerceAtLeast(0f)
                 }
                 if (dur > 0f) {
                     durationSec = dur
                 }
-                isPlaying = playing
+                if (canManage) {
+                    isPlaying = playing
+                }
                 isMuted = muted
+                if (!muted && vol in 0..100) {
+                    volumeLevel = vol
+                }
             }
         }
     }
@@ -2699,6 +2839,11 @@ private fun YouTubeWatchTogetherCard(
     fun runJs(script: String) {
         interactionNonce += 1
         webViewRef?.evaluateJavascript(script, null)
+    }
+
+    val showCleanCover = !hasStartedVideoFrame || playerState != 1 || isSeekStabilizing
+    val coverImageUrl = remember(safeVideoId, yt.thumbnailUrl) {
+        yt.thumbnailUrl.ifBlank { "https://img.youtube.com/vi/$safeVideoId/hqdefault.jpg" }
     }
 
     Box(
@@ -2755,7 +2900,38 @@ private fun YouTubeWatchTogetherCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Full-frame transparent shield: blocks native YouTube popups/watermarks/links & toggles clean Bigo HUD
+        // Zero-chrome mask: completely hides YouTube's built-in pause screen, spinner, logos, Share, CC, Gear & title
+        AnimatedVisibility(
+            visible = showCleanCover,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                AsyncImage(
+                    model = coverImageUrl,
+                    contentDescription = yt.title.ifBlank { "Video preview" },
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                )
+                if ((playerState == -1 || playerState == 3 || isSeekStabilizing) && yt.isPlaying) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(26.dp)
+                    )
+                }
+            }
+        }
+
+        // Full-frame transparent shield: blocks native YouTube clicks & toggles clean HUD
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2769,268 +2945,371 @@ private fun YouTubeWatchTogetherCard(
 
         AnimatedVisibility(
             visible = showHud,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(220)),
+            enter = fadeIn(tween(160)),
+            exit = fadeOut(tween(200)),
             modifier = Modifier.fillMaxSize()
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                // Top scrim + title + playlist/power controls
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent)
+            if (canManage) {
+                // Host-only full YouTube controls with clean dark translucent icon/pill HUD
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)
+                                )
                             )
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = yt.title.ifBlank { "Watch Together" },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = yt.title.ifBlank { "Watch Together" },
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (canManage) {
-                        IconButton(
+                        Surface(
                             onClick = {
                                 interactionNonce += 1
                                 onOpenPlaylist()
                             },
+                            color = Color.Black.copy(alpha = 0.42f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
                             modifier = Modifier
                                 .size(30.dp)
                                 .testTag("youtube_hud_playlist")
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                contentDescription = "YouTube playlist",
-                                tint = Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    contentDescription = "YouTube playlist",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                        IconButton(
+                        Surface(
                             onClick = onStop,
+                            color = Color.Black.copy(alpha = 0.42f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.22f)),
                             modifier = Modifier
                                 .size(30.dp)
                                 .testTag("youtube_hud_stop")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PowerSettingsNew,
-                                contentDescription = "Close YouTube player",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Center playback controls: -10s, Play/Pause, +10s
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(26.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (canManage) {
-                                runJs("window.hirayaSeekBy && window.hirayaSeekBy(-10);")
-                            }
-                        },
-                        enabled = canManage,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FastRewind,
-                            contentDescription = "Rewind 10 seconds",
-                            tint = Color.White.copy(alpha = if (canManage) 0.94f else 0.45f),
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                    Surface(
-                        onClick = {
-                            if (canManage) {
-                                isPlaying = !isPlaying
-                                runJs("window.hirayaTogglePlay && window.hirayaTogglePlay();")
-                            }
-                        },
-                        enabled = canManage,
-                        color = Color.Black.copy(alpha = 0.45f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause video" else "Play video",
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = {
-                            if (canManage) {
-                                runJs("window.hirayaSeekBy && window.hirayaSeekBy(10);")
-                            }
-                        },
-                        enabled = canManage,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FastForward,
-                            contentDescription = "Forward 10 seconds",
-                            tint = Color.White.copy(alpha = if (canManage) 0.94f else 0.45f),
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-
-                // Bottom scrim + mm:ss / mm:ss + loop + mute + cyan seekbar
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.74f))
-                            )
-                        )
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val activeFraction = dragSeekFraction ?: if (durationSec > 0f) {
-                        (currentPosSec / durationSec).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val displayPos = if (dragSeekFraction != null && durationSec > 0f) {
-                        dragSeekFraction!! * durationSec
-                    } else {
-                        currentPosSec
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${formatYouTubeTime(displayPos)} / ${formatYouTubeTime(durationSec)}",
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontFamily = JetBrainsMonoFamily,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    val nextLoop = !isLooping
-                                    isLooping = nextLoop
-                                    runJs("window.hirayaSetLoop && window.hirayaSetLoop($nextLoop);")
-                                },
-                                modifier = Modifier.size(26.dp)
-                            ) {
+                            Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Repeat,
-                                    contentDescription = if (isLooping) "Loop enabled" else "Loop disabled",
-                                    tint = if (isLooping) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(19.dp)
+                                    imageVector = Icons.Rounded.PowerSettingsNew,
+                                    contentDescription = "Close YouTube player",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
+                        }
+                    }
+
+                    // Host center playback controls: -10s, Play/Pause, +10s
+                    Row(
+                        modifier = Modifier.align(Alignment.Center),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                val targetSec = (currentPosSec - 10f).coerceAtLeast(0f)
+                                currentPosSec = targetSec
+                                isSeekStabilizing = true
+                                seekStabilizeNonce += 1
+                                runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
+                                onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
+                            },
+                            color = Color.Black.copy(alpha = 0.44f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FastRewind,
+                                    contentDescription = "Rewind 10 seconds",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                val nextPlaying = !isPlaying
+                                isPlaying = nextPlaying
+                                runJs("window.hirayaTogglePlay && window.hirayaTogglePlay();")
+                                onSyncPlayback(nextPlaying, (currentPosSec * 1000f).toLong().coerceAtLeast(0L))
+                            },
+                            color = Color.Black.copy(alpha = 0.52f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f)),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause video" else "Play video",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                val maxSec = if (durationSec > 0f) durationSec else (currentPosSec + 30f)
+                                val targetSec = (currentPosSec + 10f).coerceAtMost(maxSec)
+                                currentPosSec = targetSec
+                                isSeekStabilizing = true
+                                seekStabilizeNonce += 1
+                                runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
+                                onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
+                            },
+                            color = Color.Black.copy(alpha = 0.44f),
+                            shape = CircleShape,
+                            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f)),
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FastForward,
+                                    contentDescription = "Forward 10 seconds",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom scrim + mm:ss / mm:ss + loop + volume + cyan interactive seekbar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                )
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val activeFraction = dragSeekFraction ?: if (durationSec > 0f) {
+                            (currentPosSec / durationSec).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val displayPos = if (dragSeekFraction != null && durationSec > 0f) {
+                            dragSeekFraction!! * durationSec
+                        } else {
+                            currentPosSec
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${formatYouTubeTime(displayPos)} / ${formatYouTubeTime(durationSec)}",
+                                color = Color.White,
+                                fontSize = 11.5.sp,
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        val nextLoop = !isLooping
+                                        isLooping = nextLoop
+                                        runJs("window.hirayaSetLoop && window.hirayaSetLoop($nextLoop);")
+                                    },
+                                    color = Color.Black.copy(alpha = 0.42f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f)),
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Repeat,
+                                            contentDescription = if (isLooping) "Loop enabled" else "Loop disabled",
+                                            tint = if (isLooping) Color(0xFF24F0E9) else Color.White.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = {
+                                        val nextMuted = !isMuted
+                                        isMuted = nextMuted
+                                        runJs("window.hirayaSetMuted && window.hirayaSetMuted($nextMuted);")
+                                    },
+                                    color = Color.Black.copy(alpha = 0.42f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.20f)),
+                                    modifier = Modifier.size(26.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isMuted || volumeLevel <= 0) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = if (isMuted) "Unmute YouTube" else "Mute YouTube",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(16.dp)
+                                .pointerInput(durationSec) {
+                                    if (durationSec <= 0f) return@pointerInput
+                                    detectTapGestures { offset ->
+                                        val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        val targetSec = frac * durationSec
+                                        currentPosSec = targetSec
+                                        isSeekStabilizing = true
+                                        seekStabilizeNonce += 1
+                                        runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
+                                        onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
+                                    }
+                                }
+                                .pointerInput(durationSec) {
+                                    if (durationSec <= 0f) return@pointerInput
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { offset ->
+                                            interactionNonce += 1
+                                            dragSeekFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        },
+                                        onHorizontalDrag = { change, _ ->
+                                            change.consume()
+                                            interactionNonce += 1
+                                            dragSeekFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                                        },
+                                        onDragEnd = {
+                                            val frac = dragSeekFraction
+                                            dragSeekFraction = null
+                                            if (frac != null) {
+                                                val targetSec = frac * durationSec
+                                                currentPosSec = targetSec
+                                                isSeekStabilizing = true
+                                                seekStabilizeNonce += 1
+                                                runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
+                                                onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            dragSeekFraction = null
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            val barWidth = maxWidth
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color.White.copy(alpha = 0.34f))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(activeFraction.coerceIn(0f, 1f))
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFF24F0E9))
+                            )
+                            val thumbOffsetDp = (barWidth - 9.dp) * activeFraction.coerceIn(0f, 1f)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = thumbOffsetDp)
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Guest / Viewer: ONLY an adjustable dark translucent volume control (mute/unmute + 0..100 slider)
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.62f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 10.dp, bottom = 10.dp)
+                            .testTag("youtube_guest_volume_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             IconButton(
                                 onClick = {
                                     val nextMuted = !isMuted
                                     isMuted = nextMuted
-                                    runJs("window.hirayaSetMuted && window.hirayaSetMuted($nextMuted);")
+                                    val nextVol = if (nextMuted) 0 else volumeLevel.coerceAtLeast(40)
+                                    if (!nextMuted) volumeLevel = nextVol
+                                    runJs("window.hirayaSetVolume && window.hirayaSetVolume($nextVol);")
                                 },
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("youtube_guest_volume_mute_button")
                             ) {
                                 Icon(
-                                    imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    contentDescription = if (isMuted) "Unmute YouTube" else "Mute YouTube",
+                                    imageVector = if (isMuted || volumeLevel <= 0) {
+                                        Icons.AutoMirrored.Rounded.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
+                                    },
+                                    contentDescription = if (isMuted || volumeLevel <= 0) "Unmute YouTube" else "Mute YouTube",
                                     tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
+                            Slider(
+                                value = if (isMuted) 0f else volumeLevel.toFloat(),
+                                onValueChange = { raw ->
+                                    val clamped = raw.roundToInt().coerceIn(0, 100)
+                                    volumeLevel = clamped
+                                    isMuted = clamped <= 0
+                                    interactionNonce += 1
+                                    runJs("window.hirayaSetVolume && window.hirayaSetVolume($clamped);")
+                                },
+                                valueRange = 0f..100f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = Color(0xFF24F0E9),
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                                ),
+                                modifier = Modifier
+                                    .width(116.dp)
+                                    .height(28.dp)
+                                    .testTag("youtube_guest_volume_slider")
+                            )
                         }
-                    }
-
-                    // Sleek Bigo cyan interactive seekbar
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(16.dp)
-                            .pointerInput(canManage, durationSec) {
-                                if (!canManage || durationSec <= 0f) return@pointerInput
-                                detectTapGestures { offset ->
-                                    val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    val targetSec = frac * durationSec
-                                    currentPosSec = targetSec
-                                    runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
-                                }
-                            }
-                            .pointerInput(canManage, durationSec) {
-                                if (!canManage || durationSec <= 0f) return@pointerInput
-                                detectHorizontalDragGestures(
-                                    onDragStart = { offset ->
-                                        interactionNonce += 1
-                                        dragSeekFraction = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    },
-                                    onHorizontalDrag = { change, _ ->
-                                        change.consume()
-                                        interactionNonce += 1
-                                        dragSeekFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                    },
-                                    onDragEnd = {
-                                        val frac = dragSeekFraction
-                                        dragSeekFraction = null
-                                        if (frac != null) {
-                                            val targetSec = frac * durationSec
-                                            currentPosSec = targetSec
-                                            runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        dragSeekFraction = null
-                                    }
-                                )
-                            },
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        val barWidth = maxWidth
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.34f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(activeFraction.coerceIn(0f, 1f))
-                                .height(2.5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFF24F0E9))
-                        )
-                        val thumbOffsetDp = (barWidth - 9.dp) * activeFraction.coerceIn(0f, 1f)
-                        Box(
-                            modifier = Modifier
-                                .offset(x = thumbOffsetDp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
                     }
                 }
             }

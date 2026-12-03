@@ -207,7 +207,11 @@ class LiveKitRoomController(
                 DeviceTier.MID -> 30
                 DeviceTier.HIGH -> 60
             }
-            val targetFps = resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = tierMaxFps)
+            val targetFps = if (canPublish && cameraEnabled) {
+                resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = tierMaxFps)
+            } else {
+                tierMaxFps
+            }
             val captureWidth = if (deviceTier == DeviceTier.LOW) 540 else 720
             val captureHeight = if (deviceTier == DeviceTier.LOW) 960 else 1280
             val targetBitrate = when (deviceTier) {
@@ -461,7 +465,7 @@ class LiveKitRoomController(
         if (!needMic && !needCam) return
 
         mediaEnsureJob = scope.launch {
-            val delays = longArrayOf(280L, 420L, 650L)
+            val delays = longArrayOf(150L, 320L, 600L, 1000L, 1600L)
             for (waitMs in delays) {
                 delay(waitMs)
                 if (!isActive || room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) return@launch

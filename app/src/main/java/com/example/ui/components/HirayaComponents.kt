@@ -880,7 +880,7 @@ fun GiftPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaObsidian
+        containerColor = Color.White
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -898,13 +898,16 @@ fun GiftPickerSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Send Gift to $activeRecipientName",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            color = Color(0xFF0F172A),
+                            fontWeight = FontWeight.Bold
+                        ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Balance: $walletBalance Diamonds",
-                        style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF475569))
                     )
                 }
                 TextButton(
@@ -914,7 +917,7 @@ fun GiftPickerSheet(
                     },
                     modifier = Modifier.testTag("gift_sheet_recharge_button")
                 ) {
-                    Text("Recharge", color = HirayaGold)
+                    Text("Recharge", color = Color(0xFFD97706), fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -928,9 +931,9 @@ fun GiftPickerSheet(
                         val (uid, name) = recipients[idx]
                         val selected = uid == selectedRecipientUid
                         Surface(
-                            color = if (selected) HirayaPink else HirayaSurface,
+                            color = if (selected) HirayaPink else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (selected) HirayaPinkSoft else HirayaBorder),
+                            border = BorderStroke(1.dp, if (selected) HirayaPink else Color(0xFFE2E8F0)),
                             modifier = Modifier.clickable {
                                 selectedRecipientUid = uid
                                 onSelectRecipient?.invoke(uid)
@@ -939,7 +942,7 @@ fun GiftPickerSheet(
                             Text(
                                 text = name,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (selected) Color.White else HirayaTextSecondary,
+                                    color = if (selected) Color.White else Color(0xFF334155),
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 maxLines = 1,
@@ -958,7 +961,7 @@ fun GiftPickerSheet(
                     Text(
                         text = "Free Heat Bag (From Room Daily Tasks)",
                         style = MaterialTheme.typography.labelMedium.copy(
-                            color = HirayaCyan,
+                            color = Color(0xFF0284C7),
                             fontWeight = FontWeight.Bold
                         )
                     )
@@ -970,9 +973,9 @@ fun GiftPickerSheet(
                             val item = usableFreeGifts[idx]
                             Surface(
                                 onClick = { onSendFreeHeatGift(item) },
-                                color = HirayaInnerPanel,
+                                color = Color(0xFFF0F9FF),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.65f)),
+                                border = BorderStroke(1.dp, Color(0xFF7DD3FC)),
                                 modifier = Modifier.testTag("free_heat_gift_${item.id}")
                             ) {
                                 Row(
@@ -985,7 +988,7 @@ fun GiftPickerSheet(
                                         Text(
                                             text = item.name,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = HirayaTextPrimary,
+                                                color = Color(0xFF0F172A),
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             maxLines = 1
@@ -993,7 +996,7 @@ fun GiftPickerSheet(
                                         Text(
                                             text = "x${item.quantity} · Free Send",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = HirayaCyan,
+                                                color = Color(0xFF0284C7),
                                                 fontSize = 10.sp
                                             )
                                         )
@@ -1017,11 +1020,11 @@ fun GiftPickerSheet(
                         modifier = Modifier
                             .clickable { selectedGift = gift }
                             .testTag("gift_item_${gift.id}"),
-                        color = if (isSelected) Color(0xFF282E46) else HirayaSurface,
+                        color = if (isSelected) Color(0xFFFDF2F8) else Color(0xFFF8FAFC),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) HirayaPink else HirayaBorder
+                            color = if (isSelected) HirayaPink else Color(0xFFE2E8F0)
                         )
                     ) {
                         Column(
@@ -1032,14 +1035,20 @@ fun GiftPickerSheet(
                             Text(text = gift.icon, fontSize = 26.sp)
                             Text(
                                 text = gift.name,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.SemiBold
+                                ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
                             Text(
                                 text = "${gift.diamonds} \uD83D\uDC8E",
-                                style = MaterialTheme.typography.labelSmall.copy(color = HirayaChampagneGold)
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color(0xFFB45309),
+                                    fontWeight = FontWeight.Bold
+                                )
                             )
                         }
                     }
@@ -1057,15 +1066,16 @@ fun GiftPickerSheet(
                             .weight(1f)
                             .height(40.dp)
                             .clickable { quantity = q },
-                        color = if (quantity == q) HirayaPink else HirayaSurface,
+                        color = if (quantity == q) HirayaPink else Color(0xFFF8FAFC),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (quantity == q) HirayaPinkSoft else HirayaBorder)
+                        border = BorderStroke(1.dp, if (quantity == q) HirayaPink else Color(0xFFE2E8F0))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = "x$q",
                                 style = MaterialTheme.typography.labelMedium.copy(
-                                    color = if (quantity == q) Color.White else HirayaTextSecondary
+                                    color = if (quantity == q) Color.White else Color(0xFF334155),
+                                    fontWeight = FontWeight.Bold
                                 )
                             )
                         }

@@ -1126,7 +1126,8 @@ service cloud.firestore {
         ])
         && yv.keys().hasOnly([
           'videoId', 'title', 'channelTitle', 'thumbnailUrl',
-          'startedByUid', 'isPlaying', 'startedAtMs'
+          'startedByUid', 'isPlaying', 'startedAtMs',
+          'positionMs', 'updatedAtMs'
         ])
         && yv.videoId is string && yv.videoId.matches('^[a-zA-Z0-9_\\-]{11}$')
         && yv.title is string && yv.title.size() >= 1 && yv.title.size() <= 160
@@ -1134,7 +1135,9 @@ service cloud.firestore {
         && yv.thumbnailUrl is string && yv.thumbnailUrl.size() <= 512
         && isValidId(yv.startedByUid)
         && yv.isPlaying is bool
-        && yv.startedAtMs is int && yv.startedAtMs >= 0;
+        && yv.startedAtMs is int && yv.startedAtMs >= 0
+        && (!('positionMs' in yv) || (yv.positionMs is int && yv.positionMs >= 0 && yv.positionMs <= 86400000))
+        && (!('updatedAtMs' in yv) || (yv.updatedAtMs is int && yv.updatedAtMs >= 0));
     }
 
     function isValidLiveRoomSetupConfig(cfg) {
@@ -1376,7 +1379,7 @@ service cloud.firestore {
             request.auth.uid in existing().get('adminIds', [])
             && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
             && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['maxSeats', 'lockedSeats', 'setupConfig', 'isRestricted', 'youtubeVideo', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['maxSeats', 'lockedSeats', 'setupConfig', 'isRestricted', 'updatedAt'])
             && isApprovedMember()
           )
           || (

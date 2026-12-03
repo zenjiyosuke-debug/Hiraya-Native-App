@@ -873,6 +873,32 @@ class DiscoveryLiveRepository(
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.DELETE, "liveRooms/$roomId/seats/$seatIndex"), e))
     }
 
+    suspend fun removeUserFromAllSeatsInRoom(roomId: String, uid: String): Result<Unit> {
+        if (roomId.isBlank() || uid.isBlank()) return Result.success(Unit)
+        return try {
+            val snap = firestore.collection("liveRooms").document(roomId)
+                .collection("seats")
+                .whereEqualTo("uid", uid)
+                .get()
+                .await()
+            if (!snap.isEmpty) {
+                val batch = firestore.batch()
+                snap.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(e, OperationType.DELETE, "liveRooms/$roomId/seats"),
+                    e
+                )
+            )
+        }
+    }
+
     fun observeViewers(roomId: String): Flow<List<LiveRoomViewer>> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(emptyList())
@@ -1511,6 +1537,7 @@ class DiscoveryLiveRepository(
     suspend fun updateRoomYouTubeVideo(roomId: String, video: LiveRoomYouTubeState?): Result<Unit> = try {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val ytValue: Any? = video?.let {
+            val nowMs = System.currentTimeMillis()
             mapOf(
                 "videoId" to it.videoId.take(11),
                 "title" to it.title.take(160),
@@ -1518,7 +1545,9 @@ class DiscoveryLiveRepository(
                 "thumbnailUrl" to it.thumbnailUrl.take(512),
                 "startedByUid" to it.startedByUid.ifBlank { uid },
                 "isPlaying" to it.isPlaying,
-                "startedAtMs" to it.startedAtMs.coerceAtLeast(0L)
+                "startedAtMs" to it.startedAtMs.coerceAtLeast(0L),
+                "positionMs" to it.positionMs.coerceIn(0L, 86_400_000L),
+                "updatedAtMs" to if (it.updatedAtMs > 0L) it.updatedAtMs else nowMs
             )
         }
         firestore.collection("liveRooms").document(roomId).update(
@@ -1532,6 +1561,20 @@ class DiscoveryLiveRepository(
         throw e
     } catch (e: Exception) {
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
+    }
+
+    suspend fun updateRoomYouTubePlayback(
+        roomId: String,
+        current: LiveRoomYouTubeState,
+        isPlaying: Boolean,
+        positionMs: Long
+    ): Result<Unit> {
+        val updated = current.copy(
+            isPlaying = isPlaying,
+            positionMs = positionMs.coerceIn(0L, 86_400_000L),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        return updateRoomYouTubeVideo(roomId, updated)
     }
 
     private fun mapLiveRoom(d: DocumentSnapshot): LiveRoom {
@@ -1563,7 +1606,9 @@ class DiscoveryLiveRepository(
                 thumbnailUrl = it["thumbnailUrl"] as? String ?: "",
                 startedByUid = it["startedByUid"] as? String ?: "",
                 isPlaying = it["isPlaying"] as? Boolean ?: true,
-                startedAtMs = (it["startedAtMs"] as? Number)?.toLong() ?: 0L
+                startedAtMs = (it["startedAtMs"] as? Number)?.toLong() ?: 0L,
+                positionMs = (it["positionMs"] as? Number)?.toLong() ?: 0L,
+                updatedAtMs = (it["updatedAtMs"] as? Number)?.toLong() ?: 0L
             )
         }
         val locked = (d["lockedSeats"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()

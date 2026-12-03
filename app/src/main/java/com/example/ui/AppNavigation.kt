@@ -1028,6 +1028,7 @@ private fun AuthenticatedAppShell(
                         onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,
                         onSearchYouTube = viewModel::searchYouTubeVideos,
                         onStartYouTube = viewModel::startRoomYouTubeVideo,
+                        onSyncYouTubePlayback = viewModel::syncRoomYouTubePlayback,
                         onStopYouTube = viewModel::stopRoomYouTubeVideo,
                         onMinimize = {
                             viewModel.minimizeRoom()

@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -1704,7 +1705,129 @@ test("Seat reactions: host and seated guests broadcast in real time while unseat
   );
 });
 
+test("YouTube watch-party sync is strictly host-only and guest seat leave removes seat doc", async () => {
+  await seedApprovedUser(ALICE_UID, "alice", "100111222");
+  await seedApprovedUser(BOB_UID, "bob", "100333444");
 
+  const aliceDb = getDb(testEnv.authenticatedContext(ALICE_UID));
+  const bobDb = getDb(testEnv.authenticatedContext(BOB_UID));
 
+  const roomId = "room_yt_host_only_01";
+  const aliceTs = serverTimestamp(aliceDb);
+  const bobTs = serverTimestamp(bobDb);
 
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).set({
+      id: roomId,
+      title: "Music Lounge",
+      roomType: "multi_guest",
+      hostUid: ALICE_UID,
+      hostName: "Display alice",
+      hostAvatar: "",
+      hostBigoId: "100111222",
+      maxSeats: 5,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Music",
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [BOB_UID],
+      hostNetworkStatus: "stable",
+      createdAt: aliceTs,
+      updatedAt: aliceTs,
+    })
+  );
 
+  // Host starts YouTube video with positionMs & updatedAtMs
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: {
+        videoId: "dQw4w9WgXcQ",
+        title: "Test Track",
+        channelTitle: "Hiraya Music",
+        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        startedByUid: ALICE_UID,
+        isPlaying: true,
+        startedAtMs: 1700000000000,
+        positionMs: 0,
+        updatedAtMs: 1700000000000,
+      },
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Host updates real-time playback positionMs & pause state
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: {
+        videoId: "dQw4w9WgXcQ",
+        title: "Test Track",
+        channelTitle: "Hiraya Music",
+        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        startedByUid: ALICE_UID,
+        isPlaying: false,
+        startedAtMs: 1700000000000,
+        positionMs: 64000,
+        updatedAtMs: 1700000064000,
+      },
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Even a room admin / seated guest Bob CANNOT modify or stop YouTube playback
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: {
+        videoId: "dQw4w9WgXcQ",
+        title: "Test Track",
+        channelTitle: "Hiraya Music",
+        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        startedByUid: ALICE_UID,
+        isPlaying: true,
+        startedAtMs: 1700000000000,
+        positionMs: 120000,
+        updatedAtMs: 1700000120000,
+      },
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+  await assertFails(
+    bobDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: null,
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+
+  // Bob takes seat 1 and leaves -> query by uid succeeds & seat deletion succeeds
+  await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("1").set({
+      roomId,
+      seatIndex: 1,
+      uid: BOB_UID,
+      username: "bob",
+      displayName: "Display bob",
+      avatarUrl: "",
+      bigoId: "100333444",
+      familyRole: "Member",
+      isCameraOn: true,
+      isMicOn: true,
+      networkStatus: "stable",
+      joinedAt: bobTs,
+      updatedAt: bobTs,
+    })
+  );
+  const bobSeatsSnap = await assertSucceeds(
+    bobDb.collection("liveRooms").doc(roomId).collection("seats").where("uid", "==", BOB_UID).get()
+  );
+  assert.equal(bobSeatsSnap.size, 1);
+  await assertSucceeds(bobSeatsSnap.docs[0].ref.delete());
+  const afterLeaveSnap = await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).collection("seats").where("uid", "==", BOB_UID).get()
+  );
+  assert.equal(afterLeaveSnap.size, 0);
+});

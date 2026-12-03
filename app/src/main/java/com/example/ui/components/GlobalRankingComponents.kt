@@ -86,7 +86,8 @@ fun RankingSyncStatusBanner(
     syncState: RankingSyncState,
     isEmpty: Boolean,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lightTheme: Boolean = false
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -94,9 +95,9 @@ fun RankingSyncStatusBanner(
     ) {
         if (syncState.isLoading || (syncState.isRefreshing && isEmpty)) {
             Surface(
-                color = HirayaInnerPanel,
+                color = if (lightTheme) Color(0xFFF8FAFC) else HirayaInnerPanel,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, if (lightTheme) Color(0xFFE2E8F0) else HirayaViolet.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ranking_loading_banner")
@@ -109,11 +110,13 @@ fun RankingSyncStatusBanner(
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp,
-                        color = HirayaCyan
+                        color = if (lightTheme) Color(0xFF0284C7) else HirayaCyan
                     )
                     Text(
                         text = "Syncing global leaderboard...",
-                        style = MaterialTheme.typography.labelMedium.copy(color = HirayaTextSecondary)
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = if (lightTheme) Color(0xFF475569) else HirayaTextSecondary
+                        )
                     )
                 }
             }
@@ -121,7 +124,7 @@ fun RankingSyncStatusBanner(
 
         if (!syncState.errorMessage.isNullOrBlank()) {
             Surface(
-                color = HirayaCrimson.copy(alpha = 0.14f),
+                color = if (lightTheme) Color(0xFFFEF2F2) else HirayaCrimson.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.45f)),
                 modifier = Modifier
@@ -136,12 +139,14 @@ fun RankingSyncStatusBanner(
                     Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = "Ranking sync error",
-                        tint = Color(0xFFFCA5A5),
+                        tint = if (lightTheme) HirayaCrimson else Color(0xFFFCA5A5),
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = syncState.errorMessage,
-                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFFECACA)),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = if (lightTheme) Color(0xFF991B1B) else Color(0xFFFECACA)
+                        ),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -150,17 +155,18 @@ fun RankingSyncStatusBanner(
                         onClick = onRetry,
                         modifier = Modifier.testTag("ranking_retry_button")
                     ) {
+                        val retryFg = if (lightTheme) HirayaCrimson else Color.White
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Retry ranking sync",
-                            tint = Color.White,
+                            tint = retryFg,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "Retry",
                             style = MaterialTheme.typography.labelMedium.copy(
-                                color = Color.White,
+                                color = retryFg,
                                 fontWeight = FontWeight.Bold
                             )
                         )
@@ -169,9 +175,9 @@ fun RankingSyncStatusBanner(
             }
         } else if (syncState.isOffline || syncState.isFromCache) {
             Surface(
-                color = HirayaInnerPanel,
+                color = if (lightTheme) Color(0xFFFFFBEB) else HirayaInnerPanel,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, HirayaRankGold.copy(alpha = 0.35f)),
+                border = BorderStroke(1.dp, HirayaRankGold.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("ranking_offline_banner")
@@ -181,10 +187,11 @@ fun RankingSyncStatusBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val goldFg = if (lightTheme) Color(0xFFB45309) else HirayaRankGold
                     Icon(
                         imageVector = Icons.Rounded.CloudOff,
                         contentDescription = "Cached ranking notice",
-                        tint = HirayaRankGold,
+                        tint = goldFg,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
@@ -194,7 +201,7 @@ fun RankingSyncStatusBanner(
                             "Cached snapshot · Reconnecting for live updates"
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = HirayaRankGold,
+                            color = goldFg,
                             fontWeight = FontWeight.SemiBold
                         ),
                         modifier = Modifier.weight(1f)
@@ -211,7 +218,8 @@ fun GlobalRankingPodium(
     category: GlobalRankCategory,
     scoreUnit: String,
     onEntryClick: (GlobalRankEntry) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lightTheme: Boolean = false
 ) {
     val isRoom = category == GlobalRankCategory.ROOM
     val isRich = category == GlobalRankCategory.RICH
@@ -226,6 +234,15 @@ fun GlobalRankingPodium(
             val entry = topThree.getOrNull(idx)
             val rank = idx + 1
             val accent = medalColorForRank(rank)
+            val scoreColor = if (lightTheme) {
+                when (rank) {
+                    1 -> Color(0xFFB45309)
+                    2 -> Color(0xFF475569)
+                    else -> Color(0xFFC2410C)
+                }
+            } else {
+                accent
+            }
             val podiumHeight = if (rank == 1) 186.dp else 164.dp
             val title = entry?.let {
                 when {
@@ -249,7 +266,7 @@ fun GlobalRankingPodium(
             Surface(
                 color = Color.Transparent,
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
-                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                border = BorderStroke(1.dp, if (lightTheme) accent.copy(alpha = 0.55f) else accent.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .weight(1f)
                     .height(podiumHeight)
@@ -261,7 +278,11 @@ fun GlobalRankingPodium(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(accent.copy(alpha = 0.22f), HirayaSurface.copy(alpha = 0.92f))
+                                if (lightTheme) {
+                                    listOf(accent.copy(alpha = 0.16f), Color.White)
+                                } else {
+                                    listOf(accent.copy(alpha = 0.22f), HirayaSurface.copy(alpha = 0.92f))
+                                }
                             )
                         )
                         .padding(horizontal = 6.dp, vertical = 10.dp),
@@ -276,12 +297,12 @@ fun GlobalRankingPodium(
                                 text = "Top $rank",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HirayaTextMuted
+                                color = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
                             )
                             Text(
                                 text = "Open",
                                 fontSize = 10.sp,
-                                color = HirayaTextMuted
+                                color = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
                             )
                         }
                     } else {
@@ -293,7 +314,7 @@ fun GlobalRankingPodium(
                                 Icon(
                                     imageVector = Icons.Rounded.WorkspacePremium,
                                     contentDescription = "Rank 1",
-                                    tint = HirayaRankGold,
+                                    tint = if (lightTheme) Color(0xFFD97706) else HirayaRankGold,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
@@ -330,7 +351,7 @@ fun GlobalRankingPodium(
                                             .align(Alignment.BottomStart)
                                             .size(22.dp)
                                             .clip(CircleShape)
-                                            .background(HirayaSurface)
+                                            .background(if (lightTheme) Color.White else HirayaSurface)
                                             .border(1.5.dp, accent, CircleShape)
                                     ) {
                                         HirayaAvatar(
@@ -364,7 +385,7 @@ fun GlobalRankingPodium(
                                 text = title,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White,
+                                color = if (lightTheme) Color(0xFF0F172A) else Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -373,7 +394,7 @@ fun GlobalRankingPodium(
                                 Text(
                                     text = subText,
                                     fontSize = 9.5.sp,
-                                    color = HirayaTextSecondary,
+                                    color = if (lightTheme) Color(0xFF475569) else HirayaTextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
@@ -387,7 +408,7 @@ fun GlobalRankingPodium(
                                     Icon(
                                         imageVector = Icons.Rounded.Diamond,
                                         contentDescription = null,
-                                        tint = HirayaCyan,
+                                        tint = if (lightTheme) Color(0xFF0284C7) else HirayaCyan,
                                         modifier = Modifier.size(11.dp)
                                     )
                                 }
@@ -396,7 +417,7 @@ fun GlobalRankingPodium(
                                     fontSize = 10.sp,
                                     fontFamily = JetBrainsMonoFamily,
                                     fontWeight = FontWeight.Bold,
-                                    color = accent,
+                                    color = scoreColor,
                                     maxLines = 1
                                 )
                             }
@@ -415,7 +436,8 @@ fun GlobalRankingRowCard(
     scoreUnit: String,
     isCurrentUser: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lightTheme: Boolean = false
 ) {
     val isRoom = category == GlobalRankCategory.ROOM
     val isRich = category == GlobalRankCategory.RICH
@@ -442,8 +464,19 @@ fun GlobalRankingRowCard(
             }
         }
     }
-    val borderColor = if (isCurrentUser) HirayaGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
-    val bgColor = if (isCurrentUser) Color(0xFF231842) else HirayaInnerPanel
+    val borderColor = when {
+        lightTheme && isCurrentUser -> HirayaGold.copy(alpha = 0.85f)
+        lightTheme -> Color(0xFFE2E8F0)
+        isCurrentUser -> HirayaGold.copy(alpha = 0.65f)
+        else -> Color.White.copy(alpha = 0.08f)
+    }
+    val bgColor = when {
+        lightTheme && isCurrentUser -> Color(0xFFFFFBEB)
+        lightTheme -> Color(0xFFF8FAFC)
+        isCurrentUser -> Color(0xFF231842)
+        else -> HirayaInnerPanel
+    }
+    val goldAccent = if (lightTheme) Color(0xFFB45309) else HirayaGold
 
     Surface(
         color = bgColor,
@@ -467,7 +500,7 @@ fun GlobalRankingRowCard(
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = if (isCurrentUser) HirayaGold else HirayaTextSecondary
+                    color = if (isCurrentUser) goldAccent else if (lightTheme) Color(0xFF475569) else HirayaTextSecondary
                 )
                 RankMovementTag(entry.movement, entry.rankDelta)
             }
@@ -485,7 +518,11 @@ fun GlobalRankingRowCard(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                            .border(
+                                1.dp,
+                                if (lightTheme) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.14f),
+                                RoundedCornerShape(12.dp)
+                            )
                     ) {
                         HirayaImage(
                             urlOrKey = entry.roomThumbnail.ifBlank { entry.avatarUrl },
@@ -498,8 +535,8 @@ fun GlobalRankingRowCard(
                             .align(Alignment.BottomEnd)
                             .size(20.dp)
                             .clip(CircleShape)
-                            .background(HirayaSurface)
-                            .border(1.5.dp, HirayaSurface, CircleShape)
+                            .background(if (lightTheme) Color.White else HirayaSurface)
+                            .border(1.5.dp, if (lightTheme) Color.White else HirayaSurface, CircleShape)
                     ) {
                         HirayaAvatar(
                             imageUrl = entry.avatarUrl,
@@ -520,7 +557,7 @@ fun GlobalRankingRowCard(
                         text = title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = if (lightTheme) Color(0xFF0F172A) else Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -535,13 +572,13 @@ fun GlobalRankingRowCard(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HirayaGold
+                                color = goldAccent
                             )
                         }
                     }
                     if (entry.isTrending && !isRich) {
                         Surface(
-                            color = HirayaMagenta.copy(alpha = 0.25f),
+                            color = HirayaMagenta.copy(alpha = if (lightTheme) 0.14f else 0.25f),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Row(
@@ -552,14 +589,14 @@ fun GlobalRankingRowCard(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.TrendingUp,
                                     contentDescription = null,
-                                    tint = HirayaGold,
+                                    tint = goldAccent,
                                     modifier = Modifier.size(10.dp)
                                 )
                                 Text(
                                     text = "Trending",
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = HirayaGold
+                                    color = goldAccent
                                 )
                             }
                         }
@@ -568,7 +605,7 @@ fun GlobalRankingRowCard(
                 Text(
                     text = subtitle,
                     fontSize = 11.sp,
-                    color = HirayaTextSecondary,
+                    color = if (lightTheme) Color(0xFF475569) else HirayaTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -582,7 +619,7 @@ fun GlobalRankingRowCard(
                     Icon(
                         imageVector = Icons.Rounded.Diamond,
                         contentDescription = null,
-                        tint = HirayaCyan,
+                        tint = if (lightTheme) Color(0xFF0284C7) else HirayaCyan,
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -591,7 +628,7 @@ fun GlobalRankingRowCard(
                     fontFamily = JetBrainsMonoFamily,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = HirayaGold
+                    color = goldAccent
                 )
             }
         }
@@ -652,16 +689,20 @@ fun GlobalRankingHistoryCard(
     snapshot: RankingSnapshot,
     scoreUnit: String,
     onInspectWinner: (RankingHistoryWinner) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    lightTheme: Boolean = false
 ) {
     var expanded by remember(snapshot.id) { mutableStateOf(false) }
     val fullList = remember(snapshot) { snapshot.allEntries.ifEmpty { snapshot.winners } }
     val hasMoreThanTopThree = fullList.size > 3
+    val goldAccent = if (lightTheme) Color(0xFFB45309) else HirayaRankGold
+    val cyanAccent = if (lightTheme) Color(0xFF0284C7) else HirayaCyan
+    val violetAccent = if (lightTheme) HirayaViolet else HirayaVioletSoft
 
     Surface(
-        color = HirayaInnerPanel,
+        color = if (lightTheme) Color(0xFFF8FAFC) else HirayaInnerPanel,
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, HirayaRankGold.copy(alpha = 0.28f)),
+        border = BorderStroke(1.dp, if (lightTheme) Color(0xFFE2E8F0) else HirayaRankGold.copy(alpha = 0.28f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("ranking_history_card_${snapshot.id}")
@@ -680,18 +721,18 @@ fun GlobalRankingHistoryCard(
                         text = snapshot.periodLabel.ifBlank { snapshot.periodKey },
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HirayaRankGold
+                        color = goldAccent
                     )
                     if (snapshot.totalParticipants > 0 || snapshot.totalScore > 0) {
                         Text(
                             text = "${snapshot.totalParticipants} ranked · ${formatCompactCount(snapshot.totalScore)} total $scoreUnit",
                             fontSize = 10.sp,
-                            color = HirayaTextMuted
+                            color = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
                         )
                     }
                 }
                 Surface(
-                    color = HirayaCyan.copy(alpha = 0.14f),
+                    color = cyanAccent.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
@@ -699,7 +740,7 @@ fun GlobalRankingHistoryCard(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = HirayaCyan
+                        color = cyanAccent
                     )
                 }
             }
@@ -708,17 +749,19 @@ fun GlobalRankingHistoryCard(
                 HistoryWinnerRow(
                     winner = winner,
                     scoreUnit = scoreUnit,
+                    lightTheme = lightTheme,
                     onClick = { onInspectWinner(winner) }
                 )
             }
 
             AnimatedVisibility(visible = expanded && hasMoreThanTopThree) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = if (lightTheme) Color(0xFFE2E8F0) else Color.White.copy(alpha = 0.08f))
                     fullList.drop(3).forEach { entry ->
                         HistoryWinnerRow(
                             winner = entry,
                             scoreUnit = scoreUnit,
+                            lightTheme = lightTheme,
                             onClick = { onInspectWinner(entry) }
                         )
                     }
@@ -735,7 +778,7 @@ fun GlobalRankingHistoryCard(
                     Text(
                         text = if (expanded) "Hide Full Leaderboard" else "View Full Leaderboard (${fullList.size})",
                         style = MaterialTheme.typography.labelMedium.copy(
-                            color = HirayaVioletSoft,
+                            color = violetAccent,
                             fontWeight = FontWeight.Bold
                         )
                     )
@@ -743,7 +786,7 @@ fun GlobalRankingHistoryCard(
                     Icon(
                         imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                         contentDescription = null,
-                        tint = HirayaVioletSoft,
+                        tint = violetAccent,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -756,6 +799,7 @@ fun GlobalRankingHistoryCard(
 private fun HistoryWinnerRow(
     winner: RankingHistoryWinner,
     scoreUnit: String,
+    lightTheme: Boolean = false,
     onClick: () -> Unit
 ) {
     val isRoom = winner.entryType == "room"
@@ -769,7 +813,14 @@ private fun HistoryWinnerRow(
         "host" -> if (winner.username.isNotBlank()) "@${winner.username}" else "Top Host"
         else -> "@${winner.username.ifBlank { "supporter" }}"
     }
-    val rankColor = if (winner.rank <= 3) medalColorForRank(winner.rank) else HirayaTextSecondary
+    val rankColor = if (winner.rank <= 3) {
+        if (lightTheme && winner.rank == 2) Color(0xFF475569)
+        else if (lightTheme && winner.rank == 1) Color(0xFFB45309)
+        else medalColorForRank(winner.rank)
+    } else {
+        if (lightTheme) Color(0xFF475569) else HirayaTextSecondary
+    }
+    val scoreColor = if (lightTheme) Color(0xFFB45309) else HirayaRankGold
 
     Row(
         modifier = Modifier
@@ -806,8 +857,8 @@ private fun HistoryWinnerRow(
                         .align(Alignment.BottomEnd)
                         .size(15.dp)
                         .clip(CircleShape)
-                        .background(HirayaSurface)
-                        .border(1.dp, HirayaSurface, CircleShape)
+                        .background(if (lightTheme) Color.White else HirayaSurface)
+                        .border(1.dp, if (lightTheme) Color.White else HirayaSurface, CircleShape)
                 ) {
                     HirayaAvatar(
                         imageUrl = winner.avatarUrl,
@@ -830,14 +881,14 @@ private fun HistoryWinnerRow(
                 text = title,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White,
+                color = if (lightTheme) Color(0xFF0F172A) else Color.White,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 fontSize = 10.sp,
-                color = HirayaTextSecondary,
+                color = if (lightTheme) Color(0xFF475569) else HirayaTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -847,7 +898,7 @@ private fun HistoryWinnerRow(
             fontFamily = JetBrainsMonoFamily,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = HirayaRankGold
+            color = scoreColor
         )
     }
 }

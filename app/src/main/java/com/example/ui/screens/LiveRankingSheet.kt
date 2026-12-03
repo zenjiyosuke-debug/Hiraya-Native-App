@@ -265,14 +265,14 @@ fun LiveRankingBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = HirayaSurface,
+        containerColor = Color.White,
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(HirayaSurface)
+                .background(Color.White)
         ) {
             // Top Global Category Tabs + Close X
             Row(
@@ -303,7 +303,7 @@ fun LiveRankingBottomSheet(
                                 text = tab.label,
                                 fontSize = 14.5.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) Color.White else HirayaTextMuted,
+                                color = if (active) Color(0xFF0F172A) else Color(0xFF64748B),
                                 maxLines = 1
                             )
                             Spacer(Modifier.height(4.dp))
@@ -324,7 +324,7 @@ fun LiveRankingBottomSheet(
                         .size(48.dp)
                         .testTag("live_rank_close_button")
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close rankings", tint = HirayaTextSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close rankings", tint = Color(0xFF475569))
                 }
             }
 
@@ -340,9 +340,9 @@ fun LiveRankingBottomSheet(
                     RankingPeriod.entries.forEach { period ->
                         val active = selectedPeriod == period
                         Surface(
-                            color = if (active) HirayaViolet else HirayaInnerPanel,
+                            color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (active) HirayaVioletBright else Color.White.copy(alpha = 0.1f)),
+                            border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0)),
                             modifier = Modifier
                                 .clickable { selectedPeriod = period }
                                 .testTag("live_rank_period_${period.value}")
@@ -352,18 +352,18 @@ fun LiveRankingBottomSheet(
                                 modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
                                 fontSize = 11.5.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) Color.White else HirayaTextSecondary
+                                color = if (active) Color.White else Color(0xFF334155)
                             )
                         }
                     }
                 }
 
                 Surface(
-                    color = if (showHistoryMode) HirayaGold.copy(alpha = 0.2f) else HirayaInnerPanel,
+                    color = if (showHistoryMode) Color(0xFFFFFBEB) else Color(0xFFF8FAFC),
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (showHistoryMode) HirayaGold else Color.White.copy(alpha = 0.12f)
+                        if (showHistoryMode) HirayaGold else Color(0xFFE2E8F0)
                     ),
                     modifier = Modifier
                         .clickable { showHistoryMode = !showHistoryMode }
@@ -377,14 +377,14 @@ fun LiveRankingBottomSheet(
                         Icon(
                             imageVector = Icons.Rounded.History,
                             contentDescription = "Toggle Ranking History",
-                            tint = if (showHistoryMode) HirayaGold else HirayaTextSecondary,
+                            tint = if (showHistoryMode) Color(0xFFB45309) else Color(0xFF334155),
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (showHistoryMode) "Live" else "History",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (showHistoryMode) HirayaGold else HirayaTextSecondary
+                            color = if (showHistoryMode) Color(0xFFB45309) else Color(0xFF334155)
                         )
                     }
                 }
@@ -401,7 +401,7 @@ fun LiveRankingBottomSheet(
                 Text(
                     text = "Global · ${activeWindow.dateRangeLabel}",
                     fontSize = 11.sp,
-                    color = HirayaTextMuted,
+                    color = Color(0xFF64748B),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -413,7 +413,7 @@ fun LiveRankingBottomSheet(
                     Icon(
                         imageVector = Icons.Rounded.Schedule,
                         contentDescription = null,
-                        tint = HirayaCyan,
+                        tint = Color(0xFF0284C7),
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
@@ -421,7 +421,7 @@ fun LiveRankingBottomSheet(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = HirayaCyan
+                        color = Color(0xFF0284C7)
                     )
                 }
             }
@@ -430,7 +430,8 @@ fun LiveRankingBottomSheet(
                 syncState = syncState,
                 isEmpty = if (showHistoryMode) historySnapshots.isEmpty() else entries.isEmpty(),
                 onRetry = { onRefreshRankings(selectedTab.toCategory(), selectedPeriod) },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                lightTheme = true
             )
 
             // Leaderboard Content (Live vs History)
@@ -459,6 +460,7 @@ fun LiveRankingBottomSheet(
                                     snapshot = snapshot,
                                     scoreUnit = scoreUnit,
                                     modifier = Modifier.animateItem(),
+                                    lightTheme = true,
                                     onInspectWinner = { winner ->
                                         if (selectedTab == LiveRankTab.RICH) {
                                             val profile = memberMap[winner.uid] ?: MemberDirectoryProfile(
@@ -504,7 +506,8 @@ fun LiveRankingBottomSheet(
                                     topThree = topThree,
                                     category = selectedTab.toCategory(),
                                     scoreUnit = scoreUnit,
-                                    onEntryClick = handleEntryClick
+                                    onEntryClick = handleEntryClick,
+                                    lightTheme = true
                                 )
                             }
                         } else if (!syncState.isLoading) {
@@ -535,7 +538,8 @@ fun LiveRankingBottomSheet(
                                 onClick = { handleEntryClick(row) },
                                 modifier = Modifier
                                     .animateItem()
-                                    .testTag("live_rank_row_${row.rank}")
+                                    .testTag("live_rank_row_${row.rank}"),
+                                lightTheme = true
                             )
                         }
                     }
@@ -547,18 +551,18 @@ fun LiveRankingBottomSheet(
                     text = hostNavBlockedNote.orEmpty(),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = HirayaGold,
+                    color = Color(0xFFB45309),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
 
-            HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+            HorizontalDivider(color = Color(0xFFE2E8F0))
 
             // Sticky Bottom User Rank Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(HirayaInnerPanel)
+                    .background(Color(0xFFF8FAFC))
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -573,7 +577,7 @@ fun LiveRankingBottomSheet(
                         fontFamily = JetBrainsMonoFamily,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = HirayaChampagneGold
+                        color = Color(0xFFB45309)
                     )
                     HirayaAvatar(
                         imageUrl = account.profilePicture,
@@ -586,7 +590,7 @@ fun LiveRankingBottomSheet(
                             text = account.displayName,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White,
+                            color = Color(0xFF0F172A),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -595,7 +599,7 @@ fun LiveRankingBottomSheet(
                                 "${formatCompactLiveCount(it.score)} $scoreUnit"
                             } ?: "Unranked in ${selectedTab.label}",
                             fontSize = 11.sp,
-                            color = HirayaTextSecondary,
+                            color = Color(0xFF475569),
                             maxLines = 1
                         )
                     }
@@ -626,9 +630,9 @@ fun LiveRankingBottomSheet(
 @Composable
 private fun EmptyRankNoticeCard(title: String, body: String) {
     Surface(
-        color = HirayaInnerPanel,
+        color = Color(0xFFF8FAFC),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -640,13 +644,13 @@ private fun EmptyRankNoticeCard(title: String, body: String) {
                 text = title,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = Color(0xFF0F172A),
                 textAlign = TextAlign.Center
             )
             Text(
                 text = body,
                 fontSize = 12.sp,
-                color = HirayaTextSecondary,
+                color = Color(0xFF475569),
                 textAlign = TextAlign.Center
             )
         }

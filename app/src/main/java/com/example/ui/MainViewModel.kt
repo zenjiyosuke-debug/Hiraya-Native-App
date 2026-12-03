@@ -119,7 +119,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -1551,15 +1553,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _milestoneCelebration.value = null
         inspectedRoomIdFlow.value = roomId
         if (isGuestAccount(acc)) return true
-        val prevSeat = if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
-            activeRoomSeats.value.firstOrNull { it.roomId == prevRoomId && it.uid == acc.uid }
-        } else null
         viewModelScope.launch {
             if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
-                if (prevSeat != null) {
-                    liveRepo.leaveSeat(prevRoomId, prevSeat.seatIndex)
+                withContext(NonCancellable) {
+                    liveRepo.removeUserFromAllSeatsInRoom(prevRoomId, acc.uid)
+                    liveRepo.leaveViewer(prevRoomId, acc.uid)
                 }
-                liveRepo.leaveViewer(prevRoomId, acc.uid)
+            }
+            if (knownRoom != null && knownRoom.hostUid != acc.uid) {
+                launch {
+                    liveKitController.connectToRoom(
+                        roomId = knownRoom.id,
+                        hostUid = knownRoom.hostUid,
+                        localUid = acc.uid,
+                        canPublish = false,
+                        cameraEnabled = false,
+                        micEnabled = false,
+                        useFrontCamera = true
+                    )
+                }
             }
             liveRepo.joinViewer(roomId, acc)
         }
@@ -1622,12 +1634,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!uid.isNullOrBlank()) {
-            val seat = activeRoomSeats.value.firstOrNull { it.roomId == roomId && it.uid == uid }
             viewModelScope.launch {
-                if (seat != null) {
-                    liveRepo.leaveSeat(roomId, seat.seatIndex)
+                withContext(NonCancellable) {
+                    liveRepo.removeUserFromAllSeatsInRoom(roomId, uid)
+                    liveRepo.leaveViewer(roomId, uid)
                 }
-                liveRepo.leaveViewer(roomId, uid)
             }
         }
     }
@@ -1654,12 +1665,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
-            val seat = activeRoomSeats.value.firstOrNull { it.uid == uid }
             viewModelScope.launch {
-                if (seat != null) {
-                    liveRepo.leaveSeat(roomId, seat.seatIndex)
+                withContext(NonCancellable) {
+                    liveRepo.removeUserFromAllSeatsInRoom(roomId, uid)
+                    liveRepo.leaveViewer(roomId, uid)
                 }
-                liveRepo.leaveViewer(roomId, uid)
             }
         }
     }
@@ -1867,7 +1877,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRoomYouTubeVideo(roomId: String, video: YouTubeSearchResult) {
         val acc = currentAccount.value ?: return
+        val room = activeRoom.value?.takeIf { it.id == roomId }
+            ?: liveRooms.value.firstOrNull { it.id == roomId }
+        if (room != null && room.hostUid != acc.uid) {
+            showBanner("Only the room host can control YouTube playback.", isError = true)
+            return
+        }
         viewModelScope.launch {
+            val nowMs = System.currentTimeMillis()
             val state = LiveRoomYouTubeState(
                 videoId = video.videoId,
                 title = video.title,
@@ -1875,7 +1892,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 thumbnailUrl = video.thumbnailUrl,
                 startedByUid = acc.uid,
                 isPlaying = true,
-                startedAtMs = System.currentTimeMillis()
+                startedAtMs = nowMs,
+                positionMs = 0L,
+                updatedAtMs = nowMs
             )
             if (isGuestAccount(acc)) {
                 _guestRooms.update { rooms ->
@@ -1890,9 +1909,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stopRoomYouTubeVideo(roomId: String) {
+    fun syncRoomYouTubePlayback(roomId: String, isPlaying: Boolean, positionMs: Long) {
+        val acc = currentAccount.value ?: return
+        val room = activeRoom.value?.takeIf { it.id == roomId }
+            ?: liveRooms.value.firstOrNull { it.id == roomId }
+            ?: return
+        if (room.hostUid != acc.uid) return
+        val currentYt = room.youtubeVideo ?: return
+        val clampedPos = positionMs.coerceIn(0L, 86_400_000L)
+        val nowMs = System.currentTimeMillis()
+        if (isGuestAccount(acc)) {
+            _guestRooms.update { rooms ->
+                rooms.map { r ->
+                    if (r.id == roomId && r.youtubeVideo != null) {
+                        r.copy(
+                            youtubeVideo = r.youtubeVideo.copy(
+                                isPlaying = isPlaying,
+                                positionMs = clampedPos,
+                                updatedAtMs = nowMs
+                            )
+                        )
+                    } else r
+                }
+            }
+            return
+        }
         viewModelScope.launch {
-            if (isDebugGuestActive) {
+            liveRepo.updateRoomYouTubePlayback(
+                roomId = roomId,
+                current = currentYt,
+                isPlaying = isPlaying,
+                positionMs = clampedPos
+            )
+        }
+    }
+
+    fun stopRoomYouTubeVideo(roomId: String) {
+        val acc = currentAccount.value ?: return
+        val room = activeRoom.value?.takeIf { it.id == roomId }
+            ?: liveRooms.value.firstOrNull { it.id == roomId }
+        if (room != null && room.hostUid != acc.uid) {
+            showBanner("Only the room host can close YouTube.", isError = true)
+            return
+        }
+        viewModelScope.launch {
+            if (isGuestAccount(acc)) {
                 _guestRooms.update { rooms ->
                     rooms.map { if (it.id == roomId) it.copy(youtubeVideo = null) else it }
                 }

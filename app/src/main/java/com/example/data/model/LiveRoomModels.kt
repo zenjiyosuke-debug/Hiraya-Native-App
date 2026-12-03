@@ -112,7 +112,9 @@ data class LiveRoomYouTubeState(
     val startedByUid: String = "",
     @get:PropertyName("isPlaying") @PropertyName("isPlaying")
     val isPlaying: Boolean = true,
-    val startedAtMs: Long = 0L
+    val startedAtMs: Long = 0L,
+    val positionMs: Long = 0L,
+    val updatedAtMs: Long = 0L
 )
 
 @Keep

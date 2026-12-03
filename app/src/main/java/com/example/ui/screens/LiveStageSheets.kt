@@ -337,7 +337,8 @@ internal fun ThreeLineMenuBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = HirayaSurface,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A),
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
@@ -357,18 +358,18 @@ internal fun ThreeLineMenuBottomSheet(
                         text = "Stage Tools",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color(0xFF0F172A)
                     )
                     Text(
                         text = room.title.ifBlank { room.hostName },
                         fontSize = 11.5.sp,
-                        color = HirayaTextSecondary,
+                        color = Color(0xFF64748B),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close menu", tint = HirayaTextSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close menu", tint = Color(0xFF475569))
                 }
             }
 
@@ -390,7 +391,7 @@ private fun MenuToolSection(
             text = title,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
-            color = HirayaTextSecondary
+            color = Color(0xFF475569)
         )
         itemsList.chunked(5).forEach { rowItems ->
             Row(
@@ -412,19 +413,20 @@ private fun MenuToolSection(
                     ) {
                         Box {
                             Surface(
-                                color = if (tool.active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                color = if (tool.active) HirayaViolet.copy(alpha = 0.12f) else Color.White,
                                 shape = CircleShape,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (tool.active) HirayaVioletBright else Color.White.copy(alpha = 0.12f)
+                                    if (tool.active) HirayaViolet else Color(0xFFE2E8F0)
                                 ),
+                                shadowElevation = 1.dp,
                                 modifier = Modifier.size(46.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = tool.icon,
                                         contentDescription = tool.label,
-                                        tint = if (tool.active) HirayaVioletSoft else Color.White.copy(alpha = 0.92f),
+                                        tint = if (tool.active) HirayaViolet else Color(0xFF0F172A),
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
@@ -452,7 +454,7 @@ private fun MenuToolSection(
                             text = tool.label,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = HirayaTextSecondary,
+                            color = Color(0xFF334155),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
@@ -535,7 +537,8 @@ internal fun GuestSeatSelfControlSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = HirayaSurface,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A),
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
@@ -555,18 +558,18 @@ internal fun GuestSeatSelfControlSheet(
                         text = "My Seat Controls",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = Color(0xFF0F172A)
                     )
                     Text(
                         text = "Seat #${seat.seatIndex + 1} · ${seat.displayName}",
                         fontSize = 11.5.sp,
-                        color = HirayaTextSecondary,
+                        color = Color(0xFF64748B),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close seat controls", tint = HirayaTextSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = "Close seat controls", tint = Color(0xFF475569))
                 }
             }
 
@@ -601,13 +604,15 @@ internal fun LiveStickersBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaSurface,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A),
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(Color.White)
                 .padding(top = 8.dp, bottom = 12.dp)
         ) {
             Box(
@@ -619,7 +624,7 @@ internal fun LiveStickersBottomSheet(
                 Box(
                     modifier = Modifier
                         .size(width = 36.dp, height = 4.dp)
-                        .background(Color.White.copy(alpha = 0.22f), CircleShape)
+                        .background(Color(0xFFCBD5E1), CircleShape)
                 )
             }
 
@@ -629,7 +634,7 @@ internal fun LiveStickersBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(198.dp)
-                        .background(HirayaVoid)
+                        .background(Color.White)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -661,7 +666,7 @@ internal fun LiveStickersBottomSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(198.dp)
-                        .background(HirayaVoid)
+                        .background(Color.White)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -688,7 +693,7 @@ internal fun LiveStickersBottomSheet(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(HirayaSurface)
+                    .background(Color.White)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -696,11 +701,11 @@ internal fun LiveStickersBottomSheet(
                 navTabs.forEach { (tabId, label) ->
                     val active = selectedTab == tabId
                     Surface(
-                        color = if (active) HirayaPink.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                        color = if (active) HirayaPink.copy(alpha = 0.14f) else Color.White,
                         shape = CircleShape,
                         border = BorderStroke(
-                            width = if (active) 1.5.dp else 0.8.dp,
-                            color = if (active) HirayaPink else Color.White.copy(alpha = 0.12f)
+                            width = if (active) 1.5.dp else 1.dp,
+                            color = if (active) HirayaPink else Color(0xFFE2E8F0)
                         ),
                         modifier = Modifier
                             .size(48.dp)
@@ -750,7 +755,8 @@ internal fun RoomStageCustomizeSheet(
     val activeSetup = room?.setupConfig ?: LiveRoomSetupConfig()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaSurface,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A),
         scrimColor = if (!isVoiceOnly) Color.Black.copy(alpha = 0.16f) else BottomSheetDefaults.ScrimColor
     ) {
         SyncImmersiveDialogWindow()
@@ -761,10 +767,10 @@ internal fun RoomStageCustomizeSheet(
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text("Stage Customize & Effects", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text("Stage Customize & Effects", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0F172A))
 
             if (isHost && room != null && room.maxSeats > 0) {
-                Text("Room Theme (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaGold)
+                Text("Room Theme (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -783,9 +789,9 @@ internal fun RoomStageCustomizeSheet(
                             }
                         ) {
                             Surface(
-                                color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                                border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -793,7 +799,12 @@ internal fun RoomStageCustomizeSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     MicDecorSlotIcon(decorId = preset.defaultMicDecorId, isLocked = false, size = 18.dp)
-                                    Text(preset.name, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text(
+                                        preset.name,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else Color(0xFF0F172A)
+                                    )
                                 }
                             }
                         }
@@ -801,7 +812,7 @@ internal fun RoomStageCustomizeSheet(
                 }
 
                 if (isVoiceOnly) {
-                    Text("Stage Layout (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                    Text("Stage Layout (Synced Live)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -814,15 +825,15 @@ internal fun RoomStageCustomizeSheet(
                                 }
                             ) {
                                 Surface(
-                                    color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                    color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                                    border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0))
                                 ) {
                                     Text(
                                         text = label,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
+                                        color = if (active) Color.White else Color(0xFF0F172A),
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                     )
                                 }
@@ -830,7 +841,7 @@ internal fun RoomStageCustomizeSheet(
                         }
                     }
 
-                    Text("Partner Seat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                    Text("Partner Seat", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         listOf(
                             "none" to "Off",
@@ -856,9 +867,9 @@ internal fun RoomStageCustomizeSheet(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Surface(
-                                    color = if (active) HirayaViolet.copy(alpha = 0.30f) else HirayaInnerPanel,
+                                    color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f)),
+                                    border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -870,7 +881,13 @@ internal fun RoomStageCustomizeSheet(
                                             style = styleId,
                                             modifier = Modifier.width(30.dp).height(16.dp)
                                         )
-                                        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                                        Text(
+                                            label,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (active) Color.White else Color(0xFF0F172A),
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
@@ -878,7 +895,7 @@ internal fun RoomStageCustomizeSheet(
                     }
                 }
 
-                Text("Mic Decor (Circle+, Sofa+, Heart+)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Text("Mic Decor (Circle+, Sofa+, Heart+)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     HirayaCatalogs.MIC_DECORS.forEach { (id, label) ->
                         val active = activeSetup.micDecorId == id
@@ -889,9 +906,9 @@ internal fun RoomStageCustomizeSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Surface(
-                                color = if (active) HirayaViolet.copy(alpha = 0.30f) else HirayaInnerPanel,
+                                color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f)),
+                                border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -900,14 +917,19 @@ internal fun RoomStageCustomizeSheet(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     MicDecorSlotIcon(decorId = id, isLocked = false, size = 28.dp)
-                                    Text(label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text(
+                                        label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else Color(0xFF0F172A)
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                Text("Voice Waves", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Text("Voice Waves", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -920,9 +942,9 @@ internal fun RoomStageCustomizeSheet(
                             }
                         ) {
                             Surface(
-                                color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                                color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, if (active) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.14f))
+                                border = BorderStroke(1.dp, if (active) HirayaViolet else Color(0xFFE2E8F0))
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -942,7 +964,12 @@ internal fun RoomStageCustomizeSheet(
                                             showRing = false
                                         )
                                     }
-                                    Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Text(
+                                        label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else Color(0xFF0F172A)
+                                    )
                                 }
                             }
                         }
@@ -961,11 +988,12 @@ internal fun RoomStageCustomizeSheet(
                     },
                     onUpdateAdjust = onUpdateBeautyAdjust,
                     onSelectFillLight = onSelectFillLight,
-                    title = "Beauty & Preset Filters"
+                    title = "Beauty & Preset Filters",
+                    lightTheme = true
                 )
             }
 
-            Text("Stage Effects", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+            Text("Stage Effects", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -974,16 +1002,16 @@ internal fun RoomStageCustomizeSheet(
                     val active = effectId == preset.id
                     ClickBouncePresetBox(onClick = { onSelectEffect(preset.id) }) {
                         Surface(
-                            color = if (active) HirayaViolet.copy(alpha = 0.28f) else HirayaInnerPanel,
+                            color = if (active) HirayaViolet else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (active) preset.accentColor else Color.White.copy(alpha = 0.12f))
+                            border = BorderStroke(1.dp, if (active) preset.accentColor else Color(0xFFE2E8F0))
                         ) {
                             Text(
                                 text = preset.label,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = if (active) Color.White else Color(0xFF0F172A)
                             )
                         }
                     }
@@ -1000,7 +1028,11 @@ internal fun LiveViewersSheet(
     viewers: List<LiveRoomViewer>,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A)
+    ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
@@ -1008,14 +1040,17 @@ internal fun LiveViewersSheet(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("Room Viewers (${viewers.size})", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Room Viewers (${viewers.size})",
+                style = MaterialTheme.typography.titleLarge.copy(color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
+            )
             LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(viewers, key = { it.uid }) { v ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         HirayaAvatar(v.avatarUrl, v.displayName, size = 40.dp, role = v.familyRole, isOnline = true)
                         Column {
-                            Text(v.displayName, style = MaterialTheme.typography.titleSmall)
-                            Text("Lv.${v.userLevel} · VIP ${v.vipLevel}", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary))
+                            Text(v.displayName, style = MaterialTheme.typography.titleSmall.copy(color = Color(0xFF0F172A)))
+                            Text("Lv.${v.userLevel} · VIP ${v.vipLevel}", style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF64748B)))
                         }
                     }
                 }
@@ -1045,7 +1080,11 @@ internal fun LiveSeatRequestsSheet(
         room.maxSeats <= 8 -> 9
         else -> 12
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaObsidian) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A)
+    ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
@@ -1053,10 +1092,13 @@ internal fun LiveSeatRequestsSheet(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("Seats & Guest Requests (${seatRequests.size})", style = MaterialTheme.typography.titleLarge)
+            Text(
+                "Seats & Guest Requests (${seatRequests.size})",
+                style = MaterialTheme.typography.titleLarge.copy(color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
+            )
 
             if (canManageSeats && room.maxSeats > 0) {
-                Text("Seat Join Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Text("Seat Join Mode", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1064,11 +1106,11 @@ internal fun LiveSeatRequestsSheet(
                     listOf("open" to "Open Mode (Auto Prompt)", "invitation" to "Invitation Mode (Approval)").forEach { (mode, label) ->
                         val selected = room.seatJoinMode == mode
                         Surface(
-                            color = if (selected) HirayaViolet else HirayaSurface,
+                            color = if (selected) HirayaViolet else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) HirayaLiveCtaCyan else HirayaBorder
+                                if (selected) HirayaViolet else Color(0xFFE2E8F0)
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -1083,7 +1125,7 @@ internal fun LiveSeatRequestsSheet(
                                     text = label,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    color = if (selected) Color.White else Color(0xFF0F172A),
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -1093,7 +1135,7 @@ internal fun LiveSeatRequestsSheet(
             }
 
             if (isHost && (!room.typeEnum.isVoiceOnly || !room.youtubeVideo?.videoId.isNullOrBlank())) {
-                Text("Seat Box Grid Slots", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Text("Seat Box Grid Slots", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1101,11 +1143,11 @@ internal fun LiveSeatRequestsSheet(
                     listOf(4, 6, 9, 12).forEach { totalBoxes ->
                         val selected = activeBoxPreset == totalBoxes
                         Surface(
-                            color = if (selected) HirayaViolet else HirayaSurface,
+                            color = if (selected) HirayaViolet else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (selected) HirayaLiveCtaCyan else HirayaBorder
+                                if (selected) HirayaViolet else Color(0xFFE2E8F0)
                             ),
                             modifier = Modifier
                                 .weight(1f)
@@ -1119,7 +1161,7 @@ internal fun LiveSeatRequestsSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 StudioSeatsArmchairIcon(
-                                    tint = if (selected) HirayaLiveCtaCyan else Color.White.copy(alpha = 0.78f),
+                                    tint = if (selected) Color.White else Color(0xFF334155),
                                     strokeDp = 1.5.dp,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -1128,7 +1170,7 @@ internal fun LiveSeatRequestsSheet(
                                     text = "$totalBoxes",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = if (selected) Color.White else Color(0xFF0F172A)
                                 )
                             }
                         }
@@ -1137,7 +1179,7 @@ internal fun LiveSeatRequestsSheet(
             }
 
             if (canManageSeats && room.maxSeats > 0) {
-                Text("Seat Locks (Tap to toggle)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
+                Text("Seat Locks (Tap to toggle)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFF475569))
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1146,9 +1188,9 @@ internal fun LiveSeatRequestsSheet(
                         val locked = idx in room.lockedSeats
                         val occupied = seats.any { it.seatIndex == idx }
                         Surface(
-                            color = if (locked) Color(0xFF45121B) else HirayaSurface,
+                            color = if (locked) Color(0xFFFEF2F2) else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, if (locked) HirayaCrimson else HirayaBorder),
+                            border = BorderStroke(1.dp, if (locked) HirayaCrimson else Color(0xFFE2E8F0)),
                             modifier = Modifier.clickable(enabled = !occupied) { onToggleSeatLock(room, idx) }
                         ) {
                             Row(
@@ -1159,13 +1201,14 @@ internal fun LiveSeatRequestsSheet(
                                 Icon(
                                     imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                     contentDescription = null,
-                                    tint = if (locked) Color(0xFFFDA4AF) else HirayaEmerald,
+                                    tint = if (locked) HirayaCrimson else Color(0xFF059669),
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
                                     text = if (occupied) "Seat ${idx + 1} (Busy)" else "Seat ${idx + 1}",
                                     fontSize = 11.sp,
-                                    color = Color.White
+                                    color = if (locked) Color(0xFF991B1B) else Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
@@ -1174,7 +1217,7 @@ internal fun LiveSeatRequestsSheet(
             }
 
             if (seatRequests.isEmpty()) {
-                Text("No pending guest requests.", style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextMuted))
+                Text("No pending guest requests.", style = MaterialTheme.typography.bodyMedium.copy(color = Color(0xFF64748B)))
             } else {
                 seatRequests.forEach { req ->
                     Row(
@@ -1184,17 +1227,17 @@ internal fun LiveSeatRequestsSheet(
                     ) {
                         HirayaAvatar(req.avatarUrl, req.displayName, size = 38.dp)
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(req.displayName, style = MaterialTheme.typography.titleSmall)
-                            Text("Requested ${req.requestMode} seat", style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary))
+                            Text(req.displayName, style = MaterialTheme.typography.titleSmall.copy(color = Color(0xFF0F172A)))
+                            Text("Requested ${req.requestMode} seat", style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF64748B)))
                         }
                         if (canManageSeats) {
                             OutlinedButton(
                                 onClick = { onDeclineSeatRequest(room.id, req) },
                                 shape = RoundedCornerShape(999.dp),
-                                border = BorderStroke(1.dp, HirayaBorder),
+                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                                 modifier = Modifier.testTag("decline_seat_req_${req.uid}")
                             ) {
-                                Text("Reject", fontSize = 11.sp, color = Color.White)
+                                Text("Reject", fontSize = 11.sp, color = Color(0xFF0F172A))
                             }
                             Button(
                                 onClick = { onApproveSeatRequest(room, req) },
@@ -1366,22 +1409,21 @@ internal fun LiveDailyTasksSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = HirayaObsidian,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A),
         dragHandle = null
     ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(listOf(HirayaVoid, HirayaObsidian))
-                )
+                .background(Color.White)
         ) {
             // Top Sheet Navigation Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(HirayaObsidian)
+                    .background(Color.White)
                     .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -1413,7 +1455,7 @@ internal fun LiveDailyTasksSheet(
                                     text = label,
                                     fontSize = 14.5.sp,
                                     fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                    color = if (active) HirayaGold else HirayaTextSecondary,
+                                    color = if (active) Color(0xFFB45309) else Color(0xFF64748B),
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1435,7 +1477,7 @@ internal fun LiveDailyTasksSheet(
                                     .width(22.dp)
                                     .height(2.5.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) HirayaGold else Color.Transparent)
+                                    .background(if (active) Color(0xFFD97706) else Color.Transparent)
                             )
                         }
                     }
@@ -1449,12 +1491,12 @@ internal fun LiveDailyTasksSheet(
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "Close",
-                        tint = HirayaTextPrimary,
+                        tint = Color(0xFF0F172A),
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
-            HorizontalDivider(color = HirayaBorder, thickness = 1.dp)
+            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
 
             when (selectedTab) {
                 // TAB 0: Showdown
@@ -1468,9 +1510,9 @@ internal fun LiveDailyTasksSheet(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
-                            color = HirayaSurface,
+                            color = Color.White,
                             shape = RoundedCornerShape(18.dp),
-                            border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
+                            border = BorderStroke(1.dp, Color(0xFFFDE68A)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -1479,9 +1521,9 @@ internal fun LiveDailyTasksSheet(
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                HirayaViolet.copy(alpha = 0.35f),
-                                                HirayaObsidian,
-                                                HirayaGold.copy(alpha = 0.16f)
+                                                HirayaViolet.copy(alpha = 0.08f),
+                                                Color.White,
+                                                Color(0xFFFEF3C7).copy(alpha = 0.7f)
                                             )
                                         )
                                     )
@@ -1497,12 +1539,12 @@ internal fun LiveDailyTasksSheet(
                                         text = room.activeEventTitle.ifBlank { "Room Contribution Showdown" },
                                         fontSize = 17.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = HirayaTextPrimary
+                                        color = Color(0xFF0F172A)
                                     )
                                     Text(
                                         text = "Send gifts and join active mic seats to unlock room milestone rewards and Mystery Gift Packs.",
                                         fontSize = 12.sp,
-                                        color = HirayaTextSecondary
+                                        color = Color(0xFF475569)
                                     )
                                 }
                                 DailyTaskHexEmblem(modifier = Modifier.size(56.dp))
@@ -1510,9 +1552,9 @@ internal fun LiveDailyTasksSheet(
                         }
 
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, HirayaBorder),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -1539,20 +1581,20 @@ internal fun LiveDailyTasksSheet(
                                                 text = room.hostName,
                                                 fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = HirayaTextPrimary
+                                                color = Color(0xFF0F172A)
                                             )
                                             Text(
                                                 text = "Room Rank #$currentRoomHeatRank · ${room.typeEnum.label}",
                                                 fontSize = 11.5.sp,
-                                                color = HirayaGold,
+                                                color = Color(0xFFB45309),
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                         }
                                     }
                                     Surface(
-                                        color = HirayaInnerPanel,
+                                        color = Color.White,
                                         shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f))
+                                        border = BorderStroke(1.dp, Color(0xFFFDE68A))
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1564,7 +1606,7 @@ internal fun LiveDailyTasksSheet(
                                                 text = formatCompactLiveCount(room.heatScore),
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = HirayaGold
+                                                color = Color(0xFFB45309)
                                             )
                                         }
                                     }
@@ -1586,12 +1628,12 @@ internal fun LiveDailyTasksSheet(
                                     OutlinedButton(
                                         onClick = { selectedTab = 1 },
                                         shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(1.dp, HirayaCyan),
+                                        border = BorderStroke(1.dp, Color(0xFF0284C7)),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Text(
                                             text = "Daily Missions",
-                                            color = HirayaCyan,
+                                            color = Color(0xFF0284C7),
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.5.sp
                                         )
@@ -1631,7 +1673,7 @@ internal fun LiveDailyTasksSheet(
                         if (effectiveCycle.isDisabledByPunishment || room.isRestricted) {
                             item {
                                 Surface(
-                                    color = HirayaCrimson.copy(alpha = 0.16f),
+                                    color = Color(0xFFFEF2F2),
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.7f)),
                                     modifier = Modifier
@@ -1654,14 +1696,14 @@ internal fun LiveDailyTasksSheet(
                                                 text = "Room Daily Tasks Disabled",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = Color.White
+                                                color = Color(0xFF991B1B)
                                             )
                                             Text(
                                                 text = effectiveCycle.punishmentReason.ifBlank {
                                                     "This room cycle is restricted due to moderation or policy violation."
                                                 },
                                                 fontSize = 11.5.sp,
-                                                color = HirayaTextSecondary
+                                                color = Color(0xFF7F1D1D)
                                             )
                                         }
                                     }
@@ -1670,9 +1712,9 @@ internal fun LiveDailyTasksSheet(
                         } else if (!RoomDailyTaskEngine.isRoomEligible(room, taskConfig)) {
                             item {
                                 Surface(
-                                    color = HirayaSurface,
+                                    color = Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -1680,12 +1722,12 @@ internal fun LiveDailyTasksSheet(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Info, contentDescription = "Info", tint = HirayaCyan)
+                                        Icon(Icons.Rounded.Info, contentDescription = "Info", tint = Color(0xFF0284C7))
                                         Text(
                                             text = if (!taskConfig.isEnabled) "Room Daily Tasks are currently paused by platform admin."
                                             else "Room Daily Tasks are not enabled for room type '${room.roomType}'.",
                                             fontSize = 12.sp,
-                                            color = HirayaTextSecondary
+                                            color = Color(0xFF475569)
                                         )
                                     }
                                 }
@@ -1695,9 +1737,9 @@ internal fun LiveDailyTasksSheet(
                         // Hero Progress Card
                         item {
                             Surface(
-                                color = HirayaSurface,
+                                color = Color.White,
                                 shape = RoundedCornerShape(18.dp),
-                                border = BorderStroke(1.dp, HirayaVioletBright.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.25f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1706,8 +1748,8 @@ internal fun LiveDailyTasksSheet(
                                         .background(
                                             Brush.verticalGradient(
                                                 listOf(
-                                                    HirayaViolet.copy(alpha = 0.28f),
-                                                    HirayaCardDark
+                                                    HirayaViolet.copy(alpha = 0.08f),
+                                                    Color(0xFFF8FAFC)
                                                 )
                                             )
                                         )
@@ -1725,15 +1767,15 @@ internal fun LiveDailyTasksSheet(
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Surface(
-                                                    color = HirayaGold.copy(alpha = 0.18f),
+                                                    color = Color(0xFFFEF3C7),
                                                     shape = RoundedCornerShape(999.dp),
-                                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.7f))
+                                                    border = BorderStroke(1.dp, Color(0xFFF59E0B))
                                                 ) {
                                                     Text(
                                                         text = "Lv.${effectiveCycle.currentLevel}",
                                                         fontSize = 12.sp,
                                                         fontWeight = FontWeight.ExtraBold,
-                                                        color = HirayaGold,
+                                                        color = Color(0xFFB45309),
                                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                                     )
                                                 }
@@ -1741,7 +1783,7 @@ internal fun LiveDailyTasksSheet(
                                                     text = "Room Contribution Points",
                                                     fontSize = 12.5.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = HirayaTextSecondary
+                                                    color = Color(0xFF475569)
                                                 )
                                             }
                                             Spacer(Modifier.height(4.dp))
@@ -1750,7 +1792,7 @@ internal fun LiveDailyTasksSheet(
                                                 fontSize = 28.sp,
                                                 fontFamily = JetBrainsMonoFamily,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = HirayaTextPrimary,
+                                                color = Color(0xFF0F172A),
                                                 modifier = Modifier.testTag("room_task_total_points")
                                             )
                                             Text(
@@ -1761,7 +1803,7 @@ internal fun LiveDailyTasksSheet(
                                                     "All ${sortedMilestones.size} daily milestones unlocked!"
                                                 },
                                                 fontSize = 11.5.sp,
-                                                color = HirayaCyan,
+                                                color = Color(0xFF0284C7),
                                                 fontWeight = FontWeight.Medium
                                             )
                                         }
@@ -1775,7 +1817,7 @@ internal fun LiveDailyTasksSheet(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Info,
                                                     contentDescription = "Task rules",
-                                                    tint = HirayaTextSecondary
+                                                    tint = Color(0xFF475569)
                                                 )
                                             }
                                             DailyTaskHexEmblem(modifier = Modifier.size(48.dp))
@@ -1784,8 +1826,8 @@ internal fun LiveDailyTasksSheet(
 
                                     LinearProgressIndicator(
                                         progress = { progressFraction },
-                                        color = HirayaGold,
-                                        trackColor = HirayaInnerPanel,
+                                        color = Color(0xFFD97706),
+                                        trackColor = Color(0xFFE2E8F0),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(9.dp)
@@ -1804,14 +1846,14 @@ internal fun LiveDailyTasksSheet(
                                             Icon(
                                                 imageVector = Icons.Rounded.Schedule,
                                                 contentDescription = "Daily reset countdown",
-                                                tint = HirayaGoldLight,
+                                                tint = Color(0xFFD97706),
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = "Resets in ${formatDailyCountdown(cycleWindow.countdownMs)} (${taskConfig.timezoneId})",
                                                 fontSize = 11.sp,
                                                 fontFamily = JetBrainsMonoFamily,
-                                                color = HirayaTextSecondary
+                                                color = Color(0xFF475569)
                                             )
                                         }
                                         if (myContribution != null) {
@@ -1819,16 +1861,16 @@ internal fun LiveDailyTasksSheet(
                                                 text = "You: +${formatTaskNumber(myContribution.totalPoints)} pts",
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = HirayaEmerald
+                                                color = Color(0xFF059669)
                                             )
                                         }
                                     }
 
                                     AnimatedVisibility(visible = showRulesNote) {
                                         Surface(
-                                            color = HirayaInnerPanel,
+                                            color = Color.White,
                                             shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, HirayaBorder),
+                                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Column(
@@ -1839,7 +1881,7 @@ internal fun LiveDailyTasksSheet(
                                                     text = "Contribution Formulas & Rules",
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = HirayaGold
+                                                    color = Color(0xFFB45309)
                                                 )
                                                 Text(
                                                     text = "• Completed Gift Beans: ${taskConfig.pointsPerBean} pt per Bean (failed/canceled/reversed excluded).\n" +
@@ -1847,7 +1889,7 @@ internal fun LiveDailyTasksSheet(
                                                         "• Unique Gift Givers: +${taskConfig.giverPointPerUniqueUid} pt per unique UID once per daily cycle.\n" +
                                                         "• Eligibility: Contributors active before milestone unlock (policy: ${taskConfig.postThresholdWindowPolicy}). Past-cycle rewards remain claimable for ${taskConfig.claimWindowHours}h.",
                                                     fontSize = 11.sp,
-                                                    color = HirayaTextSecondary,
+                                                    color = Color(0xFF475569),
                                                     lineHeight = 15.sp
                                                 )
                                             }
@@ -1860,9 +1902,9 @@ internal fun LiveDailyTasksSheet(
                         // Milestone Level Stepper (LV 1 -> LV 6)
                         item {
                             Surface(
-                                color = HirayaSurface,
+                                color = Color.White,
                                 shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, HirayaBorder),
+                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1873,7 +1915,7 @@ internal fun LiveDailyTasksSheet(
                                         text = "Milestone Progression",
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = HirayaTextPrimary
+                                        color = Color(0xFF0F172A)
                                     )
                                     Row(
                                         modifier = Modifier
@@ -1895,15 +1937,15 @@ internal fun LiveDailyTasksSheet(
 
                                             val pillBorder = when {
                                                 isClaimable -> HirayaMagenta
-                                                completed -> HirayaEmerald
-                                                isActiveNext -> HirayaCyan
-                                                else -> HirayaBorder
+                                                completed -> Color(0xFF059669)
+                                                isActiveNext -> Color(0xFF0284C7)
+                                                else -> Color(0xFFCBD5E1)
                                             }
                                             val pillBg = when {
-                                                isClaimable -> HirayaMagenta.copy(alpha = 0.18f)
-                                                completed -> HirayaEmerald.copy(alpha = 0.14f)
-                                                isActiveNext -> HirayaCyan.copy(alpha = 0.12f)
-                                                else -> HirayaInnerPanel
+                                                isClaimable -> HirayaMagenta.copy(alpha = 0.12f)
+                                                completed -> Color(0xFFECFDF5)
+                                                isActiveNext -> Color(0xFFF0F9FF)
+                                                else -> Color(0xFFF8FAFC)
                                             }
                                             Surface(
                                                 color = pillBg,
@@ -1918,13 +1960,13 @@ internal fun LiveDailyTasksSheet(
                                                         text = "LV.${m.level}",
                                                         fontSize = 11.5.sp,
                                                         fontWeight = FontWeight.ExtraBold,
-                                                        color = if (completed) HirayaGold else HirayaTextPrimary
+                                                        color = if (completed) Color(0xFFB45309) else Color(0xFF0F172A)
                                                     )
                                                     Text(
                                                         text = formatCompactLiveCount(m.threshold),
                                                         fontSize = 10.sp,
                                                         fontFamily = JetBrainsMonoFamily,
-                                                        color = HirayaTextSecondary
+                                                        color = Color(0xFF64748B)
                                                     )
                                                     Text(
                                                         text = when {
@@ -1940,7 +1982,7 @@ internal fun LiveDailyTasksSheet(
                                                 }
                                             }
                                             if (idx < sortedMilestones.lastIndex) {
-                                                Text("→", color = HirayaTextMuted, fontSize = 12.sp)
+                                                Text("→", color = Color(0xFF94A3B8), fontSize = 12.sp)
                                             }
                                         }
                                     }
@@ -1958,7 +2000,7 @@ internal fun LiveDailyTasksSheet(
                                     title = "Beans",
                                     points = effectiveCycle.beansPoints,
                                     subtitle = "${formatCompactLiveCount(effectiveCycle.beansReceived)} Beans (1:1)",
-                                    accent = HirayaGold,
+                                    accent = Color(0xFFD97706),
                                     actionLabel = "Gift",
                                     onAction = onOpenGift,
                                     modifier = Modifier.weight(1f)
@@ -1967,7 +2009,7 @@ internal fun LiveDailyTasksSheet(
                                     title = "Mic Guests",
                                     points = effectiveCycle.micPoints,
                                     subtitle = "${effectiveCycle.uniqueGuestsCount} unique UIDs",
-                                    accent = HirayaCyan,
+                                    accent = Color(0xFF0284C7),
                                     actionLabel = if (isHost || isSeatedGuest) "On Mic" else "Join",
                                     actionEnabled = !isHost && !isSeatedGuest,
                                     onAction = onJoinSeat,
@@ -1977,7 +2019,7 @@ internal fun LiveDailyTasksSheet(
                                     title = "Givers",
                                     points = effectiveCycle.giverPoints,
                                     subtitle = "${effectiveCycle.uniqueGiversCount} unique UIDs",
-                                    accent = HirayaMagenta,
+                                    accent = Color(0xFFC026D3),
                                     actionLabel = "Send",
                                     onAction = onOpenGift,
                                     modifier = Modifier.weight(1f)
@@ -1996,9 +2038,9 @@ internal fun LiveDailyTasksSheet(
                                     snap?.ownerClaimed == true || RoomDailyTaskEngine.ownerClaimId(m.level, currentUid) in claimedIds
                                 }
                                 Surface(
-                                    color = HirayaGold.copy(alpha = 0.12f),
+                                    color = Color(0xFFFFFBEB),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, Color(0xFFFDE68A)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -2009,7 +2051,7 @@ internal fun LiveDailyTasksSheet(
                                         Icon(
                                             imageVector = Icons.Rounded.WorkspacePremium,
                                             contentDescription = "Host Owner Bonus",
-                                            tint = HirayaGold,
+                                            tint = Color(0xFFD97706),
                                             modifier = Modifier.size(24.dp)
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
@@ -2017,12 +2059,12 @@ internal fun LiveDailyTasksSheet(
                                                 text = "Room Owner Special Rewards",
                                                 fontSize = 13.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = HirayaGold
+                                                color = Color(0xFFB45309)
                                             )
                                             Text(
                                                 text = "Host bonuses unlocked: $unlockedHostCount/${sortedMilestones.size} · Claimed: $claimedHostCount",
                                                 fontSize = 11.sp,
-                                                color = HirayaTextSecondary
+                                                color = Color(0xFF78350F)
                                             )
                                         }
                                     }
@@ -2036,7 +2078,7 @@ internal fun LiveDailyTasksSheet(
                                 text = "Milestone Rewards & Mystery Gift Packs",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HirayaTextPrimary
+                                color = Color(0xFF0F172A)
                             )
                         }
 
@@ -2085,7 +2127,7 @@ internal fun LiveDailyTasksSheet(
                                     text = "Regular & Recurring Tasks",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = HirayaTextPrimary,
+                                    color = Color(0xFF0F172A),
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
@@ -2127,15 +2169,15 @@ internal fun LiveDailyTasksSheet(
                                     text = "Unclaimed Past Daily Cycles (Offline Claim)",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = HirayaCyan,
+                                    color = Color(0xFF0284C7),
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                             items(pastClaimableCycles, key = { "past_${it.dateKey}" }) { pastCycle ->
                                 Surface(
-                                    color = HirayaSurface,
+                                    color = Color.White,
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, HirayaCyan.copy(alpha = 0.5f)),
+                                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
@@ -2151,13 +2193,13 @@ internal fun LiveDailyTasksSheet(
                                                 text = "Cycle ${pastCycle.dateKey} · Lv.${pastCycle.currentLevel}",
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = HirayaTextPrimary
+                                                color = Color(0xFF0F172A)
                                             )
                                             Text(
                                                 text = "${formatTaskNumber(pastCycle.totalPoints)} pts",
                                                 fontSize = 11.5.sp,
                                                 fontFamily = JetBrainsMonoFamily,
-                                                color = HirayaGold
+                                                color = Color(0xFFB45309)
                                             )
                                         }
                                         Row(
@@ -2171,10 +2213,10 @@ internal fun LiveDailyTasksSheet(
                                                 if (snap?.completed == true && currentUid in snap.eligibleContributorUids) {
                                                     OutlinedButton(
                                                         onClick = { onClaimContributorMilestone(pastCycle, m) },
-                                                        border = BorderStroke(1.dp, HirayaGold),
+                                                        border = BorderStroke(1.dp, Color(0xFFD97706)),
                                                         shape = RoundedCornerShape(999.dp)
                                                     ) {
-                                                        Text("Claim Lv.${m.level}", fontSize = 11.sp, color = HirayaGold)
+                                                        Text("Claim Lv.${m.level}", fontSize = 11.sp, color = Color(0xFFB45309))
                                                     }
                                                 }
                                                 if (snap?.completed == true && isHost && !snap.ownerClaimed) {
@@ -2206,12 +2248,12 @@ internal fun LiveDailyTasksSheet(
                                     text = "Room Contributors (${contributors.size})",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = HirayaTextPrimary
+                                    color = Color(0xFF0F172A)
                                 )
                                 Text(
                                     text = "By Points",
                                     fontSize = 11.sp,
-                                    color = HirayaTextMuted
+                                    color = Color(0xFF64748B)
                                 )
                             }
                         }
@@ -2219,15 +2261,15 @@ internal fun LiveDailyTasksSheet(
                         if (contributors.isEmpty()) {
                             item {
                                 Surface(
-                                    color = HirayaSurface,
+                                    color = Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
                                         text = "No contributions recorded in this daily cycle yet. Send a gift or join the mic to earn the first points!",
                                         fontSize = 12.sp,
-                                        color = HirayaTextSecondary,
+                                        color = Color(0xFF475569),
                                         modifier = Modifier.padding(14.dp)
                                     )
                                 }
@@ -2241,7 +2283,7 @@ internal fun LiveDailyTasksSheet(
                                 item {
                                     OutlinedButton(
                                         onClick = onLoadMoreContributors,
-                                        border = BorderStroke(1.dp, HirayaVioletMid),
+                                        border = BorderStroke(1.dp, HirayaViolet),
                                         shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -2249,7 +2291,7 @@ internal fun LiveDailyTasksSheet(
                                     ) {
                                         Text(
                                             text = "Load More Contributors",
-                                            color = HirayaVioletSoft,
+                                            color = HirayaViolet,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
@@ -2265,15 +2307,15 @@ internal fun LiveDailyTasksSheet(
                                     text = "Your Recent Room Rewards",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = HirayaTextPrimary,
+                                    color = Color(0xFF0F172A),
                                     modifier = Modifier.padding(top = 4.dp)
                                 )
                             }
                             items(roomHist, key = { "rhist_${it.id}" }) { entry ->
                                 Surface(
-                                    color = HirayaInnerPanel,
+                                    color = Color(0xFFF8FAFC),
                                     shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, HirayaBorder),
+                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -2286,19 +2328,19 @@ internal fun LiveDailyTasksSheet(
                                                 text = "${entry.rewardTitle} x${entry.quantity}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = HirayaTextPrimary
+                                                color = Color(0xFF0F172A)
                                             )
                                             Text(
                                                 text = "${entry.dateKey} · ${entry.rarity}",
                                                 fontSize = 10.5.sp,
-                                                color = HirayaTextMuted
+                                                color = Color(0xFF64748B)
                                             )
                                         }
                                         Text(
                                             text = entry.claimKind.replace("_", " ").uppercase(Locale.US),
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = HirayaGold
+                                            color = Color(0xFFB45309)
                                         )
                                     }
                                 }
@@ -2317,7 +2359,7 @@ internal fun LiveDailyTasksSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(HirayaObsidian)
+                            .background(Color.White)
                     ) {
                         Row(
                             modifier = Modifier
@@ -2335,18 +2377,18 @@ internal fun LiveDailyTasksSheet(
                             ) {
                                 Surface(
                                     shape = CircleShape,
-                                    border = BorderStroke(1.dp, HirayaTextMuted),
+                                    border = BorderStroke(1.dp, Color(0xFF64748B)),
                                     color = Color.Transparent,
                                     modifier = Modifier.size(14.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text("?", fontSize = 9.sp, color = HirayaTextSecondary, fontWeight = FontWeight.Bold)
+                                        Text("?", fontSize = 9.sp, color = Color(0xFF475569), fontWeight = FontWeight.Bold)
                                     }
                                 }
                                 Text(
                                     text = "Rules",
                                     fontSize = 11.5.sp,
-                                    color = HirayaTextSecondary,
+                                    color = Color(0xFF475569),
                                     fontWeight = FontWeight.Medium
                                 )
                             }
@@ -2354,9 +2396,9 @@ internal fun LiveDailyTasksSheet(
 
                         if (showRulesNote) {
                             Surface(
-                                color = HirayaSurface,
+                                color = Color(0xFFFFFBEB),
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, Color(0xFFFDE68A)),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -2364,7 +2406,7 @@ internal fun LiveDailyTasksSheet(
                                 Text(
                                     text = "Real-time Heat List ranks active live rooms by live heat, gifts, taps, and seated guest activity.",
                                     fontSize = 11.5.sp,
-                                    color = HirayaGold,
+                                    color = Color(0xFF92400E),
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -2423,9 +2465,9 @@ internal fun LiveDailyTasksSheet(
                             }
                         }
 
-                        HorizontalDivider(color = HirayaBorder, thickness = 1.dp)
+                        HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFFF8FAFC),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -2439,7 +2481,7 @@ internal fun LiveDailyTasksSheet(
                                     text = currentRoomHeatRank.toString(),
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = HirayaGold,
+                                    color = Color(0xFFB45309),
                                     modifier = Modifier.width(28.dp),
                                     textAlign = TextAlign.Center
                                 )
@@ -2453,7 +2495,7 @@ internal fun LiveDailyTasksSheet(
                                     text = room.hostName,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = HirayaTextPrimary,
+                                    color = Color(0xFF0F172A),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
@@ -2467,7 +2509,7 @@ internal fun LiveDailyTasksSheet(
                                         text = room.heatScore.toString(),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = HirayaGold
+                                        color = Color(0xFFB45309)
                                     )
                                 }
                             }
@@ -2498,7 +2540,7 @@ private fun ContributionCategoryTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = HirayaSurface,
+        color = Color(0xFFF8FAFC),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = modifier
@@ -2518,21 +2560,21 @@ private fun ContributionCategoryTile(
                 fontSize = 14.5.sp,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.ExtraBold,
-                color = HirayaTextPrimary
+                color = Color(0xFF0F172A)
             )
             Text(
                 text = subtitle,
                 fontSize = 10.sp,
-                color = HirayaTextMuted,
+                color = Color(0xFF64748B),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Surface(
                 onClick = onAction,
                 enabled = actionEnabled,
-                color = if (actionEnabled) accent.copy(alpha = 0.22f) else HirayaInnerPanel,
+                color = if (actionEnabled) accent else Color(0xFFE2E8F0),
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, if (actionEnabled) accent else HirayaBorder),
+                border = BorderStroke(1.dp, if (actionEnabled) accent else Color(0xFFCBD5E1)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -2543,7 +2585,7 @@ private fun ContributionCategoryTile(
                         text = actionLabel,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (actionEnabled) Color.White else HirayaTextMuted
+                        color = if (actionEnabled) Color.White else Color(0xFF64748B)
                     )
                 }
             }
@@ -2568,11 +2610,11 @@ private fun MilestoneRewardCard(
 ) {
     val borderColor = when {
         canClaimContributor || canClaimOwner -> HirayaMagenta
-        completed -> HirayaEmerald.copy(alpha = 0.65f)
-        else -> HirayaBorder
+        completed -> Color(0xFF059669).copy(alpha = 0.65f)
+        else -> Color(0xFFE2E8F0)
     }
     Surface(
-        color = HirayaSurface,
+        color = Color.White,
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxWidth()
@@ -2591,15 +2633,15 @@ private fun MilestoneRewardCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
-                        color = if (completed) HirayaGold.copy(alpha = 0.22f) else HirayaInnerPanel,
+                        color = if (completed) Color(0xFFFEF3C7) else Color(0xFFF8FAFC),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (completed) HirayaGold else HirayaBorder)
+                        border = BorderStroke(1.dp, if (completed) Color(0xFFF59E0B) else Color(0xFFE2E8F0))
                     ) {
                         Text(
                             text = "LV.${milestone.level}",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            color = if (completed) HirayaGold else HirayaTextSecondary,
+                            color = if (completed) Color(0xFFB45309) else Color(0xFF475569),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -2608,21 +2650,21 @@ private fun MilestoneRewardCard(
                             text = milestone.title,
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HirayaTextPrimary
+                            color = Color(0xFF0F172A)
                         )
                         Text(
                             text = "${formatTaskNumber(milestone.threshold)} pts required" +
                                 if (completed && completedAtMs > 0L) " · Unlocked ${formatShortTime(completedAtMs)}" else "",
                             fontSize = 10.5.sp,
-                            color = if (completed) HirayaEmerald else HirayaTextMuted
+                            color = if (completed) Color(0xFF059669) else Color(0xFF64748B)
                         )
                     }
                 }
                 if (milestone.mysteryPackTier.isNotBlank()) {
                     Surface(
-                        color = HirayaViolet.copy(alpha = 0.25f),
+                        color = HirayaViolet.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, HirayaVioletBright.copy(alpha = 0.7f))
+                        border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.45f))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -2632,14 +2674,14 @@ private fun MilestoneRewardCard(
                             Icon(
                                 imageVector = Icons.Rounded.CardGiftcard,
                                 contentDescription = "Mystery Pack",
-                                tint = HirayaGold,
+                                tint = Color(0xFFB45309),
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = milestone.mysteryPackTier.replaceFirstChar { it.uppercase() },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HirayaGoldLight
+                                color = HirayaViolet
                             )
                         }
                     }
@@ -2648,9 +2690,9 @@ private fun MilestoneRewardCard(
 
             // Contributor Reward Row
             Surface(
-                color = HirayaInnerPanel,
+                color = Color(0xFFF8FAFC),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, HirayaBorder),
+                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -2663,7 +2705,7 @@ private fun MilestoneRewardCard(
                             text = "Contributor Reward: ${milestone.contributorRewardTitle}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = HirayaTextPrimary
+                            color = Color(0xFF0F172A)
                         )
                         Text(
                             text = when {
@@ -2676,8 +2718,8 @@ private fun MilestoneRewardCard(
                             fontSize = 10.5.sp,
                             color = when {
                                 canClaimContributor -> HirayaMagenta
-                                contributorClaimed -> HirayaEmerald
-                                else -> HirayaTextMuted
+                                contributorClaimed -> Color(0xFF059669)
+                                else -> Color(0xFF64748B)
                             }
                         )
                     }
@@ -2686,10 +2728,10 @@ private fun MilestoneRewardCard(
                         enabled = canClaimContributor,
                         shape = RoundedCornerShape(999.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = HirayaGold,
-                            contentColor = HirayaVoid,
-                            disabledContainerColor = HirayaSurface,
-                            disabledContentColor = HirayaTextMuted
+                            containerColor = Color(0xFFF59E0B),
+                            contentColor = Color.White,
+                            disabledContainerColor = Color(0xFFE2E8F0),
+                            disabledContentColor = Color(0xFF64748B)
                         ),
                         modifier = Modifier.testTag("claim_milestone_lv_${milestone.level}")
                     ) {
@@ -2710,9 +2752,9 @@ private fun MilestoneRewardCard(
             // Room Owner Special Bonus Row (shown to host)
             if (isHost && milestone.ownerBonusTitle.isNotBlank()) {
                 Surface(
-                    color = HirayaGold.copy(alpha = 0.09f),
+                    color = Color(0xFFFFFBEB),
                     shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.38f)),
+                    border = BorderStroke(1.dp, Color(0xFFFDE68A)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2725,7 +2767,7 @@ private fun MilestoneRewardCard(
                                 text = "Owner Bonus: ${milestone.ownerBonusTitle}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HirayaGold
+                                color = Color(0xFFB45309)
                             )
                             Text(
                                 text = when {
@@ -2734,7 +2776,7 @@ private fun MilestoneRewardCard(
                                     else -> "Unlocks at Lv.${milestone.level}"
                                 },
                                 fontSize = 10.5.sp,
-                                color = HirayaTextSecondary
+                                color = Color(0xFF78350F)
                             )
                         }
                         Button(
@@ -2744,8 +2786,8 @@ private fun MilestoneRewardCard(
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = HirayaViolet,
                                 contentColor = Color.White,
-                                disabledContainerColor = HirayaSurface,
-                                disabledContentColor = HirayaTextMuted
+                                disabledContainerColor = Color(0xFFE2E8F0),
+                                disabledContentColor = Color(0xFF64748B)
                             ),
                             modifier = Modifier.testTag("claim_owner_lv_${milestone.level}")
                         ) {
@@ -2778,9 +2820,9 @@ private fun RegularTaskCard(
     val target = task.targetCount.coerceAtLeast(1)
     val frac = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
     Surface(
-        color = HirayaSurface,
+        color = Color.White,
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, if (canClaim) HirayaCyan else HirayaBorder),
+        border = BorderStroke(1.dp, if (canClaim) Color(0xFF0284C7) else Color(0xFFE2E8F0)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -2800,18 +2842,18 @@ private fun RegularTaskCard(
                         text = task.title,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HirayaTextPrimary
+                        color = Color(0xFF0F172A)
                     )
                     if (task.frequency == "recurring") {
                         Surface(
-                            color = HirayaCyan.copy(alpha = 0.16f),
+                            color = Color(0xFFE0F2FE),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
                                 text = "$completions/${task.maxCompletions}",
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = HirayaCyan,
+                                color = Color(0xFF0284C7),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -2820,12 +2862,12 @@ private fun RegularTaskCard(
                 Text(
                     text = task.description,
                     fontSize = 11.sp,
-                    color = HirayaTextSecondary
+                    color = Color(0xFF475569)
                 )
                 LinearProgressIndicator(
                     progress = { frac },
-                    color = HirayaCyan,
-                    trackColor = HirayaInnerPanel,
+                    color = Color(0xFF0284C7),
+                    trackColor = Color(0xFFE2E8F0),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(6.dp)
@@ -2834,7 +2876,7 @@ private fun RegularTaskCard(
                 Text(
                     text = "${progress}/$target · Reward: ${task.rewardTitle}",
                     fontSize = 10.5.sp,
-                    color = HirayaGold
+                    color = Color(0xFFB45309)
                 )
             }
             Button(
@@ -2842,10 +2884,10 @@ private fun RegularTaskCard(
                 enabled = canClaim,
                 shape = RoundedCornerShape(999.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = HirayaCyan,
-                    contentColor = HirayaVoid,
-                    disabledContainerColor = HirayaInnerPanel,
-                    disabledContentColor = HirayaTextMuted
+                    containerColor = Color(0xFF0284C7),
+                    contentColor = Color.White,
+                    disabledContainerColor = Color(0xFFE2E8F0),
+                    disabledContentColor = Color(0xFF64748B)
                 ),
                 modifier = Modifier.testTag("claim_regular_task_${task.id}")
             ) {
@@ -2865,9 +2907,9 @@ private fun ContributorRowCard(
     contributor: RoomDailyTaskContributor
 ) {
     Surface(
-        color = HirayaSurface,
+        color = Color.White,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, if (rank <= 3) HirayaGold.copy(alpha = 0.45f) else HirayaBorder),
+        border = BorderStroke(1.dp, if (rank <= 3) Color(0xFFFDE68A) else Color(0xFFE2E8F0)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -2881,10 +2923,10 @@ private fun ContributorRowCard(
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.ExtraBold,
                 color = when (rank) {
-                    1 -> HirayaGold
-                    2 -> HirayaCyan
-                    3 -> HirayaMagenta
-                    else -> HirayaTextMuted
+                    1 -> Color(0xFFB45309)
+                    2 -> Color(0xFF0284C7)
+                    3 -> Color(0xFFC026D3)
+                    else -> Color(0xFF64748B)
                 },
                 modifier = Modifier.width(28.dp)
             )
@@ -2903,20 +2945,20 @@ private fun ContributorRowCard(
                         text = contributor.displayName.ifBlank { "Supporter" },
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HirayaTextPrimary,
+                        color = Color(0xFF0F172A),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (contributor.isHost) {
                         Surface(
-                            color = HirayaGold.copy(alpha = 0.18f),
+                            color = Color(0xFFFEF3C7),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
                                 text = "HOST",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = HirayaGold,
+                                color = Color(0xFFB45309),
                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
@@ -2925,7 +2967,7 @@ private fun ContributorRowCard(
                 Text(
                     text = "Beans ${contributor.beansPoints} · Mic ${contributor.micPoints} · Giver ${contributor.giverPoints}",
                     fontSize = 10.5.sp,
-                    color = HirayaTextSecondary
+                    color = Color(0xFF64748B)
                 )
             }
             Text(
@@ -2933,7 +2975,7 @@ private fun ContributorRowCard(
                 fontSize = 13.sp,
                 fontFamily = JetBrainsMonoFamily,
                 fontWeight = FontWeight.ExtraBold,
-                color = HirayaGold
+                color = Color(0xFFB45309)
             )
         }
     }
@@ -2951,14 +2993,14 @@ private fun HeatPodiumCard(
     val cardHeight = if (rank == 1) 172.dp else 150.dp
     val avatarSize = if (rank == 1) 66.dp else 54.dp
     val gradientColors = when (rank) {
-        1 -> listOf(HirayaGold.copy(alpha = 0.28f), HirayaSurface, HirayaInnerPanel)
-        2 -> listOf(HirayaCyan.copy(alpha = 0.24f), HirayaSurface, HirayaInnerPanel)
-        else -> listOf(HirayaMagenta.copy(alpha = 0.22f), HirayaSurface, HirayaInnerPanel)
+        1 -> listOf(Color(0xFFFEF3C7), Color.White, Color(0xFFF8FAFC))
+        2 -> listOf(Color(0xFFE0F2FE), Color.White, Color(0xFFF8FAFC))
+        else -> listOf(Color(0xFFFCE7F3), Color.White, Color(0xFFF8FAFC))
     }
     val ringColor = when (rank) {
-        1 -> HirayaGold
-        2 -> HirayaCyan
-        else -> HirayaMagenta
+        1 -> Color(0xFFD97706)
+        2 -> Color(0xFF0284C7)
+        else -> Color(0xFFC026D3)
     }
 
     Box(
@@ -2988,7 +3030,7 @@ private fun HeatPodiumCard(
                 modifier = Modifier
                     .size(avatarSize + 6.dp)
                     .clip(CircleShape)
-                    .background(HirayaVoid)
+                    .background(Color.White)
                     .border(2.5.dp, ringColor, CircleShape),
                 contentAlignment = Alignment.Center
             ) {
@@ -3004,7 +3046,7 @@ private fun HeatPodiumCard(
                         text = "-",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = HirayaTextMuted
+                        color = Color(0xFF94A3B8)
                     )
                 }
             }
@@ -3017,7 +3059,7 @@ private fun HeatPodiumCard(
                     text = entry?.hostName ?: "Open Spot",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    color = HirayaTextPrimary,
+                    color = Color(0xFF0F172A),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -3030,7 +3072,7 @@ private fun HeatPodiumCard(
                         text = entry?.let { formatCompactLiveCount(it.heatScore) } ?: "0",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = HirayaGold
+                        color = Color(0xFFB45309)
                     )
                 }
             }
@@ -3119,7 +3161,7 @@ private fun HeatRankedRoomRow(
             text = rank.toString(),
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
-            color = HirayaTextMuted,
+            color = Color(0xFF64748B),
             modifier = Modifier.width(28.dp),
             textAlign = TextAlign.Center
         )
@@ -3133,7 +3175,7 @@ private fun HeatRankedRoomRow(
             text = entry.hostName,
             fontSize = 14.sp,
             fontWeight = FontWeight.Medium,
-            color = HirayaTextPrimary,
+            color = Color(0xFF0F172A),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
@@ -3147,7 +3189,7 @@ private fun HeatRankedRoomRow(
                 text = formatCompactLiveCount(entry.heatScore),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = HirayaGold
+                color = Color(0xFFB45309)
             )
         }
     }
@@ -3159,7 +3201,7 @@ private fun HeatEqualizerBarsIcon(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
         val barW = w * 0.22f
-        val cyan = Color(0xFF22D3EE)
+        val cyan = Color(0xFF0284C7)
         drawRoundRect(
             color = cyan,
             topLeft = Offset(w * 0.06f, h * 0.14f),
@@ -3318,8 +3360,8 @@ internal fun LiveYouTubeSearchSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaObsidian,
-        contentColor = Color.White
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A)
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -3335,7 +3377,7 @@ internal fun LiveYouTubeSearchSheet(
             ) {
                 Text(
                     "Watch Together (YouTube)",
-                    style = MaterialTheme.typography.titleLarge.copy(color = Color.White)
+                    style = MaterialTheme.typography.titleLarge.copy(color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
                 )
                 if (room.youtubeVideo != null) {
                     TextButton(onClick = { onStopYouTube(); onDismiss() }) {
@@ -3354,16 +3396,18 @@ internal fun LiveYouTubeSearchSheet(
                     placeholder = {
                         Text(
                             "Search music videos, karaoke, OPM...",
-                            color = HirayaTextSecondary
+                            color = Color(0xFF64748B)
                         )
                     },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
+                        focusedTextColor = Color(0xFF0F172A),
+                        unfocusedTextColor = Color(0xFF0F172A),
+                        focusedContainerColor = Color(0xFFF8FAFC),
+                        unfocusedContainerColor = Color(0xFFF8FAFC),
                         focusedBorderColor = HirayaViolet,
-                        unfocusedBorderColor = HirayaBorder,
-                        cursorColor = HirayaGold
+                        unfocusedBorderColor = Color(0xFFCBD5E1),
+                        cursorColor = HirayaViolet
                     ),
                     modifier = Modifier
                         .weight(1f)
@@ -3382,14 +3426,14 @@ internal fun LiveYouTubeSearchSheet(
 
             if (!youtubeError.isNullOrBlank()) {
                 Surface(
-                    color = Color(0xFF3B0D18),
+                    color = Color(0xFFFEF2F2),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = youtubeError,
-                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFFFECDD3)),
+                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF991B1B)),
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -3397,12 +3441,12 @@ internal fun LiveYouTubeSearchSheet(
 
             if (isSearchingYoutube) {
                 Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = HirayaGold)
+                    CircularProgressIndicator(color = HirayaViolet)
                 }
             } else if (youtubeResults.isEmpty()) {
                 Text(
                     "Search YouTube to play a synchronized video for everyone in this room.",
-                    style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted)
+                    style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF64748B))
                 )
             } else {
                 LazyColumn(
@@ -3414,9 +3458,9 @@ internal fun LiveYouTubeSearchSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onStartYouTube(item); onDismiss() },
-                            color = HirayaSurface,
+                            color = Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HirayaBorder)
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                         ) {
                             Row(
                                 modifier = Modifier.padding(8.dp),
@@ -3435,13 +3479,13 @@ internal fun LiveYouTubeSearchSheet(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         item.title,
-                                        style = MaterialTheme.typography.labelLarge.copy(color = Color.White),
+                                        style = MaterialTheme.typography.labelLarge.copy(color = Color(0xFF0F172A)),
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(item.channelTitle, style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary), maxLines = 1)
+                                    Text(item.channelTitle, style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF475569)), maxLines = 1)
                                 }
-                                Icon(Icons.Rounded.PlayCircle, contentDescription = "Play", tint = HirayaGold)
+                                Icon(Icons.Rounded.PlayCircle, contentDescription = "Play", tint = Color(0xFFD97706))
                             }
                         }
                     }
@@ -3458,7 +3502,11 @@ internal fun LiveEventInfoSheet(
     event: HirayaEvent,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = HirayaSurface) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.White,
+        contentColor = Color(0xFF0F172A)
+    ) {
         SyncImmersiveDialogWindow()
         Column(
             modifier = Modifier
@@ -3478,15 +3526,15 @@ internal fun LiveEventInfoSheet(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            Text(event.title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text(event.title, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF0F172A))
             if (event.subtitle.isNotBlank()) {
-                Text(event.subtitle, fontSize = 13.sp, color = HirayaTextSecondary)
+                Text(event.subtitle, fontSize = 13.sp, color = Color(0xFF475569))
             }
             if (event.rewardHighlight.isNotBlank()) {
-                Text("Reward: ${event.rewardHighlight}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = HirayaGold)
+                Text("Reward: ${event.rewardHighlight}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB45309))
             }
             if (event.endsAtLabel.isNotBlank()) {
-                Text(event.endsAtLabel, fontSize = 11.5.sp, color = HirayaTextMuted)
+                Text(event.endsAtLabel, fontSize = 11.5.sp, color = Color(0xFF64748B))
             }
             Spacer(Modifier.height(8.dp))
         }
@@ -3501,15 +3549,15 @@ internal fun MysteryPackRevealDialog(
     BackHandler(onBack = onDismiss)
     val rarityColor = when (reveal.rarity) {
         RoomTaskRarity.MYTHIC -> HirayaCrimson
-        RoomTaskRarity.LEGENDARY -> HirayaGold
+        RoomTaskRarity.LEGENDARY -> Color(0xFFD97706)
         RoomTaskRarity.EPIC -> HirayaVioletBright
-        RoomTaskRarity.RARE -> HirayaCyan
-        else -> HirayaEmerald
+        RoomTaskRarity.RARE -> Color(0xFF0284C7)
+        else -> Color(0xFF059669)
     }
     Dialog(onDismissRequest = onDismiss) {
         SyncImmersiveDialogWindow()
         Surface(
-            color = HirayaObsidian,
+            color = Color.White,
             shape = RoundedCornerShape(22.dp),
             border = BorderStroke(2.dp, rarityColor),
             shadowElevation = 16.dp,
@@ -3520,7 +3568,7 @@ internal fun MysteryPackRevealDialog(
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(rarityColor.copy(alpha = 0.24f), HirayaObsidian)
+                            listOf(rarityColor.copy(alpha = 0.14f), Color.White)
                         )
                     )
                     .padding(20.dp),
@@ -3528,7 +3576,7 @@ internal fun MysteryPackRevealDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
-                    color = rarityColor.copy(alpha = 0.18f),
+                    color = rarityColor.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(1.dp, rarityColor)
                 ) {
@@ -3545,14 +3593,14 @@ internal fun MysteryPackRevealDialog(
                     text = reveal.packTitle,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = HirayaTextSecondary
+                    color = Color(0xFF475569)
                 )
 
                 Box(
                     modifier = Modifier
                         .size(84.dp)
                         .clip(CircleShape)
-                        .background(HirayaSurface)
+                        .background(Color(0xFFF8FAFC))
                         .border(2.dp, rarityColor, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
@@ -3566,7 +3614,7 @@ internal fun MysteryPackRevealDialog(
                     text = "${reveal.wonItemName} x${reveal.quantity}",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    color = HirayaTextPrimary,
+                    color = Color(0xFF0F172A),
                     textAlign = TextAlign.Center
                 )
 
@@ -3581,7 +3629,7 @@ internal fun MysteryPackRevealDialog(
                 Text(
                     text = detailText,
                     fontSize = 12.sp,
-                    color = HirayaTextSecondary,
+                    color = Color(0xFF475569),
                     textAlign = TextAlign.Center
                 )
 
@@ -3590,7 +3638,7 @@ internal fun MysteryPackRevealDialog(
                     shape = RoundedCornerShape(999.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = rarityColor,
-                        contentColor = HirayaVoid
+                        contentColor = Color.White
                     ),
                     modifier = Modifier
                         .fillMaxWidth()

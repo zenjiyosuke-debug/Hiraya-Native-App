@@ -84,12 +84,22 @@ fun BeautyFilterControlPanel(
     onSelectFillLight: (String) -> Unit,
     modifier: Modifier = Modifier,
     title: String = "Preset Filters & Beauty",
-    showFillLight: Boolean = true
+    showFillLight: Boolean = true,
+    lightTheme: Boolean = false
 ) {
     val activePreset = remember(filterId) { resolveBeautyPreset(filterId) }
     val presetDefaults = remember(activePreset.id) { activePreset.defaultAdjustState() }
     val isModifiedFromPreset = beautyAdjust != presetDefaults
     var showAdjustDrawer by remember { mutableStateOf(false) }
+
+    val primaryTextColor = if (lightTheme) Color(0xFF0F172A) else Color.White
+    val secondaryTextColor = if (lightTheme) Color(0xFF475569) else HirayaTextSecondary
+    val mutedTextColor = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
+    val panelBgColor = if (lightTheme) Color(0xFFF8FAFC) else HirayaInnerPanel
+    val panelBorderColor = if (lightTheme) Color(0xFFE2E8F0) else HirayaBorder
+    val goldAccentColor = if (lightTheme) Color(0xFFB45309) else HirayaGold
+    val cyanAccentColor = if (lightTheme) Color(0xFF0284C7) else HirayaLiveCtaCyan
+    val activeSubtitleColor = if (lightTheme) Color(0xFFBE185D) else HirayaPinkSoft
 
     val activeRingBrush = remember {
         Brush.linearGradient(
@@ -111,7 +121,7 @@ fun BeautyFilterControlPanel(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(
-                        color = Color.White,
+                        color = primaryTextColor,
                         fontWeight = FontWeight.ExtraBold
                     )
                 )
@@ -130,9 +140,9 @@ fun BeautyFilterControlPanel(
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = if (activePreset.id == "none" && !beautyAdjust.hasAnyAdjustment) {
-                            HirayaTextSecondary
+                            secondaryTextColor
                         } else {
-                            HirayaPinkSoft
+                            activeSubtitleColor
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -146,9 +156,9 @@ fun BeautyFilterControlPanel(
             ) {
                 if (activePreset.id != "none" || beautyAdjust.hasAnyAdjustment) {
                     Surface(
-                        color = HirayaInnerPanel,
+                        color = if (lightTheme) Color.White else panelBgColor,
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, HirayaBorder),
+                        border = BorderStroke(1.dp, panelBorderColor),
                         modifier = Modifier
                             .defaultMinSize(minHeight = 40.dp)
                             .clip(RoundedCornerShape(999.dp))
@@ -165,25 +175,25 @@ fun BeautyFilterControlPanel(
                             Icon(
                                 imageVector = Icons.Rounded.RestartAlt,
                                 contentDescription = "Reset filter to Original",
-                                tint = HirayaTextSecondary,
+                                tint = secondaryTextColor,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Reset",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = HirayaTextSecondary
+                                color = secondaryTextColor
                             )
                         }
                     }
                 }
 
                 Surface(
-                    color = if (showAdjustDrawer) HirayaPinkDeep else HirayaInnerPanel,
+                    color = if (showAdjustDrawer) HirayaPinkDeep else if (lightTheme) Color.White else panelBgColor,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (showAdjustDrawer) HirayaPinkSoft else HirayaBorder
+                        color = if (showAdjustDrawer) HirayaPinkSoft else panelBorderColor
                     ),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 40.dp)
@@ -196,17 +206,18 @@ fun BeautyFilterControlPanel(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        val adjustFg = if (showAdjustDrawer || !lightTheme) Color.White else primaryTextColor
                         Icon(
                             imageVector = Icons.Rounded.Tune,
                             contentDescription = "Toggle Adjust beauty sliders",
-                            tint = Color.White,
+                            tint = adjustFg,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = if (showAdjustDrawer) "Hide Adjust" else "Adjust",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = adjustFg
                         )
                     }
                 }
@@ -225,6 +236,7 @@ fun BeautyFilterControlPanel(
                     preset = preset,
                     selected = selected,
                     activeRingBrush = activeRingBrush,
+                    lightTheme = lightTheme,
                     onClick = { onSelectPreset(preset) }
                 )
             }
@@ -237,9 +249,9 @@ fun BeautyFilterControlPanel(
             exit = shrinkVertically() + fadeOut()
         ) {
             Surface(
-                color = HirayaInnerPanel,
+                color = panelBgColor,
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, HirayaBorder),
+                border = BorderStroke(1.dp, panelBorderColor),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -257,14 +269,14 @@ fun BeautyFilterControlPanel(
                             text = "Fine-Tune Preset (0–100%)",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = HirayaGold
+                            color = goldAccentColor
                         )
                         if (isModifiedFromPreset) {
                             Text(
                                 text = "Restore Preset",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = HirayaLiveCtaCyan,
+                                color = cyanAccentColor,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable { onUpdateAdjust(presetDefaults) }
@@ -279,6 +291,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.slimFace,
                         icon = Icons.Rounded.FaceRetouchingNatural,
                         testTag = "beauty_slider_slim_face",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(slimFace = it)) }
                     )
                     BeautyAdjustSliderRow(
@@ -286,6 +299,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.noseSlim,
                         icon = Icons.Rounded.AutoAwesome,
                         testTag = "beauty_slider_nose",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(noseSlim = it)) }
                     )
                     BeautyAdjustSliderRow(
@@ -293,6 +307,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.eyeEnlarge,
                         icon = Icons.Rounded.Visibility,
                         testTag = "beauty_slider_eyes",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(eyeEnlarge = it)) }
                     )
                     BeautyAdjustSliderRow(
@@ -300,6 +315,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.lipstick,
                         icon = Icons.Rounded.Favorite,
                         testTag = "beauty_slider_lipstick",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(lipstick = it)) }
                     )
                     BeautyAdjustSliderRow(
@@ -307,6 +323,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.skinSmooth,
                         icon = Icons.Rounded.AutoAwesome,
                         testTag = "beauty_slider_skin_smooth",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(skinSmooth = it)) }
                     )
                     BeautyAdjustSliderRow(
@@ -314,6 +331,7 @@ fun BeautyFilterControlPanel(
                         value = beautyAdjust.skinBright,
                         icon = Icons.Rounded.Flare,
                         testTag = "beauty_slider_skin_bright",
+                        lightTheme = lightTheme,
                         onValueChange = { onUpdateAdjust(beautyAdjust.copy(skinBright = it)) }
                     )
                 }
@@ -326,7 +344,7 @@ fun BeautyFilterControlPanel(
                 Text(
                     text = "Ring Fill Light",
                     style = MaterialTheme.typography.labelMedium.copy(
-                        color = HirayaGold,
+                        color = goldAccentColor,
                         fontWeight = FontWeight.Bold
                     )
                 )
@@ -347,11 +365,11 @@ fun BeautyFilterControlPanel(
                                 .testTag("fill_light_mode_$mode")
                         ) {
                             Surface(
-                                color = if (selected) HirayaViolet else HirayaInnerPanel,
+                                color = if (selected) HirayaViolet else if (lightTheme) Color.White else panelBgColor,
                                 shape = RoundedCornerShape(10.dp),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (selected) HirayaLiveCtaCyan else HirayaBorder
+                                    color = if (selected) HirayaLiveCtaCyan else panelBorderColor
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -362,16 +380,17 @@ fun BeautyFilterControlPanel(
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val fg = if (selected || !lightTheme) Color.White else primaryTextColor
                                     Icon(
                                         imageVector = Icons.Rounded.Flare,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = fg,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = label,
-                                        color = Color.White,
+                                        color = fg,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1
@@ -391,6 +410,7 @@ private fun BeautyPresetOrbItem(
     preset: BeautyFilterPreset,
     selected: Boolean,
     activeRingBrush: Brush,
+    lightTheme: Boolean = false,
     onClick: () -> Unit
 ) {
     ClickBouncePresetBox(
@@ -417,7 +437,7 @@ private fun BeautyPresetOrbItem(
                         } else {
                             Modifier.border(
                                 width = 1.dp,
-                                color = Color.White.copy(alpha = 0.18f),
+                                color = if (lightTheme) Color(0xFFCBD5E1) else Color.White.copy(alpha = 0.18f),
                                 shape = CircleShape
                             )
                         }
@@ -456,7 +476,7 @@ private fun BeautyPresetOrbItem(
                     Surface(
                         color = HirayaPink,
                         shape = CircleShape,
-                        border = BorderStroke(1.5.dp, Color(0xFF131726)),
+                        border = BorderStroke(1.5.dp, if (lightTheme) Color.White else Color(0xFF131726)),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .size(18.dp)
@@ -477,7 +497,12 @@ private fun BeautyPresetOrbItem(
                 text = preset.label,
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) HirayaPinkSoft else HirayaTextSecondary,
+                color = when {
+                    selected && lightTheme -> Color(0xFFBE185D)
+                    selected -> HirayaPinkSoft
+                    lightTheme -> Color(0xFF475569)
+                    else -> HirayaTextSecondary
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -492,8 +517,11 @@ private fun BeautyAdjustSliderRow(
     value: Int,
     icon: ImageVector,
     testTag: String,
+    lightTheme: Boolean = false,
     onValueChange: (Int) -> Unit
 ) {
+    val activeAccent = if (lightTheme) Color(0xFFBE185D) else HirayaPinkSoft
+    val mutedColor = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -510,21 +538,21 @@ private fun BeautyAdjustSliderRow(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (value > 0) HirayaPinkSoft else HirayaTextMuted,
+                    tint = if (value > 0) activeAccent else mutedColor,
                     modifier = Modifier.size(14.dp)
                 )
                 Text(
                     text = label,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = if (lightTheme) Color(0xFF0F172A) else Color.White
                 )
             }
             Text(
                 text = "$value%",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (value > 0) HirayaPinkSoft else HirayaTextMuted
+                color = if (value > 0) activeAccent else mutedColor
             )
         }
 
@@ -533,9 +561,9 @@ private fun BeautyAdjustSliderRow(
             onValueChange = { onValueChange(it.toInt().coerceIn(0, 100)) },
             valueRange = 0f..100f,
             colors = SliderDefaults.colors(
-                thumbColor = Color.White,
+                thumbColor = if (lightTheme) HirayaPink else Color.White,
                 activeTrackColor = HirayaPink,
-                inactiveTrackColor = HirayaSurfaceElevated
+                inactiveTrackColor = if (lightTheme) Color(0xFFE2E8F0) else HirayaSurfaceElevated
             ),
             modifier = Modifier
                 .fillMaxWidth()
