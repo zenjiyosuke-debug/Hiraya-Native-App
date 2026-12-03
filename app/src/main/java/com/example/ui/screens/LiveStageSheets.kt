@@ -598,7 +598,6 @@ internal fun LiveStickersBottomSheet(
         if (selectedTab == "seat_emojis") emptyList()
         else LIVE_STAGE_STICKERS.filter { it.category == selectedTab }
     }
-    val activeTitle = navTabs.firstOrNull { it.first == selectedTab }?.second ?: "Emoji"
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -609,192 +608,76 @@ internal fun LiveStickersBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 14.dp)
+                .padding(top = 8.dp, bottom = 12.dp)
         ) {
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(bottom = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        color = HirayaSkyBlue.copy(alpha = 0.20f),
-                        shape = CircleShape,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (selectedTab == "seat_emojis") {
-                                AnimatedWebpEmoji(
-                                    resId = R.drawable.emoji_joy,
-                                    contentDescription = "Seat Emojis",
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = when (selectedTab) {
-                                        "reactions" -> "😍"
-                                        "cute" -> "🎀"
-                                        "party" -> "👑"
-                                        else -> "🎤"
-                                    },
-                                    fontSize = 17.sp
-                                )
-                            }
-                        }
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = activeTitle,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1
-                            )
-                            if (selectedTab == "seat_emojis") {
-                                Surface(
-                                    color = if (isSeatedOrHost && hasSeatGrid) {
-                                        HirayaPink.copy(alpha = 0.22f)
-                                    } else {
-                                        Color.White.copy(alpha = 0.08f)
-                                    },
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = BorderStroke(
-                                        0.8.dp,
-                                        if (isSeatedOrHost && hasSeatGrid) HirayaPink else Color.White.copy(alpha = 0.2f)
-                                    )
-                                ) {
-                                    Text(
-                                        text = when {
-                                            !hasSeatGrid -> "Seat Rooms"
-                                            isSeatedOrHost -> seatLabel ?: "On Stage"
-                                            else -> "Join a seat"
-                                        },
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSeatedOrHost && hasSeatGrid) HirayaPink else HirayaTextSecondary,
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = if (selectedTab == "seat_emojis") {
-                                if (isSeatedOrHost && hasSeatGrid) {
-                                    "Tap an emoji to pop live on your seat box"
-                                } else {
-                                    "Take a stage seat so viewers see your seat reaction"
-                                }
-                            } else {
-                                "Tap a sticker to send it on stage"
-                            },
-                            fontSize = 10.5.sp,
-                            color = HirayaTextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close emoji sheet", tint = HirayaTextSecondary)
-                }
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 4.dp)
+                        .background(Color.White.copy(alpha = 0.22f), CircleShape)
+                )
             }
 
             if (selectedTab == "seat_emojis") {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(5),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(228.dp)
+                        .height(198.dp)
                         .background(HirayaVoid)
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(SEAT_ANIMATED_EMOJIS, key = { it.id }) { preset ->
-                        Surface(
-                            color = HirayaSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+                        Box(
                             modifier = Modifier
-                                .heightIn(min = 88.dp)
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onPickSeatEmoji(preset)
                                     onDismiss()
                                 }
-                                .testTag("seat_emoji_item_${preset.id}")
+                                .testTag("seat_emoji_item_${preset.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                AnimatedWebpEmoji(
-                                    resId = preset.drawableRes,
-                                    contentDescription = preset.label,
-                                    modifier = Modifier.size(48.dp)
-                                )
-                                Text(
-                                    text = preset.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            AnimatedWebpEmoji(
+                                resId = preset.drawableRes,
+                                contentDescription = preset.label,
+                                modifier = Modifier.size(36.dp)
+                            )
                         }
                     }
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(5),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(228.dp)
+                        .height(198.dp)
                         .background(HirayaVoid)
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(items, key = { it.id }) { sticker ->
-                        Surface(
-                            color = HirayaSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.1f)),
+                        Box(
                             modifier = Modifier
-                                .heightIn(min = 82.dp)
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     onPickSticker(sticker)
                                     onDismiss()
                                 }
-                                .testTag("stage_sticker_item_${sticker.id}")
+                                .testTag("stage_sticker_item_${sticker.id}"),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(text = sticker.emoji, fontSize = 26.sp)
-                                Text(
-                                    text = sticker.label,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(text = sticker.emoji, fontSize = 24.sp)
                         }
                     }
                 }
@@ -1207,7 +1090,7 @@ internal fun LiveSeatRequestsSheet(
                 }
             }
 
-            if (isHost && !room.typeEnum.isVoiceOnly) {
+            if (isHost && (!room.typeEnum.isVoiceOnly || !room.youtubeVideo?.videoId.isNullOrBlank())) {
                 Text("Seat Box Grid Slots", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = HirayaTextSecondary)
                 Row(
                     modifier = Modifier.fillMaxWidth(),

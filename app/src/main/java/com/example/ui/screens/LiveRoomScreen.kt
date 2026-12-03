@@ -45,6 +45,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -1201,8 +1202,11 @@ fun LiveStageScreen(
             }
 
             // 2. Foreground Live Stage Overlay (Stage + Anchored Chat/Input Overlay above keyboard)
+            val isYouTubeOpen = !room.youtubeVideo?.videoId.isNullOrBlank()
             val chatMaxHeight = when {
                 isTypingActive -> (screenHeight * 0.28f).coerceIn(160.dp, 225.dp)
+                isYouTubeOpen && room.maxSeats > 5 -> (screenHeight * 0.29f).coerceIn(165.dp, 250.dp)
+                isYouTubeOpen && room.maxSeats > 0 -> (screenHeight * 0.34f).coerceIn(190.dp, 285.dp)
                 room.maxSeats > 0 -> (screenHeight * 0.37f).coerceIn(205.dp, 305.dp)
                 else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
@@ -1399,19 +1403,53 @@ fun LiveStageScreen(
                     }
                 }
 
-                // Synchronized Watch-Together YouTube Player Card
-                room.youtubeVideo?.takeIf { it.videoId.isNotBlank() }?.let { yt ->
-                    Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                val activeYouTube = room.youtubeVideo?.takeIf { it.videoId.isNotBlank() }
+                if (activeYouTube != null) {
+                    // Edge-to-edge YouTube Watch-Together + flush 4/6/9/12 seat grid directly below
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         YouTubeWatchTogetherCard(
-                            yt = yt,
+                            yt = activeYouTube,
                             canManage = canManageYouTube,
                             onStop = { onStopYouTube(room.id) }
                         )
+                        if (room.maxSeats > 0) {
+                            StageMultiGuestGrid(
+                                room = room,
+                                account = account,
+                                isHost = isHost,
+                                seats = seats,
+                                seatReactionsByUid = visibleSeatReactionsByUid,
+                                giftTransactions = giftTransactions,
+                                liveKitStatus = liveKitStatus,
+                                liveKitTracks = liveKitTracks,
+                                activeSpeakerUids = effectiveActiveSpeakerUids,
+                                remoteMutedAudioUids = remoteMutedAudioUids,
+                                hostCameraEnabled = actualHostCameraEnabled,
+                                hostMicEnabled = actualHostMicEnabled,
+                                localCameraEnabled = cameraEnabled,
+                                localMicEnabled = micEnabled,
+                                hasCameraPermission = hasCameraPermission,
+                                hasAudioPermission = hasAudioPermission,
+                                useFrontCamera = useFrontCamera,
+                                filterId = filterId,
+                                beautyAdjust = beautyAdjust,
+                                fillLightMode = fillLightMode,
+                                hostLevel = hostMember?.userLevel ?: account.userLevel,
+                                onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                onToggleSeatLock = onToggleSeatLock,
+                                onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                                onLeaveSeat = onLeaveSeat,
+                                onTapOwnSeat = { showOwnSeatControlSheet = true },
+                                onTapGuestForGift = { seat ->
+                                    giftTargetUid = seat.uid
+                                    showGiftSheet = true
+                                },
+                                isYouTubeOpen = true
+                            )
+                        }
                     }
-                }
-
-                // Multi-Guest / Voice Seat Grid when maxSeats > 0
-                if (room.maxSeats > 0) {
+                } else if (room.maxSeats > 0) {
+                    // Multi-Guest / Voice Seat Grid when maxSeats > 0 (normal non-YouTube stage)
                     if (room.typeEnum.isVoiceOnly) {
                         BoxWithConstraints(
                             modifier = Modifier
@@ -1508,7 +1546,7 @@ fun LiveStageScreen(
                             WindowInsets.displayCutout.only(WindowInsetsSides.Top)
                         )
                     )
-                    .padding(top = 92.dp, start = 12.dp, end = 12.dp),
+                    .padding(top = 76.dp, start = 12.dp, end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AnimatedVisibility(
@@ -2427,108 +2465,105 @@ private fun YouTubeWatchTogetherCard(
 
     val context = LocalContext.current
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
+    val embedHtml = remember(safeVideoId, appOrigin) {
+        """
+        <!DOCTYPE html>
+        <html>
+          <body style="margin:0;padding:0;background:#000;">
+            <iframe
+              width="100%"
+              height="100%"
+              style="border:0;position:fixed;inset:0;width:100%;height:100%;"
+              src="https://www.youtube.com/embed/$safeVideoId?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=$appOrigin"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+              allowfullscreen>
+            </iframe>
+          </body>
+        </html>
+        """.trimIndent()
+    }
 
-    Surface(
-        color = Color.Black.copy(alpha = 0.78f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, HirayaBorder),
-        modifier = Modifier.fillMaxWidth()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(Color.Black)
     ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        AndroidView(
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.mediaPlaybackRequiresUserGesture = false
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    webChromeClient = WebChromeClient()
+                    webViewClient = WebViewClient()
+                    loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
+                    tag = safeVideoId
+                }
+            },
+            update = { webView ->
+                if (webView.tag != safeVideoId) {
+                    webView.tag = safeVideoId
+                    webView.loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.45f),
+                shape = CircleShape,
+                modifier = Modifier.size(28.dp)
             ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                IconButton(
+                    onClick = {
+                        runCatching {
+                            val intent = Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse("https://www.youtube.com/watch?v=$safeVideoId")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(intent)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Icon(Icons.Rounded.PlayCircle, contentDescription = null, tint = Color(0xFFFF6B81), modifier = Modifier.size(16.dp))
-                    Text(
-                        text = yt.title.ifBlank { "YouTube Watch Together" },
-                        style = MaterialTheme.typography.labelMedium.copy(color = Color.White),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "Open in YouTube",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = {
-                            runCatching {
-                                val intent = Intent(
-                                    Intent.ACTION_VIEW,
-                                    Uri.parse("https://www.youtube.com/watch?v=$safeVideoId")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(intent)
-                            }
-                        },
-                        modifier = Modifier.size(28.dp)
-                    ) {
+            }
+            if (canManage) {
+                Surface(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    IconButton(onClick = onStop, modifier = Modifier.fillMaxSize()) {
                         Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open in YouTube",
-                            tint = HirayaTextSecondary,
+                            Icons.Rounded.Close,
+                            contentDescription = "Stop YouTube",
+                            tint = Color.White,
                             modifier = Modifier.size(15.dp)
                         )
                     }
-                    if (canManage) {
-                        IconButton(onClick = onStop, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Stop YouTube", tint = HirayaTextSecondary, modifier = Modifier.size(16.dp))
-                        }
-                    }
                 }
             }
-
-            val embedHtml = remember(safeVideoId, appOrigin) {
-                """
-                <!DOCTYPE html>
-                <html>
-                  <body style="margin:0;padding:0;background:#000;">
-                    <iframe
-                      width="100%"
-                      height="100%"
-                      style="border:0;position:fixed;inset:0;width:100%;height:100%;"
-                      src="https://www.youtube.com/embed/$safeVideoId?autoplay=1&playsinline=1&rel=0&enablejsapi=1&origin=$appOrigin"
-                      referrerpolicy="strict-origin-when-cross-origin"
-                      allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                      allowfullscreen>
-                    </iframe>
-                  </body>
-                </html>
-                """.trimIndent()
-            }
-
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                        webChromeClient = WebChromeClient()
-                        webViewClient = WebViewClient()
-                        loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
-                        tag = safeVideoId
-                    }
-                },
-                update = { webView ->
-                    if (webView.tag != safeVideoId) {
-                        webView.tag = safeVideoId
-                        webView.loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(176.dp)
-            )
         }
     }
 }

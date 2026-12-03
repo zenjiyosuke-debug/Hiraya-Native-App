@@ -99,6 +99,48 @@ val SEAT_ANIMATED_EMOJIS: List<SeatAnimatedEmojiPreset> = listOf(
         label = "Aww",
         drawableRes = R.drawable.emoji_holding_back_tears,
         fallbackEmoji = "🥹"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "triumph",
+        label = "Hmph",
+        drawableRes = R.drawable.emoji_triumph,
+        fallbackEmoji = "😤"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "rage",
+        label = "Grrr",
+        drawableRes = R.drawable.emoji_rage,
+        fallbackEmoji = "😡"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "yawn",
+        label = "Sleepy",
+        drawableRes = R.drawable.emoji_yawn,
+        fallbackEmoji = "🥱"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "giggle",
+        label = "Teehee",
+        drawableRes = R.drawable.emoji_giggle,
+        fallbackEmoji = "🤭"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "zipper_face",
+        label = "Zipped",
+        drawableRes = R.drawable.emoji_zipper_face,
+        fallbackEmoji = "🤐"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "raised_eyebrow",
+        label = "Hmm?",
+        drawableRes = R.drawable.emoji_raised_eyebrow,
+        fallbackEmoji = "🤨"
+    ),
+    SeatAnimatedEmojiPreset(
+        id = "peeking",
+        label = "Peek",
+        drawableRes = R.drawable.emoji_peeking,
+        fallbackEmoji = "🫣"
     )
 )
 

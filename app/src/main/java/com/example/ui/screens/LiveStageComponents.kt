@@ -143,11 +143,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -373,10 +380,10 @@ internal fun CompactLiveHostHeader(
                     listOf(Color(0x52160738), Color(0x18160738), Color.Transparent)
                 )
             )
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        // Row 1: Host Capsule (rounded-square avatar + title/ID + cyan halo "+") + 3 large 40dp action circles
+        // Row 1: Compact Host Capsule + 3 sleek 32dp action circles
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -405,23 +412,23 @@ internal fun CompactLiveHostHeader(
                     if (showFollowPlus) {
                         Modifier
                             .weight(1f)
-                            .padding(end = 10.dp)
+                            .padding(end = 8.dp)
                     } else {
-                        Modifier.widthIn(min = 184.dp, max = 212.dp)
+                        Modifier.widthIn(min = 162.dp, max = 196.dp)
                     }
                     )
-                    .height(46.dp)
+                    .height(38.dp)
                     .clickable(onClick = onOpenMenu)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 4.dp, end = if (showFollowPlus) 3.dp else 12.dp),
+                        .padding(start = 3.dp, end = if (showFollowPlus) 3.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    val hostAvatarShape = RoundedCornerShape(9.dp)
-                    Box(modifier = Modifier.size(38.dp)) {
+                    val hostAvatarShape = RoundedCornerShape(7.dp)
+                    Box(modifier = Modifier.size(31.dp)) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -437,7 +444,7 @@ internal fun CompactLiveHostHeader(
                             HirayaAvatar(
                                 imageUrl = room.hostAvatar,
                                 displayName = room.hostName,
-                                size = 38.dp,
+                                size = 31.dp,
                                 showRing = false,
                                 shape = hostAvatarShape
                             )
@@ -448,7 +455,7 @@ internal fun CompactLiveHostHeader(
                                 contentDescription = "Verified Host",
                                 tint = Color(0xFFF59E0B),
                                 modifier = Modifier
-                                    .size(15.dp)
+                                    .size(12.dp)
                                     .align(Alignment.BottomEnd)
                             )
                         }
@@ -456,11 +463,11 @@ internal fun CompactLiveHostHeader(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.5.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
                             text = room.title.ifBlank { room.hostName },
-                            fontSize = 13.5.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1,
@@ -489,12 +496,12 @@ internal fun CompactLiveHostHeader(
                                 if (!showingId) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
-                                        BeansMiniIcon(modifier = Modifier.size(11.5.dp))
+                                        BeansMiniIcon(modifier = Modifier.size(10.dp))
                                         Text(
                                             text = formatCompactLiveCount(room.diamondScore),
-                                            fontSize = 11.5.sp,
+                                            fontSize = 10.sp,
                                             color = Color.White.copy(alpha = 0.84f),
                                             fontWeight = FontWeight.Medium,
                                             maxLines = 1,
@@ -505,7 +512,7 @@ internal fun CompactLiveHostHeader(
                                 } else {
                                     Text(
                                         text = "ID:$resolvedHostId",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 10.sp,
                                         color = Color.White.copy(alpha = 0.78f),
                                         fontWeight = FontWeight.Normal,
                                         maxLines = 1,
@@ -519,7 +526,7 @@ internal fun CompactLiveHostHeader(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(2.5.dp)
+                                    .height(2.dp)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(Color.White.copy(alpha = 0.16f))
                                     .testTag("live_tap_heart_progress")
@@ -553,10 +560,10 @@ internal fun CompactLiveHostHeader(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(30.dp)
                                 .clip(CircleShape)
-                                .border(1.2.dp, HirayaLiveCtaCyan.copy(alpha = 0.38f), CircleShape)
-                                .padding(2.5.dp)
+                                .border(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.38f), CircleShape)
+                                .padding(2.dp)
                                 .clickable(onClick = onToggleFollowHost)
                                 .testTag("live_follow_host_button"),
                             contentAlignment = Alignment.Center
@@ -572,7 +579,7 @@ internal fun CompactLiveHostHeader(
                                     imageVector = Icons.Rounded.Add,
                                     contentDescription = "Follow Host",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
@@ -582,7 +589,7 @@ internal fun CompactLiveHostHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 val signalIcon = if (signalInfo.kind == NetworkKind.OFFLINE) {
                     Icons.Rounded.WifiOff
@@ -598,7 +605,7 @@ internal fun CompactLiveHostHeader(
                     color = Color.Black.copy(alpha = 0.28f),
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(32.dp)
                         .clickable(onClick = onToggleSignalPopover)
                         .testTag("live_signal_button")
                 ) {
@@ -607,7 +614,7 @@ internal fun CompactLiveHostHeader(
                             imageVector = signalIcon,
                             contentDescription = "Network Signal",
                             tint = signalTint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -616,12 +623,12 @@ internal fun CompactLiveHostHeader(
                     color = Color.Black.copy(alpha = 0.28f),
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(32.dp)
                         .clickable(onClick = onMinimize)
                         .testTag("live_minimize_button")
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        MinimizeStagePipIcon(modifier = Modifier.size(20.dp))
+                        MinimizeStagePipIcon(modifier = Modifier.size(16.dp))
                     }
                 }
 
@@ -629,7 +636,7 @@ internal fun CompactLiveHostHeader(
                     color = Color.Black.copy(alpha = 0.28f),
                     shape = CircleShape,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(32.dp)
                         .clickable(onClick = onCloseOrExit)
                         .testTag("live_exit_button")
                 ) {
@@ -638,14 +645,14 @@ internal fun CompactLiveHostHeader(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = if (isHost) "End Room" else "Leave Room",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
         }
 
-        // Row 2: Static House Room Rank Pill + Animated Showdown / Heat / Daily Task Pill (Left) & Top 3 Avatars + Viewer Count (Right)
+        // Row 2: Compact Room Rank Pill + Showdown Pill (Left) & Top 3 Avatars + Viewer Count (Right)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -657,31 +664,31 @@ internal fun CompactLiveHostHeader(
                     .padding(end = 6.dp)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.28f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
-                        .height(29.dp)
+                        .height(24.dp)
                         .clickable { onOpenRanking(LiveRankTab.ROOM) }
                         .testTag("live_rank_ticker_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        HeaderHouseRankIcon(modifier = Modifier.size(15.dp))
+                        HeaderHouseRankIcon(modifier = Modifier.size(12.dp))
                         Text(
                             text = "Room Rank",
-                            fontSize = 12.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 112.dp)
+                            modifier = Modifier.widthIn(max = 96.dp)
                         )
                     }
                 }
@@ -725,7 +732,7 @@ internal fun CompactLiveHostHeader(
                     shape = RoundedCornerShape(999.dp),
                     border = if (taskMetrics.hasUnclaimedReward) BorderStroke(1.dp, HirayaGold.copy(alpha = 0.85f)) else null,
                     modifier = Modifier
-                        .height(29.dp)
+                        .height(24.dp)
                         .clickable {
                             val targetTab = when (taskSlideIdx) {
                                 0 -> 0 // Showdown
@@ -737,9 +744,9 @@ internal fun CompactLiveHostHeader(
                         .testTag("live_tasks_ticker_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         AnimatedContent(
                             targetState = taskSlideIdx,
@@ -756,8 +763,8 @@ internal fun CompactLiveHostHeader(
                             label = "showdown_task_icon_swap"
                         ) { idx ->
                             when (idx) {
-                                0 -> HeaderShowdownTrophyIcon(modifier = Modifier.size(15.dp))
-                                1 -> HeaderHeatFlameIcon(modifier = Modifier.size(15.5.dp))
+                                0 -> HeaderShowdownTrophyIcon(modifier = Modifier.size(12.dp))
+                                1 -> HeaderHeatFlameIcon(modifier = Modifier.size(12.5.dp))
                                 2 -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -765,14 +772,14 @@ internal fun CompactLiveHostHeader(
                                     HeaderStarLevelBadge(
                                         level = taskMetrics.starLevel.coerceAtLeast(1),
                                         unlocked = taskMetrics.starLevel > 0,
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                                 3 -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    BeansMiniIcon(modifier = Modifier.size(12.5.dp))
+                                    BeansMiniIcon(modifier = Modifier.size(10.5.dp))
                                 }
                                 else -> Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -780,14 +787,14 @@ internal fun CompactLiveHostHeader(
                                 ) {
                                     SofaSeatIcon(
                                         tint = Color(0xFFFDE68A),
-                                        modifier = Modifier.size(13.5.dp)
+                                        modifier = Modifier.size(11.5.dp)
                                     )
                                 }
                             }
                         }
                         Box(
                             modifier = Modifier
-                                .widthIn(min = 48.dp, max = 112.dp)
+                                .widthIn(min = 42.dp, max = 96.dp)
                                 .clipToBounds(),
                             contentAlignment = Alignment.CenterStart
                         ) {
@@ -808,7 +815,7 @@ internal fun CompactLiveHostHeader(
                                 val label = taskSlides.getOrElse(idx) { showdownTitle }
                                 Text(
                                     text = label,
-                                    fontSize = 12.sp,
+                                    fontSize = 10.5.sp,
                                     fontWeight = if (taskMetrics.hasUnclaimedReward && idx == 2) FontWeight.ExtraBold else FontWeight.Medium,
                                     color = if (taskMetrics.isDisabledByPunishment && idx == 2) Color(0xFFFCA5A5)
                                     else if (taskMetrics.hasUnclaimedReward && idx == 2) HirayaGoldLight
@@ -829,7 +836,7 @@ internal fun CompactLiveHostHeader(
                         if (taskMetrics.hasUnclaimedReward) {
                             Box(
                                 modifier = Modifier
-                                    .size(7.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(HirayaGold)
                             )
@@ -838,7 +845,7 @@ internal fun CompactLiveHostHeader(
                 }
             }
 
-            // Right Side: Side-by-side Top-3 Supporter Avatars (30dp circles, 3dp gap) + Viewer Count Pill
+            // Right Side: Side-by-side Top-3 Supporter Avatars (24dp circles) + Viewer Count Pill
             val topAvatarSlots = remember(topSupporters, viewers, room.hostUid, room.hostAvatar, room.hostName) {
                 val list = mutableListOf<Pair<String, String>>()
                 topSupporters.take(3).forEach { s ->
@@ -861,25 +868,25 @@ internal fun CompactLiveHostHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
                     modifier = Modifier.clickable(onClick = onOpenRichRank)
                 ) {
                     topAvatarSlots.forEachIndexed { idx, (avatarUrl, displayName) ->
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(24.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF140A29))
-                                .border(1.2.dp, medalRingColors.getOrElse(idx) { Color.White }, CircleShape)
+                                .border(1.dp, medalRingColors.getOrElse(idx) { Color.White }, CircleShape)
                         ) {
                             HirayaAvatar(
                                 imageUrl = avatarUrl,
                                 displayName = displayName,
-                                size = 30.dp,
+                                size = 24.dp,
                                 showRing = false
                             )
                         }
@@ -890,18 +897,18 @@ internal fun CompactLiveHostHeader(
                     color = Color.Black.copy(alpha = 0.28f),
                     shape = RoundedCornerShape(999.dp),
                     modifier = Modifier
-                        .height(30.dp)
-                        .widthIn(min = 38.dp)
+                        .height(24.dp)
+                        .widthIn(min = 32.dp)
                         .clickable(onClick = onOpenViewers)
                         .testTag("live_viewer_count_pill")
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = formatCompactLiveCount(viewers.size.coerceAtLeast(1)),
-                            fontSize = 13.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
                             maxLines = 1
@@ -1226,10 +1233,45 @@ internal fun StageMultiGuestGrid(
     onLeaveSeat: (String, Int) -> Unit,
     onTapOwnSeat: (LiveRoomSeat) -> Unit = { onLeaveSeat(room.id, it.seatIndex) },
     onTapGuestForGift: (LiveRoomSeat) -> Unit = {},
+    isYouTubeOpen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val micDecorId = room.setupConfig?.micDecorId ?: "plus"
     val voiceWaveId = room.setupConfig?.voiceWaveId ?: "violet_pulse"
+
+    if (isYouTubeOpen && room.maxSeats > 0) {
+        YouTubeStageSeatGrid(
+            room = room,
+            account = account,
+            isHost = isHost,
+            seats = seats,
+            seatReactionsByUid = seatReactionsByUid,
+            giftTransactions = giftTransactions,
+            liveKitStatus = liveKitStatus,
+            liveKitTracks = liveKitTracks,
+            activeSpeakerUids = activeSpeakerUids,
+            remoteMutedAudioUids = remoteMutedAudioUids,
+            hostCameraEnabled = hostCameraEnabled,
+            hostMicEnabled = hostMicEnabled,
+            localCameraEnabled = localCameraEnabled,
+            localMicEnabled = localMicEnabled,
+            hasCameraPermission = hasCameraPermission,
+            hasAudioPermission = hasAudioPermission,
+            useFrontCamera = useFrontCamera,
+            filterId = filterId,
+            beautyAdjust = beautyAdjust,
+            fillLightMode = fillLightMode,
+            micDecorId = micDecorId,
+            voiceWaveId = voiceWaveId,
+            onInitLiveKitRenderer = onInitLiveKitRenderer,
+            onToggleSeatLock = onToggleSeatLock,
+            onJoinSeat = onJoinSeat,
+            onTapOwnSeat = onTapOwnSeat,
+            onTapGuestForGift = onTapGuestForGift,
+            modifier = modifier
+        )
+        return
+    }
 
     if (room.typeEnum.isVoiceOnly) {
         val isHostSpeaking = hostMicEnabled && (room.hostUid in activeSpeakerUids)
@@ -1770,6 +1812,540 @@ internal fun StageMultiGuestGrid(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeStageSeatGrid(
+    room: LiveRoom,
+    account: UserAccount,
+    isHost: Boolean,
+    seats: List<LiveRoomSeat>,
+    seatReactionsByUid: Map<String, LiveSeatReaction>,
+    giftTransactions: List<GiftTransaction>,
+    liveKitStatus: LiveKitStatus,
+    liveKitTracks: Map<String, VideoTrack>,
+    activeSpeakerUids: Set<String>,
+    remoteMutedAudioUids: Set<String>,
+    hostCameraEnabled: Boolean,
+    hostMicEnabled: Boolean,
+    localCameraEnabled: Boolean,
+    localMicEnabled: Boolean,
+    hasCameraPermission: Boolean,
+    hasAudioPermission: Boolean,
+    useFrontCamera: Boolean,
+    filterId: String,
+    beautyAdjust: BeautyAdjustState,
+    fillLightMode: String,
+    micDecorId: String,
+    voiceWaveId: String,
+    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
+    onToggleSeatLock: (LiveRoom, Int) -> Unit,
+    onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
+    onTapOwnSeat: (LiveRoomSeat) -> Unit,
+    onTapGuestForGift: (LiveRoomSeat) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val totalBoxes = when {
+        room.maxSeats <= 3 -> 4
+        room.maxSeats <= 5 -> 6
+        room.maxSeats <= 8 -> 9
+        else -> 12
+    }
+    val row1Cols = when (totalBoxes) {
+        4 -> 4
+        6 -> 6
+        9 -> 5
+        else -> 6
+    }
+    val totalRows = if (totalBoxes <= 6) 1 else 2
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("youtube_stage_seat_grid_$totalBoxes")
+    ) {
+        val maxTileByHeight = if (constraints.hasBoundedHeight) {
+            (maxHeight / totalRows.toFloat()).coerceAtLeast(48.dp)
+        } else {
+            maxWidth / row1Cols.toFloat()
+        }
+        val tileSize = minOf(maxWidth / row1Cols.toFloat(), maxTileByHeight)
+
+        @Composable
+        fun renderGuestTile(seatIdx: Int) {
+            YouTubeStageGuestTile(
+                room = room,
+                seatIdx = seatIdx,
+                account = account,
+                isHost = isHost,
+                occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                seatReactionsByUid = seatReactionsByUid,
+                giftTransactions = giftTransactions,
+                isLocked = seatIdx in room.lockedSeats,
+                liveKitStatus = liveKitStatus,
+                liveKitTracks = liveKitTracks,
+                activeSpeakerUids = activeSpeakerUids,
+                remoteMutedAudioUids = remoteMutedAudioUids,
+                localCameraEnabled = localCameraEnabled,
+                localMicEnabled = localMicEnabled,
+                hasCameraPermission = hasCameraPermission,
+                hasAudioPermission = hasAudioPermission,
+                useFrontCamera = useFrontCamera,
+                filterId = filterId,
+                beautyAdjust = beautyAdjust,
+                fillLightMode = fillLightMode,
+                micDecorId = micDecorId,
+                voiceWaveId = voiceWaveId,
+                tileSize = tileSize,
+                onInitLiveKitRenderer = onInitLiveKitRenderer,
+                onToggleSeatLock = onToggleSeatLock,
+                onJoinSeat = onJoinSeat,
+                onTapOwnSeat = onTapOwnSeat,
+                onTapGuestForGift = onTapGuestForGift
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Row 1: Host + first (row1Cols - 1) guest seats
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                YouTubeStageHostTile(
+                    room = room,
+                    isHost = isHost,
+                    isHostSpeaking = room.hostUid in activeSpeakerUids,
+                    hostTrack = liveKitTracks[room.hostUid],
+                    liveKitStatus = liveKitStatus,
+                    hostCameraEnabled = hostCameraEnabled,
+                    hostMicEnabled = hostMicEnabled,
+                    hasCameraPermission = hasCameraPermission,
+                    useFrontCamera = useFrontCamera,
+                    filterId = filterId,
+                    beautyAdjust = beautyAdjust,
+                    fillLightMode = fillLightMode,
+                    voiceWaveId = voiceWaveId,
+                    tileSize = tileSize,
+                    activeReaction = seatReactionsByUid[room.hostUid],
+                    onInitLiveKitRenderer = onInitLiveKitRenderer
+                )
+                for (seatIdx in 0 until (row1Cols - 1)) {
+                    renderGuestTile(seatIdx)
+                }
+            }
+
+            // Row 2: Remaining guest seats for 9 (4 centered tiles) & 12 (6 full-width tiles)
+            if (totalBoxes == 9) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (seatIdx in 4..7) {
+                        renderGuestTile(seatIdx)
+                    }
+                }
+            } else if (totalBoxes == 12) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    for (seatIdx in 5..10) {
+                        renderGuestTile(seatIdx)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun YouTubeStageHostTile(
+    room: LiveRoom,
+    isHost: Boolean,
+    isHostSpeaking: Boolean,
+    hostTrack: VideoTrack?,
+    liveKitStatus: LiveKitStatus,
+    hostCameraEnabled: Boolean,
+    hostMicEnabled: Boolean,
+    hasCameraPermission: Boolean,
+    useFrontCamera: Boolean,
+    filterId: String,
+    beautyAdjust: BeautyAdjustState,
+    fillLightMode: String,
+    voiceWaveId: String,
+    tileSize: Dp,
+    activeReaction: LiveSeatReaction?,
+    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean
+) {
+    val compact = tileSize < 76.dp
+    val effectiveHostSpeaking = isHostSpeaking && hostMicEnabled
+    val showHostLiveKitVideo = !room.typeEnum.isVoiceOnly && hostTrack != null && (
+        liveKitStatus == LiveKitStatus.CONNECTED ||
+            liveKitStatus == LiveKitStatus.CONNECTING
+        )
+    val showHostLocalCamera = !room.typeEnum.isVoiceOnly && isHost && hostCameraEnabled &&
+        hasCameraPermission && !showHostLiveKitVideo &&
+        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val avatarSize = (tileSize * 0.56f).coerceIn(30.dp, 54.dp)
+    val ringSize = (avatarSize + 6.dp)
+
+    Surface(
+        color = Color.Black.copy(alpha = 0.24f),
+        shape = RectangleShape,
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.16f)),
+        modifier = Modifier
+            .size(tileSize)
+            .clipToBounds()
+    ) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            if (showHostLiveKitVideo && hostTrack != null) {
+                key(room.hostUid) {
+                    LiveKitVideoRendererView(
+                        track = hostTrack,
+                        mirror = isHost && useFrontCamera,
+                        filterId = if (isHost) filterId else "none",
+                        beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                        fillLightMode = if (isHost) fillLightMode else "off",
+                        onInitRenderer = onInitLiveKitRenderer,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            } else if (showHostLocalCamera) {
+                LiveCameraPreviewSurface(
+                    useFrontCamera = useFrontCamera,
+                    cameraEnabled = true,
+                    hasCameraPermission = true,
+                    filterId = filterId,
+                    fillLightMode = fillLightMode,
+                    effectId = "none",
+                    beautyAdjust = beautyAdjust,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    MicWaveAvatarRing(
+                        voiceWaveId = voiceWaveId,
+                        isSpeaking = effectiveHostSpeaking,
+                        size = ringSize,
+                        animated = effectiveHostSpeaking
+                    ) {
+                        HirayaAvatar(
+                            imageUrl = room.hostAvatar,
+                            displayName = room.hostName,
+                            size = avatarSize,
+                            showRing = false
+                        )
+                    }
+                }
+            }
+
+            // Top-left Host pill + Top-right Mic badge
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 3.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color(0xFF14B8A6),
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "Host",
+                        fontSize = if (compact) 7.5.sp else 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = if (compact) 4.dp else 5.dp, vertical = 1.dp)
+                    )
+                }
+                Surface(
+                    color = Color.Black.copy(alpha = 0.52f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (hostMicEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                            contentDescription = if (hostMicEnabled) "Host Mic On" else "Host Mic Muted",
+                            tint = if (hostMicEnabled) HirayaEmerald else Color.White,
+                            modifier = Modifier.size(if (compact) 10.dp else 11.dp)
+                        )
+                    }
+                }
+            }
+
+            // Bottom gradient + Host short name
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = room.hostName.substringBefore(" "),
+                    fontSize = if (compact) 8.5.sp else 9.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            SeatReactionBurstOverlay(
+                reaction = activeReaction,
+                avatarSize = avatarSize,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
+    }
+}
+
+@Composable
+private fun YouTubeStageGuestTile(
+    room: LiveRoom,
+    seatIdx: Int,
+    account: UserAccount,
+    isHost: Boolean,
+    occupant: LiveRoomSeat?,
+    seatReactionsByUid: Map<String, LiveSeatReaction>,
+    giftTransactions: List<GiftTransaction>,
+    isLocked: Boolean,
+    liveKitStatus: LiveKitStatus,
+    liveKitTracks: Map<String, VideoTrack>,
+    activeSpeakerUids: Set<String>,
+    remoteMutedAudioUids: Set<String>,
+    localCameraEnabled: Boolean,
+    localMicEnabled: Boolean,
+    hasCameraPermission: Boolean,
+    hasAudioPermission: Boolean,
+    useFrontCamera: Boolean,
+    filterId: String,
+    beautyAdjust: BeautyAdjustState,
+    fillLightMode: String,
+    micDecorId: String,
+    voiceWaveId: String,
+    tileSize: Dp,
+    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
+    onToggleSeatLock: (LiveRoom, Int) -> Unit,
+    onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
+    onTapOwnSeat: (LiveRoomSeat) -> Unit,
+    onTapGuestForGift: (LiveRoomSeat) -> Unit
+) {
+    val compact = tileSize < 76.dp
+    val guestTrack = occupant?.uid?.let { liveKitTracks[it] }
+    val guestBeans = rememberSeatSessionBeans(
+        roomId = room.id,
+        occupant = occupant,
+        giftTransactions = giftTransactions
+    )
+    val isLocalGuest = occupant?.uid == account.uid
+    val guestMicOn = when {
+        occupant == null -> false
+        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
+        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    }
+    val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
+    val guestWantsCamera = occupant != null && !room.typeEnum.isVoiceOnly &&
+        if (isLocalGuest) localCameraEnabled else occupant.isCameraOn
+    val showLiveKitVideo = guestWantsCamera && guestTrack != null && (
+        liveKitStatus == LiveKitStatus.CONNECTED ||
+            liveKitStatus == LiveKitStatus.CONNECTING
+        )
+    val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission &&
+        !showLiveKitVideo &&
+        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val activeReaction = occupant?.uid?.let { seatReactionsByUid[it] }
+    val avatarSize = (tileSize * 0.54f).coerceIn(28.dp, 50.dp)
+    val ringSize = avatarSize + 6.dp
+    val emptyDecorSize = (tileSize * 0.44f).coerceIn(24.dp, 38.dp)
+
+    Surface(
+        modifier = Modifier
+            .size(tileSize)
+            .clipToBounds()
+            .clickable {
+                when {
+                    occupant?.uid == account.uid -> onTapOwnSeat(occupant)
+                    occupant != null -> onTapGuestForGift(occupant)
+                    occupant == null && !isLocked && !isHost -> onJoinSeat(room, seatIdx, !room.typeEnum.isVoiceOnly)
+                }
+            },
+        color = Color.Black.copy(alpha = 0.20f),
+        shape = RectangleShape,
+        border = BorderStroke(
+            width = 0.5.dp,
+            color = if (isLocked) HirayaCrimson.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f)
+        )
+    ) {
+        Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            if (occupant != null) {
+                if (showLiveKitVideo && guestTrack != null) {
+                    key(occupant.uid) {
+                        LiveKitVideoRendererView(
+                            track = guestTrack,
+                            mirror = isLocalGuest && useFrontCamera,
+                            filterId = if (isLocalGuest) filterId else "none",
+                            beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
+                            fillLightMode = if (isLocalGuest) fillLightMode else "off",
+                            onInitRenderer = onInitLiveKitRenderer,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                } else if (showLocalFallbackCamera) {
+                    LiveCameraPreviewSurface(
+                        useFrontCamera = useFrontCamera,
+                        cameraEnabled = true,
+                        hasCameraPermission = true,
+                        filterId = filterId,
+                        fillLightMode = fillLightMode,
+                        effectId = "none",
+                        beautyAdjust = beautyAdjust,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MicWaveAvatarRing(
+                            voiceWaveId = voiceWaveId,
+                            isSpeaking = isSpeaking,
+                            size = ringSize,
+                            animated = isSpeaking
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = occupant.avatarUrl,
+                                displayName = occupant.displayName,
+                                size = avatarSize,
+                                showRing = false
+                            )
+                        }
+                    }
+                }
+
+                // Top row: Beans pill (if > 0) or seat # on left + Mic status on right
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 3.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (guestBeans > 0) {
+                        GuestSeatBeansPill(beans = guestBeans, compact = true)
+                    } else {
+                        Text(
+                            text = "${seatIdx + 1}",
+                            fontSize = if (compact) 8.5.sp else 9.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                    }
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.50f),
+                        shape = CircleShape,
+                        modifier = Modifier.size(if (compact) 15.dp else 17.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (guestMicOn) Icons.Rounded.Mic else Icons.Rounded.MicOff,
+                                contentDescription = if (guestMicOn) "Mic On" else "Mic Muted",
+                                tint = if (guestMicOn) HirayaEmerald else HirayaCrimson,
+                                modifier = Modifier.size(if (compact) 10.dp else 11.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom name bar
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f)))
+                        )
+                        .padding(horizontal = 4.dp, vertical = 2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = occupant.displayName.substringBefore(" "),
+                        fontSize = if (compact) 8.5.sp else 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                SeatReactionBurstOverlay(
+                    reaction = activeReaction,
+                    avatarSize = avatarSize,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                // Empty seat: translucent seat # top-left, optional host lock top-right, centered heart/decor icon
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${seatIdx + 1}",
+                        fontSize = if (compact) 9.sp else 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.65f)
+                    )
+                    if (isHost) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clickable { onToggleSeatLock(room, seatIdx) },
+                            contentAlignment = Alignment.TopEnd
+                        ) {
+                            Icon(
+                                imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
+                                tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .alpha(if (isLocked) 0.90f else 0.55f)
+                ) {
+                    MicDecorSlotIcon(
+                        decorId = micDecorId,
+                        isLocked = isLocked,
+                        size = emptyDecorSize
+                    )
                 }
             }
         }
@@ -2563,30 +3139,29 @@ internal fun LiveChatMessageList(
                     blendMode = BlendMode.DstIn
                 )
             },
-        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom),
-        contentPadding = PaddingValues(top = 22.dp, bottom = 4.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
+        contentPadding = PaddingValues(top = 18.dp, bottom = 2.dp)
     ) {
         val announcement = room.setupConfig?.announcement.orEmpty()
         val hashtags = room.setupConfig?.hashtags.orEmpty()
         if (announcement.isNotBlank() || hashtags.isNotEmpty()) {
             item(key = "room_setup_notice") {
                 Surface(
-                    color = Color(0xBD260D4D),
-                    shape = RoundedCornerShape(15.dp),
-                    border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.55f)),
-                    modifier = Modifier.widthIn(max = 284.dp)
+                    color = Color.Black.copy(alpha = 0.26f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.widthIn(max = 278.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         if (announcement.isNotBlank()) {
                             Text(
-                                text = "Notice: $announcement",
-                                fontSize = 14.sp,
-                                lineHeight = 18.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color(0xFFF5F3FF)
+                                text = "News: $announcement",
+                                fontSize = 12.5.sp,
+                                lineHeight = 16.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = Color.White
                             )
                         }
                         if (hashtags.isNotEmpty()) {
@@ -2597,7 +3172,7 @@ internal fun LiveChatMessageList(
                                 hashtags.take(4).forEach { tag ->
                                     Text(
                                         text = if (tag.startsWith("#")) tag else "#$tag",
-                                        fontSize = 11.5.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = HirayaGoldLight
                                     )
@@ -2612,24 +3187,24 @@ internal fun LiveChatMessageList(
         if (messages.isEmpty()) {
             item(key = "welcome_hint") {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(15.dp),
-                    modifier = Modifier.widthIn(max = 284.dp)
+                    color = Color.Black.copy(alpha = 0.24f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.widthIn(max = 278.dp)
                 ) {
                     Text(
-                        text = "Welcome to ${room.title.ifBlank { room.hostName }}!",
-                        fontSize = 14.5.sp,
-                        lineHeight = 19.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = "News: Say hi to your viewers!",
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.5.sp,
+                        fontWeight = FontWeight.Normal,
                         style = TextStyle(
                             shadow = Shadow(
                                 color = Color.Black.copy(alpha = 0.72f),
                                 offset = Offset(0f, 1f),
-                                blurRadius = 3f
+                                blurRadius = 2.5f
                             )
                         ),
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
                 }
             }
@@ -2646,44 +3221,17 @@ internal fun LiveChatMessageList(
                     .takeIf { it.isNotBlank() && it != "Member" && it != "Viewer" }
                 val isGoldVipHighlight = vip > 0 || rank != null
                 val bubbleTextShadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.75f),
+                    color = Color.Black.copy(alpha = 0.72f),
                     offset = Offset(0f, 1f),
-                    blurRadius = 3f
+                    blurRadius = 2.5f
                 )
 
-                Surface(
-                    color = when {
-                        msg.type == "gift" -> Color(0x5C521C58)
-                        isGoldVipHighlight -> Color(0x4F59421D)
-                        else -> Color.Black.copy(alpha = 0.16f)
-                    },
-                    shape = RoundedCornerShape(15.dp),
-                    border = when {
-                        msg.type == "gift" -> BorderStroke(0.6.dp, HirayaGold.copy(alpha = 0.40f))
-                        isGoldVipHighlight -> BorderStroke(0.5.dp, Color(0x3DFACC15))
-                        else -> null
-                    },
-                    modifier = Modifier.widthIn(max = 284.dp)
-                ) {
-                    FlowRow(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                val inlineMap = remember(msg.id, level, vip, rank, isMsgHost, isMsgAdmin, familyTag, msg.type) {
+                    buildMap<String, InlineTextContent> {
                         if (isMsgHost) {
-                            ChatInlineBadge(
-                                label = "Host",
-                                bg = Color(0xFF14B8A6),
-                                fg = Color.White,
-                                iconKind = ChatBadgeIconKind.HOST_CROWN
-                            )
+                            put("badge_host", chatBadgeInlineContent("Host", Color(0xFF14B8A6), Color.White, ChatBadgeIconKind.HOST_CROWN))
                         } else if (isMsgAdmin) {
-                            ChatInlineBadge(
-                                label = "Admin",
-                                bg = HirayaViolet,
-                                fg = Color.White,
-                                iconKind = ChatBadgeIconKind.ADMIN_SHIELD
-                            )
+                            put("badge_admin", chatBadgeInlineContent("Admin", HirayaViolet, Color.White, ChatBadgeIconKind.ADMIN_SHIELD))
                         }
                         if (rank != null) {
                             val rankBg = when (rank) {
@@ -2691,60 +3239,114 @@ internal fun LiveChatMessageList(
                                 2 -> Color(0xFF93C5FD)
                                 else -> Color(0xFFFDBA74)
                             }
-                            ChatInlineBadge(
-                                label = "#${rank} Wk",
-                                bg = rankBg,
-                                fg = Color(0xFF1A0836),
-                                iconKind = ChatBadgeIconKind.RANK_TROPHY
-                            )
+                            put("badge_rank", chatBadgeInlineContent("#${rank} Wk", rankBg, Color(0xFF1A0836), ChatBadgeIconKind.RANK_TROPHY))
                         }
-                        ChatInlineBadge(
-                            label = "$level",
-                            bg = Color(0xFF3B82F6).copy(alpha = 0.86f),
-                            fg = Color.White,
-                            iconKind = ChatBadgeIconKind.LEVEL_DIAMOND
+                        put(
+                            "badge_lvl",
+                            chatBadgeInlineContent(
+                                label = "$level",
+                                bg = if (level >= 25) Color(0xFF2563EB).copy(alpha = 0.88f) else Color(0xFF334155).copy(alpha = 0.86f),
+                                fg = Color.White,
+                                iconKind = ChatBadgeIconKind.LEVEL_DIAMOND
+                            )
                         )
                         if (vip > 0) {
-                            ChatInlineBadge(
-                                label = "VIP $vip",
-                                bg = HirayaGold,
-                                fg = Color(0xFF1A0836),
-                                iconKind = ChatBadgeIconKind.VIP_STAR
-                            )
+                            put("badge_vip", chatBadgeInlineContent("VIP $vip", HirayaGold, Color(0xFF1A0836), ChatBadgeIconKind.VIP_STAR))
                         }
                         if (!familyTag.isNullOrBlank()) {
-                            ChatInlineBadge(
-                                label = familyTag.take(10),
-                                bg = Color(0xFF7C3AED),
-                                fg = Color.White,
-                                iconKind = ChatBadgeIconKind.FAMILY_FLAME
-                            )
+                            put("badge_family", chatBadgeInlineContent(familyTag.take(10), Color(0xFF7C3AED), Color.White, ChatBadgeIconKind.FAMILY_FLAME))
                         }
-                        Text(
-                            text = "${msg.senderName} :",
-                            fontSize = 14.5.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            style = TextStyle(shadow = bubbleTextShadow),
-                            color = if (msg.type == "gift") HirayaGoldLight else Color.White
-                        )
                         if (msg.type == "gift") {
-                            Icon(
-                                imageVector = Icons.Rounded.CardGiftcard,
-                                contentDescription = null,
-                                tint = HirayaGold,
-                                modifier = Modifier.size(16.dp)
+                            put(
+                                "gift_icon",
+                                InlineTextContent(
+                                    Placeholder(
+                                        width = 16.sp,
+                                        height = 15.sp,
+                                        placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+                                    )
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CardGiftcard,
+                                            contentDescription = null,
+                                            tint = HirayaGold,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             )
                         }
-                        Text(
-                            text = if (msg.type == "gift") msg.text.trim() else "${msg.giftIcon} ${msg.text}".trim(),
-                            fontSize = 14.5.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = TextStyle(shadow = bubbleTextShadow),
-                            color = if (msg.type == "gift") Color(0xFFFEF08A) else Color.White
-                        )
                     }
+                }
+
+                val senderColor = when {
+                    msg.type == "gift" -> HirayaGoldLight
+                    isGoldVipHighlight -> Color(0xFFFDE68A)
+                    else -> Color(0xFF9BE7F5)
+                }
+                val bodyText = if (msg.type == "gift") msg.text.trim() else "${msg.giftIcon} ${msg.text}".trim()
+                val annotatedBody = buildAnnotatedString {
+                    if (isMsgHost) {
+                        appendInlineContent("badge_host", "[H]")
+                        append(" ")
+                    } else if (isMsgAdmin) {
+                        appendInlineContent("badge_admin", "[A]")
+                        append(" ")
+                    }
+                    if (rank != null) {
+                        appendInlineContent("badge_rank", "[R]")
+                        append(" ")
+                    }
+                    appendInlineContent("badge_lvl", "[L]")
+                    append(" ")
+                    if (vip > 0) {
+                        appendInlineContent("badge_vip", "[V]")
+                        append(" ")
+                    }
+                    if (!familyTag.isNullOrBlank()) {
+                        appendInlineContent("badge_family", "[F]")
+                        append(" ")
+                    }
+                    withStyle(SpanStyle(color = senderColor, fontWeight = FontWeight.SemiBold)) {
+                        append("${msg.senderName} : ")
+                    }
+                    if (msg.type == "gift") {
+                        appendInlineContent("gift_icon", "[G]")
+                        append(" ")
+                    }
+                    withStyle(
+                        SpanStyle(
+                            color = if (msg.type == "gift") Color(0xFFFEF08A) else Color.White,
+                            fontWeight = FontWeight.Normal
+                        )
+                    ) {
+                        append(bodyText)
+                    }
+                }
+
+                Surface(
+                    color = when {
+                        msg.type == "gift" -> Color(0x52521C58)
+                        isGoldVipHighlight -> Color(0x4759421D)
+                        else -> Color.Black.copy(alpha = 0.24f)
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = when {
+                        msg.type == "gift" -> BorderStroke(0.5.dp, HirayaGold.copy(alpha = 0.36f))
+                        isGoldVipHighlight -> BorderStroke(0.5.dp, Color(0x33FACC15))
+                        else -> null
+                    },
+                    modifier = Modifier.widthIn(max = 278.dp)
+                ) {
+                    Text(
+                        text = annotatedBody,
+                        inlineContent = inlineMap,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.5.sp,
+                        style = TextStyle(shadow = bubbleTextShadow),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
                 }
             }
         }
@@ -2760,6 +3362,29 @@ private enum class ChatBadgeIconKind {
     FAMILY_FLAME
 }
 
+private fun chatBadgeInlineContent(
+    label: String,
+    bg: Color,
+    fg: Color,
+    iconKind: ChatBadgeIconKind
+): InlineTextContent {
+    val estimatedWidthSp = (21f + label.length * 6.1f).coerceAtLeast(28f).sp
+    return InlineTextContent(
+        placeholder = Placeholder(
+            width = estimatedWidthSp,
+            height = 15.5.sp,
+            placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter
+        )
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            ChatInlineBadge(label = label, bg = bg, fg = fg, iconKind = iconKind)
+        }
+    }
+}
+
 @Composable
 private fun ChatInlineBadge(
     label: String,
@@ -2772,13 +3397,13 @@ private fun ChatInlineBadge(
         shape = RoundedCornerShape(999.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.5.dp, vertical = 2.5.dp),
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp)
         ) {
             when (iconKind) {
                 ChatBadgeIconKind.LEVEL_DIAMOND -> {
-                    Canvas(modifier = Modifier.size(12.dp)) {
+                    Canvas(modifier = Modifier.size(9.5.dp)) {
                         val w = size.width
                         val h = size.height
                         val topFacet = Path().apply {
@@ -2810,7 +3435,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.WorkspacePremium,
                         contentDescription = null,
                         tint = Color(0xFFFEF08A),
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(10.dp)
                     )
                 }
                 ChatBadgeIconKind.ADMIN_SHIELD -> {
@@ -2818,7 +3443,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.Shield,
                         contentDescription = null,
                         tint = Color(0xFFE9D5FF),
-                        modifier = Modifier.size(12.5.dp)
+                        modifier = Modifier.size(9.5.dp)
                     )
                 }
                 ChatBadgeIconKind.RANK_TROPHY -> {
@@ -2826,7 +3451,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.EmojiEvents,
                         contentDescription = null,
                         tint = Color(0xFF78350F),
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(10.dp)
                     )
                 }
                 ChatBadgeIconKind.VIP_STAR -> {
@@ -2834,7 +3459,7 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
                         tint = Color(0xFF451A03),
-                        modifier = Modifier.size(12.5.dp)
+                        modifier = Modifier.size(9.5.dp)
                     )
                 }
                 ChatBadgeIconKind.FAMILY_FLAME -> {
@@ -2842,13 +3467,13 @@ private fun ChatInlineBadge(
                         imageVector = Icons.Rounded.LocalFireDepartment,
                         contentDescription = null,
                         tint = Color(0xFFFDE047),
-                        modifier = Modifier.size(12.5.dp)
+                        modifier = Modifier.size(9.5.dp)
                     )
                 }
             }
             Text(
                 text = label,
-                fontSize = 11.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = fg,
                 maxLines = 1
@@ -3076,34 +3701,34 @@ internal fun LiveBottomInputToolbar(
             }
         }
     } else {
-        // Screenshot-faithful circular frosted action icons + Join pill + right-side gift/sticker dock
+        // Screenshot-faithful compact circular frosted action icons + Join pill + right-side gift dock
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
             // 1. Comment Input Circle Icon (expands "Say Hi..." bar on tap)
             Surface(
-                color = Color.Black.copy(alpha = 0.30f),
+                color = Color.Black.copy(alpha = 0.34f),
                 shape = CircleShape,
-                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clickable { onExpandComposer(true) }
                     .testTag("live_chat_input")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    LiveCommentBubbleIcon(modifier = Modifier.size(22.dp))
+                    LiveCommentBubbleIcon(modifier = Modifier.size(19.dp))
                 }
             }
 
             // 2. Emoji / Stickers Circle Icon directly beside Comment Input
             Surface(
-                color = Color.Black.copy(alpha = 0.30f),
+                color = Color.Black.copy(alpha = 0.34f),
                 shape = CircleShape,
-                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(38.dp)
                     .clickable(onClick = onOpenStickers)
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -3111,7 +3736,7 @@ internal fun LiveBottomInputToolbar(
                         imageVector = Icons.Outlined.SentimentSatisfied,
                         contentDescription = "Open Stickers",
                         tint = Color.White,
-                        modifier = Modifier.size(23.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -3119,11 +3744,11 @@ internal fun LiveBottomInputToolbar(
             // 3. 3-Line Menu Circle Button directly beside Emoji Icon
             Box {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.30f),
+                    color = Color.Black.copy(alpha = 0.34f),
                     shape = CircleShape,
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier
-                        .size(44.dp)
+                        .size(38.dp)
                         .clickable(onClick = onOpenMenu)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -3131,7 +3756,7 @@ internal fun LiveBottomInputToolbar(
                             imageVector = Icons.Rounded.Menu,
                             contentDescription = "Open live menu",
                             tint = Color.White,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -3140,33 +3765,33 @@ internal fun LiveBottomInputToolbar(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 1.dp, end = 1.dp)
-                            .size(8.dp)
+                            .size(7.dp)
                             .clip(CircleShape)
                             .background(Color(0xFFEF4444))
                     )
                 }
             }
 
-            // 4. Seat quick actions (Join for unseated viewer, Seats sofa for host; Mic & Camera icons removed from toolbar)
+            // 4. Seat quick actions (Join for unseated viewer, Seats sofa for host)
             if (!isHost && !isSeatedGuest && room.maxSeats > 0) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.30f),
+                    color = Color.Black.copy(alpha = 0.34f),
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                    border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                     modifier = Modifier
-                        .height(44.dp)
+                        .height(38.dp)
                         .clickable(onClick = onJoinSeatRequest)
                         .testTag("live_join_seat_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 15.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        JoinRaiseHandIcon(modifier = Modifier.size(19.dp))
+                        JoinRaiseHandIcon(modifier = Modifier.size(16.dp))
                         Text(
                             text = "Join",
-                            fontSize = 14.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color.White,
                             maxLines = 1
@@ -3176,18 +3801,18 @@ internal fun LiveBottomInputToolbar(
             } else if (room.maxSeats > 0 && isHost) {
                 Box {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.30f),
+                        color = Color.Black.copy(alpha = 0.34f),
                         shape = CircleShape,
-                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(38.dp)
                             .clickable(onClick = onOpenSeatsOrRequests)
                             .testTag("live_seats_sofa_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             SofaSeatIcon(
                                 tint = Color.White,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -3196,7 +3821,7 @@ internal fun LiveBottomInputToolbar(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 1.dp, end = 1.dp)
-                                .size(9.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFFEF4444))
                         )
@@ -3208,16 +3833,16 @@ internal fun LiveBottomInputToolbar(
 
             // 5. Animated Gift Box Icon
             Surface(
-                color = Color.Black.copy(alpha = 0.30f),
+                color = Color.Black.copy(alpha = 0.34f),
                 shape = CircleShape,
-                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.12f)),
+                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.12f)),
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(40.dp)
                     .clickable(onClick = onOpenGift)
                     .testTag("live_gift_button")
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    AnimatedGiftBoxIcon(modifier = Modifier.size(40.dp))
+                    AnimatedGiftBoxIcon(modifier = Modifier.size(34.dp))
                 }
             }
         }
@@ -3400,7 +4025,7 @@ private fun AnimatedGiftBoxIcon(
         // 3D Isometric Animated Gift Box
         Canvas(
             modifier = Modifier
-                .size(25.dp)
+                .size(21.dp)
                 .graphicsLayer(
                     scaleX = bounce,
                     scaleY = bounce,
