@@ -180,7 +180,7 @@ fun HirayaAppRoot(
 
     Crossfade(
         targetState = shellTarget,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = tween(durationMillis = 120),
         label = "hiraya_account_crossfade"
     ) { target ->
         when (target) {

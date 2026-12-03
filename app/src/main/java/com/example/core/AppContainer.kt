@@ -12,13 +12,31 @@ import com.example.data.repository.EconomyRepository
 import com.example.data.repository.GlobalRankingRepository
 import com.example.data.repository.MediaUploadRepository
 import com.example.data.repository.RoomDailyTaskRepository
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.PersistentCacheSettings
 
 class AppContainer(context: Context) {
+    companion object {
+        @Volatile
+        private var instance: AppContainer? = null
+
+        fun getOrCreate(context: Context): AppContainer {
+            return instance ?: synchronized(this) {
+                instance ?: AppContainer(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+
     val appContext: Context = context.applicationContext
+
+    init {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            runCatching { FirebaseApp.initializeApp(appContext) }
+        }
+    }
 
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
@@ -49,14 +67,6 @@ class AppContainer(context: Context) {
         firestore = firestore,
         httpClient = backendBridge.httpClient
     )
-    val mediaUploadRepository = MediaUploadRepository(
-        context = appContext,
-        backendBridge = backendBridge
-    )
-    val liveKitController = LiveKitRoomController(
-        appContext = appContext,
-        backendBridge = backendBridge
-    )
     val authRepository = AuthRepository(
         context = appContext,
         auth = auth,
@@ -81,24 +91,51 @@ class AppContainer(context: Context) {
         firestore = firestore,
         backendBridge = backendBridge
     )
-    val aiModerationRepository = AiModerationRepository(
-        auth = auth,
-        firestore = firestore,
-        backendBridge = backendBridge
-    )
-    val adminRepository = AdminRepository(
-        auth = auth,
-        firestore = firestore
-    )
-    val roomDailyTaskRepository = RoomDailyTaskRepository(
-        auth = auth,
-        firestore = firestore,
-        backendBridge = backendBridge
-    )
     val globalRankingRepository = GlobalRankingRepository(
         context = appContext,
         auth = auth,
         firestore = firestore,
         backendBridge = backendBridge
     )
+
+    // Defer heavy WebRTC/LiveKit, Firebase AI, upload, and admin/task graphs until actually needed
+    @Volatile
+    private var liveKitInitialized = false
+
+    val liveKitController: LiveKitRoomController by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        liveKitInitialized = true
+        LiveKitRoomController(
+            appContext = appContext,
+            backendBridge = backendBridge
+        )
+    }
+
+    fun isLiveKitInitialized(): Boolean = liveKitInitialized
+
+    val mediaUploadRepository: MediaUploadRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        MediaUploadRepository(
+            context = appContext,
+            backendBridge = backendBridge
+        )
+    }
+    val aiModerationRepository: AiModerationRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AiModerationRepository(
+            auth = auth,
+            firestore = firestore,
+            backendBridge = backendBridge
+        )
+    }
+    val adminRepository: AdminRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        AdminRepository(
+            auth = auth,
+            firestore = firestore
+        )
+    }
+    val roomDailyTaskRepository: RoomDailyTaskRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RoomDailyTaskRepository(
+            auth = auth,
+            firestore = firestore,
+            backendBridge = backendBridge
+        )
+    }
 }

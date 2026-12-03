@@ -46,9 +46,10 @@
                 android:paddingBottom="5dp">
 
                 <TextView
+                    android:id="@+id/promo_skip_text"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Skip"
+                    android:text="2s · Skip"
                     android:textColor="#FFF4DC"
                     android:textSize="11.5sp"
                     android:textStyle="bold" />
@@ -72,7 +73,7 @@
         android:background="#090612"
         android:visibility="gone" />
 
-    <!-- Layer 2: Instant framework fullscreen splash image + GPU-scaled progress bar -->
+    <!-- Layer 2: Instant framework fullscreen splash icon + GPU-scaled progress bar -->
     <FrameLayout
         android:id="@+id/splash_overlay_container"
         android:layout_width="match_parent"
@@ -81,11 +82,12 @@
 
         <ImageView
             android:id="@+id/splash_hero_image"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_width="228dp"
+            android:layout_height="228dp"
+            android:layout_gravity="center"
             android:contentDescription="HIRAYA — Live Connect Shine"
-            android:scaleType="centerCrop"
-            android:src="@drawable/img_launch_splash" />
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_splash_hiraya" />
 
         <FrameLayout
             android:id="@+id/splash_progress_track"

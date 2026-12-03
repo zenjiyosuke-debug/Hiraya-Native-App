@@ -83,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.repository.AuthRepository
@@ -130,11 +131,13 @@ fun HirayaLaunchSplashScreen(
             .testTag("launch_splash_screen")
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_launch_splash),
+            painter = painterResource(id = R.drawable.ic_splash_hiraya),
             contentDescription = "HIRAYA — Live Connect Shine",
-            contentScale = ContentScale.Crop,
+            contentScale = ContentScale.Fit,
             alignment = Alignment.Center,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .align(Alignment.Center)
+                .size(224.dp)
         )
 
         if (showProgress) {
@@ -216,8 +219,18 @@ fun AuthScreen(
                     .aspectRatio(16f / 9.2f)
                     .clipToBounds()
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_header_art_1796155524328),
+                val authContext = LocalContext.current
+                val heroRequest = remember(authContext) {
+                    ImageRequest.Builder(authContext)
+                        .data(R.drawable.img_header_art_1796155524328)
+                        .memoryCacheKey("auth_hero_960")
+                        .size(960)
+                        .allowHardware(true)
+                        .crossfade(false)
+                        .build()
+                }
+                AsyncImage(
+                    model = heroRequest,
                     contentDescription = "HIRAYA — Live Connect Shine",
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,

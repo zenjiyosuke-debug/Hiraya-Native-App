@@ -95,8 +95,10 @@ import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.components.HirayaExploreCountries
 import com.example.ui.components.HirayaMainTab
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -106,6 +108,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
@@ -118,20 +121,20 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
-    val container = AppContainer(application.applicationContext)
+    val container = AppContainer.getOrCreate(application.applicationContext)
 
     private val authRepo = container.authRepository
     private val communityRepo = container.communityRepository
     private val liveRepo = container.discoveryLiveRepository
     private val economyRepo = container.economyRepository
-    private val moderationRepo = container.aiModerationRepository
-    private val adminRepo = container.adminRepository
-    private val mediaUploadRepo = container.mediaUploadRepository
-    private val roomDailyTaskRepo = container.roomDailyTaskRepository
     private val rankingRepo = container.globalRankingRepository
-    val liveKitController: LiveKitRoomController = container.liveKitController
+    private val moderationRepo get() = container.aiModerationRepository
+    private val adminRepo get() = container.adminRepository
+    private val mediaUploadRepo get() = container.mediaUploadRepository
+    private val roomDailyTaskRepo get() = container.roomDailyTaskRepository
+    val liveKitController: LiveKitRoomController get() = container.liveKitController
 
     private var silentSignInJob: Job? = null
     private val _isSigningIn = MutableStateFlow(false)
@@ -349,7 +352,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         handleNotificationIntent(pendingLink.first, pendingLink.second)
                     }
                     if (PermissionUtils.hasLocationPermission(getApplication())) {
-                        detectCurrentCity(applyCountryFilter = false, silent = true)
+                        launch {
+                            delay(1_500L)
+                            detectCurrentCity(applyCountryFilter = false, silent = true)
+                        }
                     }
                 }
         }
@@ -361,6 +367,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChangedBy { it?.uid }
                 .collectLatest { acc ->
                     if (acc == null || isGuestAccount(acc)) return@collectLatest
+                    // Stagger background alert watchers so critical first-frame UI & discovery streams hydrate first
+                    delay(1_800L)
                     val prefKey = "last_alert_ms_${acc.uid}"
                     val savedCutoffMs = alertHistoryPrefs.getLong(prefKey, 0L)
                     val nowAtLaunch = System.currentTimeMillis()
@@ -523,6 +531,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         launch {
+                            delay(1_200L)
                             var seededGroup = false
                             val seenGroupIds = mutableSetOf<String>()
                             communityRepo.observeGroupMessages().collect { messages ->
@@ -557,6 +566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         launch {
+                            delay(1_500L)
                             var seededAnn = false
                             val seenAnnIds = mutableSetOf<String>()
                             communityRepo.observeAnnouncements().collect { list ->
@@ -1188,6 +1198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nowMs = tickMs
         )
     }
+        .debounce(80L)
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1355,7 +1366,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun signOut() {
         viewModelScope.launch {
-            liveKitController.disconnect()
+            if (container.isLiveKitInitialized()) {
+                liveKitController.disconnect()
+            }
             _activeRoomId.value = null
             _minimizedRoomId.value = null
             _selectedConversationId.value = null
@@ -1589,7 +1602,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value
         val uid = acc?.uid
         if (_activeRoomId.value == roomId || _minimizedRoomId.value == roomId) {
-            liveKitController.disconnect()
+            if (container.isLiveKitInitialized()) {
+                liveKitController.disconnect()
+            }
         }
         if (_minimizedRoomId.value == roomId) {
             _minimizedRoomId.value = null
@@ -1621,7 +1636,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val roomId = _activeRoomId.value ?: _minimizedRoomId.value
         val acc = currentAccount.value
         val uid = acc?.uid
-        liveKitController.disconnect()
+        if (container.isLiveKitInitialized()) {
+            liveKitController.disconnect()
+        }
         _activeRoomId.value = null
         _minimizedRoomId.value = null
         if (!roomId.isNullOrBlank() && _optimisticRoom.value?.id == roomId) {
@@ -1802,7 +1819,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun endLiveRoom(roomId: String) {
         viewModelScope.launch {
-            liveKitController.disconnect()
+            if (container.isLiveKitInitialized()) {
+                liveKitController.disconnect()
+            }
             if (_optimisticRoom.value?.id == roomId) {
                 _optimisticRoom.value = null
             }
@@ -3628,6 +3647,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
-        liveKitController.disconnect()
+        if (container.isLiveKitInitialized()) {
+            liveKitController.disconnect()
+        }
     }
 }

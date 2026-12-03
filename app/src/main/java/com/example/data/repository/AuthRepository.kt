@@ -51,6 +51,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.SecureRandom
 import kotlin.random.Random
 
@@ -75,11 +77,16 @@ class AuthRepository(
     private val restClient: FirestoreRestClient? = null
 ) {
     private val credentialManager by lazy { CredentialManager.create(context) }
+    private val accountCachePrefs by lazy {
+        context.getSharedPreferences("hiraya_account_cache", Context.MODE_PRIVATE)
+    }
 
     companion object {
         private const val TAG = "HirayaAuthRepo"
         const val DIAG_TAG = "HirayaAuthDiag"
         const val BOOTSTRAPPED_ADMIN_EMAIL = "markanthonydelmundo20@gmail.com"
+        private const val KEY_CACHED_UID = "cached_uid"
+        private const val KEY_CACHED_JSON = "cached_account_json"
         private val USERNAME_RE = Regex("^[a-z0-9_.]{3,32}$")
         private val BIGO_ID_RE = Regex("^[a-z0-9_.\\-]{2,64}$")
     }
@@ -110,9 +117,14 @@ class AuthRepository(
             close()
             return@callbackFlow
         }
+        val cachedAccount = readCachedAccount(uid)
+        if (cachedAccount != null) {
+            Log.i(DIAG_TAG, "[Stage 6-Cache] Instant cache hit for users/$uid -> emitting Ready(username=${cachedAccount.username})")
+            trySend(AccountStreamState.Ready(cachedAccount))
+        }
         Log.i(
             DIAG_TAG,
-            "[Stage 6] observeAccount starting Firestore lookup for users/$uid (projectId=${firestore.app.options.projectId})"
+            "[Stage 6] observeAccount starting Firestore lookup for users/$uid (projectId=${firestore.app.options.projectId}, cached=${cachedAccount != null})"
         )
         launch {
             runCatching { firestore.enableNetwork().await() }
@@ -125,15 +137,16 @@ class AuthRepository(
         var loadedFromServer = false
         val rest = restClient
 
-        // Proactively verify server account via REST so fresh APK installs load saved accounts fast
-        // even if gRPC is still warming up or transiently unavailable.
-        val initialRestJob = if (rest != null) {
+        // Proactively verify server account via REST only on cache miss (e.g. fresh APK install)
+        // so returning users avoid redundant HTTPS traffic at launch while fresh installs load fast.
+        val initialRestJob = if (rest != null && cachedAccount == null) {
             launch {
                 val res = rest.getDocument("users/$uid")
                 val doc = res.getOrNull()
                 if (doc != null && auth.currentUser?.uid == uid) {
                     runCatching { mapUserData(uid, doc) }.onSuccess { account ->
                         loadedFromServer = true
+                        saveCachedAccount(account)
                         Log.i(
                             DIAG_TAG,
                             "[Stage 6-REST] users/$uid loaded via REST -> Ready(username=${account.username})"
@@ -169,19 +182,23 @@ class AuthRepository(
                                 runCatching { mapUserData(uid, restDoc) }
                                     .onSuccess { account ->
                                         loadedFromServer = true
+                                        saveCachedAccount(account)
                                         trySend(AccountStreamState.Ready(account))
                                     }
                                     .onFailure { parseErr ->
-                                        trySend(AccountStreamState.Error("Failed to read user profile: ${parseErr.message}"))
+                                        if (cachedAccount == null) {
+                                            trySend(AccountStreamState.Error("Failed to read user profile: ${parseErr.message}"))
+                                        }
                                     }
                             } else {
+                                clearCachedAccount()
                                 trySend(AccountStreamState.NeedsProfile(currentUser))
                             }
-                        } else if (!loadedFromServer) {
+                        } else if (!loadedFromServer && cachedAccount == null) {
                             trySend(AccountStreamState.Error(restRes.exceptionOrNull()?.message ?: msg))
                         }
                     }
-                } else if (!loadedFromServer) {
+                } else if (!loadedFromServer && cachedAccount == null) {
                     trySend(AccountStreamState.Error(msg))
                 }
                 return@addSnapshotListener
@@ -193,6 +210,7 @@ class AuthRepository(
             )
             if (currentUser == null) {
                 Log.w(DIAG_TAG, "[Stage 6] auth.currentUser became null during users/$uid lookup -> emitting Unauthenticated")
+                clearCachedAccount()
                 trySend(AccountStreamState.Unauthenticated)
                 return@addSnapshotListener
             }
@@ -206,10 +224,12 @@ class AuthRepository(
                             if (restDoc != null) {
                                 runCatching { mapUserData(uid, restDoc) }.onSuccess { account ->
                                     loadedFromServer = true
+                                    saveCachedAccount(account)
                                     trySend(AccountStreamState.Ready(account))
                                 }
                             } else if (!loadedFromServer) {
                                 Log.i(DIAG_TAG, "[Stage 6-REST] users/$uid confirmed missing on server -> emitting NeedsProfile(uid=${latestUser.uid})")
+                                clearCachedAccount()
                                 trySend(AccountStreamState.NeedsProfile(latestUser))
                             }
                         }
@@ -219,7 +239,11 @@ class AuthRepository(
                 if (loadedFromServer && snap?.metadata?.isFromCache == true) {
                     return@addSnapshotListener
                 }
+                if (snap?.metadata?.isFromCache == true && cachedAccount != null) {
+                    return@addSnapshotListener
+                }
                 Log.i(DIAG_TAG, "[Stage 6] users/$uid does not exist -> emitting NeedsProfile(uid=${currentUser.uid})")
+                clearCachedAccount()
                 trySend(AccountStreamState.NeedsProfile(currentUser))
                 return@addSnapshotListener
             }
@@ -228,6 +252,7 @@ class AuthRepository(
                 if (!snap.metadata.isFromCache) {
                     loadedFromServer = true
                 }
+                saveCachedAccount(account)
                 Log.i(
                     DIAG_TAG,
                     "[Stage 6] users/$uid loaded successfully -> emitting Ready(username=${account.username}, status=${account.accountStatus})"
@@ -969,6 +994,7 @@ class AuthRepository(
 
     suspend fun signOut() {
         withContext(NonCancellable) {
+            clearCachedAccount()
             val uid = auth.currentUser?.uid
             if (!uid.isNullOrBlank()) {
                 updatePresence(uid, isOnline = false)
@@ -977,6 +1003,126 @@ class AuthRepository(
             runCatching {
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             }
+        }
+    }
+
+    private fun readCachedAccount(uid: String): UserAccount? {
+        if (uid.isBlank()) return null
+        return runCatching {
+            val savedUid = accountCachePrefs.getString(KEY_CACHED_UID, null) ?: return null
+            if (savedUid != uid) return null
+            val raw = accountCachePrefs.getString(KEY_CACHED_JSON, null) ?: return null
+            val json = JSONObject(raw)
+            val hobbies = mutableListOf<String>()
+            json.optJSONArray("hobbies")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { hobbies.add(it) }
+                }
+            }
+            UserAccount(
+                uid = uid,
+                email = json.optString("email", ""),
+                username = json.optString("username", ""),
+                usernameLower = json.optString("usernameLower", ""),
+                displayName = json.optString("displayName", ""),
+                bigoId = json.optString("bigoId", ""),
+                bigoIdLower = json.optString("bigoIdLower", ""),
+                profilePicture = json.optString("profilePicture", ""),
+                coverPhoto = json.optString("coverPhoto", ""),
+                bio = json.optString("bio", ""),
+                familyRole = json.optString("familyRole", "Member"),
+                accountStatus = json.optString("accountStatus", "approved"),
+                isMuted = json.optBoolean("isMuted", false),
+                socialLinks = SocialLinks(
+                    facebook = json.optString("sl_fb", ""),
+                    tiktok = json.optString("sl_tt", ""),
+                    instagram = json.optString("sl_ig", ""),
+                    bigo = json.optString("sl_bg", "")
+                ),
+                notificationPrefs = NotificationPrefs(
+                    groupChat = json.optBoolean("np_group", true),
+                    directMessages = json.optBoolean("np_dm", true),
+                    announcements = json.optBoolean("np_ann", true),
+                    pushEnabled = json.optBoolean("np_push", false)
+                ),
+                vipLevel = json.optInt("vipLevel", 0),
+                userLevel = json.optInt("userLevel", 1),
+                xp = json.optInt("xp", 0),
+                isVerifiedBadge = json.optBoolean("isVerifiedBadge", false),
+                isCreatorBadge = json.optBoolean("isCreatorBadge", false),
+                country = json.optString("country", "Philippines"),
+                city = json.optString("city", ""),
+                familyName = json.optString("familyName", ""),
+                gender = json.optString("gender", ""),
+                age = if (json.has("age") && !json.isNull("age")) json.optInt("age") else null,
+                height = json.optString("height", ""),
+                weight = json.optString("weight", ""),
+                hobbies = hobbies,
+                privacyPrefs = PrivacyPrefs(
+                    showOnlineStatus = json.optBoolean("pp_online", true),
+                    allowDmsFromEveryone = json.optBoolean("pp_dm", true),
+                    showGiftsReceived = json.optBoolean("pp_gifts", true)
+                )
+            ).takeIf { it.username.isNotBlank() || it.displayName.isNotBlank() }
+        }.getOrNull()
+    }
+
+    private fun saveCachedAccount(account: UserAccount) {
+        if (account.uid.isBlank()) return
+        runCatching {
+            val avatarToCache = if (account.profilePicture.length <= 65536) account.profilePicture else ""
+            val coverToCache = if (account.coverPhoto.length <= 65536) account.coverPhoto else ""
+            val json = JSONObject().apply {
+                put("email", account.email)
+                put("username", account.username)
+                put("usernameLower", account.usernameLower)
+                put("displayName", account.displayName)
+                put("bigoId", account.bigoId)
+                put("bigoIdLower", account.bigoIdLower)
+                put("profilePicture", avatarToCache)
+                put("coverPhoto", coverToCache)
+                put("bio", account.bio)
+                put("familyRole", account.familyRole)
+                put("accountStatus", account.accountStatus)
+                put("isMuted", account.isMuted)
+                put("sl_fb", account.socialLinks.facebook)
+                put("sl_tt", account.socialLinks.tiktok)
+                put("sl_ig", account.socialLinks.instagram)
+                put("sl_bg", account.socialLinks.bigo)
+                put("np_group", account.notificationPrefs.groupChat)
+                put("np_dm", account.notificationPrefs.directMessages)
+                put("np_ann", account.notificationPrefs.announcements)
+                put("np_push", account.notificationPrefs.pushEnabled)
+                put("vipLevel", account.vipLevel)
+                put("userLevel", account.userLevel)
+                put("xp", account.xp)
+                put("isVerifiedBadge", account.isVerifiedBadge)
+                put("isCreatorBadge", account.isCreatorBadge)
+                put("country", account.country)
+                put("city", account.city)
+                put("familyName", account.familyName)
+                put("gender", account.gender)
+                if (account.age != null) put("age", account.age)
+                put("height", account.height)
+                put("weight", account.weight)
+                put("hobbies", JSONArray(account.hobbies))
+                put("pp_online", account.privacyPrefs.showOnlineStatus)
+                put("pp_dm", account.privacyPrefs.allowDmsFromEveryone)
+                put("pp_gifts", account.privacyPrefs.showGiftsReceived)
+            }
+            accountCachePrefs.edit()
+                .putString(KEY_CACHED_UID, account.uid)
+                .putString(KEY_CACHED_JSON, json.toString())
+                .apply()
+        }
+    }
+
+    private fun clearCachedAccount() {
+        runCatching {
+            accountCachePrefs.edit()
+                .remove(KEY_CACHED_UID)
+                .remove(KEY_CACHED_JSON)
+                .apply()
         }
     }
 

@@ -67,7 +67,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +77,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
@@ -211,12 +212,25 @@ fun DiscoveryHomeScreen(
         }
     }
 
+    val discoverContext = LocalContext.current
+    val discoverBgRequest = remember(discoverContext) {
+        ImageRequest.Builder(discoverContext)
+            .data(R.drawable.img_discover_bg)
+            .memoryCacheKey("discover_bg_1080")
+            .size(1080)
+            .allowHardware(true)
+            .crossfade(false)
+            .build()
+    }
+
     Box(
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF141216))
     ) {
         if (activeTab != DiscoveryTab.FEATURED) {
-            Image(
-                painter = painterResource(id = R.drawable.img_discover_bg),
+            AsyncImage(
+                model = discoverBgRequest,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,

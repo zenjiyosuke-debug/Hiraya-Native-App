@@ -194,10 +194,19 @@ fun HirayaImage(
 
     when {
         localRes != null -> {
-            Image(
-                painter = painterResource(id = localRes),
+            val request = remember(context, localRes, maxDecodePx) {
+                ImageRequest.Builder(context)
+                    .data(localRes)
+                    .memoryCacheKey("res_${localRes}_$maxDecodePx")
+                    .size(maxDecodePx)
+                    .allowHardware(true)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = contentDescription,
-                modifier = modifier,
+                modifier = modifier.background(HirayaSurface),
                 contentScale = contentScale
             )
         }
@@ -239,10 +248,19 @@ fun HirayaImage(
             )
         }
         fallbackDrawableRes != null -> {
-            Image(
-                painter = painterResource(id = fallbackDrawableRes),
+            val request = remember(context, fallbackDrawableRes, maxDecodePx) {
+                ImageRequest.Builder(context)
+                    .data(fallbackDrawableRes)
+                    .memoryCacheKey("res_${fallbackDrawableRes}_$maxDecodePx")
+                    .size(maxDecodePx)
+                    .allowHardware(true)
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
                 contentDescription = contentDescription,
-                modifier = modifier,
+                modifier = modifier.background(HirayaSurface),
                 contentScale = contentScale
             )
         }

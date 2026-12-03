@@ -27,6 +27,12 @@ object ComposeAppHost {
     private var introFinishedState by mutableStateOf(false)
 
     @JvmStatic
+    fun warmAppCheck(activity: ComponentActivity, intent: Intent?) {
+        configureAppCheck(activity.applicationContext, intent)
+        HirayaFirebaseMessagingService.ensureChannel(activity.applicationContext)
+    }
+
+    @JvmStatic
     fun mount(
         activity: ComponentActivity,
         container: ViewGroup,
@@ -34,8 +40,6 @@ object ComposeAppHost {
         introFinished: Boolean
     ) {
         introFinishedState = introFinished
-        configureAppCheck(activity, intent)
-        HirayaFirebaseMessagingService.ensureChannel(activity)
 
         val composeView = ComposeView(activity).apply {
             layoutParams = ViewGroup.LayoutParams(

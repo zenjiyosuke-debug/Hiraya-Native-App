@@ -38,8 +38,9 @@ class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "HirayaLaunch"
         private const val COMPOSE_HOST_CLASS = "com.example.ComposeAppHost"
-        private const val TARGET_COLD_SPLASH_TOTAL_MS = 3_100L
-        private const val WARM_SPLASH_DURATION_MS = 2_800L
+        private const val TARGET_COLD_SPLASH_TOTAL_MS = 950L
+        private const val WARM_SPLASH_DURATION_MS = 350L
+        private const val PROMO_AUTO_ADVANCE_MS = 2_400L
 
         @Volatile
         private var introCompletedInProcess = false
@@ -68,11 +69,13 @@ class MainActivity : ComponentActivity() {
     private var promoVideoContainer: ViewGroup? = null
     private var promoSurfaceView: SurfaceView? = null
     private var promoSkipButton: View? = null
+    private var promoSkipText: android.widget.TextView? = null
     private var splashOverlayContainer: View? = null
     private var pendingVideoRunnable: Runnable? = null
     private var firstFrameFallbackRunnable: Runnable? = null
     private var preloadClassesRunnable: Runnable? = null
     private var preMountComposeRunnable: Runnable? = null
+    private var promoCountdownRunnable: Runnable? = null
 
     fun setImmersiveFullscreenLocked(locked: Boolean) {
         immersiveFullscreenLocked = locked
@@ -123,6 +126,7 @@ class MainActivity : ComponentActivity() {
         val videoContainer = findViewById<ViewGroup>(R.id.promo_video_container)
         val surfaceView = findViewById<SurfaceView>(R.id.promo_surface_view)
         val skipButton = findViewById<View>(R.id.promo_skip_button)
+        val skipText = findViewById<android.widget.TextView>(R.id.promo_skip_text)
         val splashOverlay = findViewById<View>(R.id.splash_overlay_container)
         val progressTrack = findViewById<FrameLayout>(R.id.splash_progress_track)
         val progressFill = findViewById<View>(R.id.splash_progress_fill)
@@ -131,14 +135,16 @@ class MainActivity : ComponentActivity() {
         promoVideoContainer = videoContainer
         promoSurfaceView = surfaceView
         promoSkipButton = skipButton
+        promoSkipText = skipText
         splashOverlayContainer = splashOverlay
 
-        if (savedInstanceState != null && introCompletedInProcess) {
+        if (introCompletedInProcess) {
             videoExiting = true
             splashOverlay.visibility = View.GONE
             videoContainer.visibility = View.GONE
             composeContainer.alpha = 1f
             composeContainer.visibility = View.VISIBLE
+            warmUpInBackground()
             mountComposeHost(introFinished = true)
             return
         }
@@ -181,25 +187,25 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        // Measure elapsed time from true process cold-start so slow cold boots do not wait another 3.5s
+        // Keep brand splash crisp and brief (matching BIGO LIVE): just long enough for Frame 1 + promo prepare
         val rawProcessElapsed = (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()).coerceAtLeast(0L)
         val isColdStart = rawProcessElapsed in 0L..12_000L
         val targetWaitAfterCreateMs = if (isColdStart) {
-            (TARGET_COLD_SPLASH_TOTAL_MS - rawProcessElapsed).coerceIn(550L, 2_900L)
+            (TARGET_COLD_SPLASH_TOTAL_MS - rawProcessElapsed).coerceIn(280L, 650L)
         } else {
             WARM_SPLASH_DURATION_MS
         }
         val initialScale = if (isColdStart) {
-            (rawProcessElapsed.toFloat() / TARGET_COLD_SPLASH_TOTAL_MS.toFloat()).coerceIn(0.08f, 0.72f)
+            (rawProcessElapsed.toFloat() / TARGET_COLD_SPLASH_TOTAL_MS.toFloat()).coerceIn(0.15f, 0.78f)
         } else {
-            0.08f
+            0.25f
         }
 
         progressTrack.post {
             progressFill.pivotX = 0f
             progressFill.scaleX = initialScale
             splashProgressAnimator = ObjectAnimator.ofFloat(progressFill, View.SCALE_X, initialScale, 1f).apply {
-                duration = (targetWaitAfterCreateMs - 60L).coerceAtLeast(450L)
+                duration = (targetWaitAfterCreateMs - 40L).coerceAtLeast(240L)
                 interpolator = LinearInterpolator()
                 start()
             }
@@ -209,27 +215,28 @@ class MainActivity : ComponentActivity() {
             beginVideoExit()
         }
 
-        // Prepare native hardware-overlay video right after Frame 1 paints
+        // Immediately warm AppCheck/Firebase/Compose off the main thread right after Frame 1 paints
         splashOverlay.post {
             if (isFinishing || isDestroyed) return@post
 
+            warmUpInBackground()
             preparePromoMediaPlayer()
 
             val checkAndPlayRunnable = object : Runnable {
                 override fun run() {
                     if (isFinishing || isDestroyed || videoStarted || videoExiting) return
                     val waitSinceCreate = SystemClock.elapsedRealtime() - activityCreateElapsedMs
-                    if ((videoPrepared && surfaceReady) || waitSinceCreate >= targetWaitAfterCreateMs + 600L) {
+                    if ((videoPrepared && surfaceReady) || waitSinceCreate >= targetWaitAfterCreateMs + 280L) {
                         transitionSplashToVideo()
                     } else {
-                        mainHandler.postDelayed(this, 32L)
+                        mainHandler.postDelayed(this, 24L)
                     }
                 }
             }
             pendingVideoRunnable = checkAndPlayRunnable
 
             val postCreateElapsed = (SystemClock.elapsedRealtime() - activityCreateElapsedMs).coerceAtLeast(0L)
-            val delayMs = (targetWaitAfterCreateMs - postCreateElapsed).coerceIn(450L, targetWaitAfterCreateMs)
+            val delayMs = (targetWaitAfterCreateMs - postCreateElapsed).coerceIn(240L, targetWaitAfterCreateMs)
             mainHandler.postDelayed(checkAndPlayRunnable, delayMs)
         }
     }
@@ -339,10 +346,15 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun preloadHeavyClassesInBackground() {
+    private fun warmUpInBackground() {
         val executor = Executors.newSingleThreadExecutor()
         executor.execute {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            runCatching {
+                val hostClass = Class.forName(COMPOSE_HOST_CLASS)
+                val method = hostClass.getMethod("warmAppCheck", ComponentActivity::class.java, Intent::class.java)
+                method.invoke(null, this, intent)
+            }
             val loader = classLoader
             listOf(
                 COMPOSE_HOST_CLASS,
@@ -382,7 +394,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             firstFrameFallbackRunnable = fallback
-            mainHandler.postDelayed(fallback, 110L)
+            mainHandler.postDelayed(fallback, 90L)
         }
     }
 
@@ -392,12 +404,12 @@ class MainActivity : ComponentActivity() {
         firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
 
         promoSkipButton?.let { skip ->
+            promoSkipText?.text = "2s · Skip"
             skip.alpha = 0f
             skip.visibility = View.VISIBLE
             skip.animate()
                 .alpha(1f)
-                .setDuration(260L)
-                .setStartDelay(120L)
+                .setDuration(180L)
                 .start()
         }
 
@@ -405,9 +417,7 @@ class MainActivity : ComponentActivity() {
         if (splashOverlay != null) {
             splashOverlay.animate()
                 .alpha(0f)
-                .scaleX(1.02f)
-                .scaleY(1.02f)
-                .setDuration(380L)
+                .setDuration(240L)
                 .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f))
                 .withEndAction {
                     splashOverlay.visibility = View.GONE
@@ -415,16 +425,7 @@ class MainActivity : ComponentActivity() {
                 .start()
         }
 
-        // Warm up classes gently well after splash dissolve so Frame 1-30 of video never stall
-        val preloadTask = Runnable {
-            if (!videoExiting && !isFinishing && !isDestroyed) {
-                preloadHeavyClassesInBackground()
-            }
-        }
-        preloadClassesRunnable = preloadTask
-        mainHandler.postDelayed(preloadTask, 1_600L)
-
-        // Pre-mount Compose silently offscreen ~3s before video ends so video-to-app crossfade is instant
+        // Pre-mount Compose silently offscreen right away so Home/Auth is 100% ready before the 2.4s promo finishes
         val preMountTask = Runnable {
             if (!videoExiting && !isFinishing && !isDestroyed && !composeMounted) {
                 composeHostContainer?.apply {
@@ -435,7 +436,27 @@ class MainActivity : ComponentActivity() {
             }
         }
         preMountComposeRunnable = preMountTask
-        mainHandler.postDelayed(preMountTask, 6_600L)
+        mainHandler.postDelayed(preMountTask, 120L)
+
+        // Snappy BIGO-style countdown (2s -> 1s -> auto-enter) while Skip remains clickable anytime
+        val countdownStartMs = SystemClock.elapsedRealtime()
+        val countdownTick = object : Runnable {
+            override fun run() {
+                if (videoExiting || isFinishing || isDestroyed) return
+                val elapsed = SystemClock.elapsedRealtime() - countdownStartMs
+                val remainingMs = (PROMO_AUTO_ADVANCE_MS - elapsed).coerceAtLeast(0L)
+                if (remainingMs <= 0L) {
+                    promoSkipText?.text = "Skip"
+                    beginVideoExit()
+                } else {
+                    val secs = ((remainingMs + 999L) / 1000L).toInt().coerceIn(1, 3)
+                    promoSkipText?.text = "${secs}s · Skip"
+                    mainHandler.postDelayed(this, 250L)
+                }
+            }
+        }
+        promoCountdownRunnable = countdownTick
+        mainHandler.postDelayed(countdownTick, 250L)
     }
 
     private fun mountComposeHost(introFinished: Boolean) {
@@ -474,15 +495,16 @@ class MainActivity : ComponentActivity() {
         firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }
         preMountComposeRunnable?.let { mainHandler.removeCallbacks(it) }
+        promoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
 
         promoSkipButton?.isEnabled = false
-        promoSkipButton?.animate()?.alpha(0f)?.setDuration(150L)?.start()
+        promoSkipButton?.animate()?.alpha(0f)?.setDuration(120L)?.start()
 
         val mp = mediaPlayer
         if (mp != null && videoPrepared) {
             audioFadeAnimator?.cancel()
             audioFadeAnimator = ValueAnimator.ofFloat(currentVolume, 0f).apply {
-                duration = 280L
+                duration = 160L
                 addUpdateListener { anim ->
                     val vol = anim.animatedValue as Float
                     currentVolume = vol
@@ -497,23 +519,23 @@ class MainActivity : ComponentActivity() {
             if (!composeMounted) {
                 composeContainer.alpha = 0f
                 composeContainer.visibility = View.VISIBLE
-                mountComposeHost(introFinished = false)
+                mountComposeHost(introFinished = true)
             } else {
                 composeContainer.alpha = 0f
                 composeContainer.visibility = View.VISIBLE
+                notifyComposeIntroFinished()
             }
             composeContainer.post {
                 if (isFinishing || isDestroyed) return@post
                 composeContainer.animate()
                     .alpha(1f)
-                    .setDuration(380L)
+                    .setDuration(180L)
                     .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f))
                     .withEndAction {
                         promoVideoContainer?.visibility = View.GONE
                         splashOverlayContainer?.visibility = View.GONE
                         releasePromoMediaPlayer()
                         introCompletedInProcess = true
-                        notifyComposeIntroFinished()
                     }
                     .start()
             }
@@ -590,6 +612,7 @@ class MainActivity : ComponentActivity() {
         firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }
         preMountComposeRunnable?.let { mainHandler.removeCallbacks(it) }
+        promoCountdownRunnable?.let { mainHandler.removeCallbacks(it) }
         splashProgressAnimator?.cancel()
         releasePromoMediaPlayer()
         super.onDestroy()

@@ -3,9 +3,12 @@
     <item>
         <color android:color="#292826" />
     </item>
-    <item>
+    <item
+        android:width="220dp"
+        android:height="220dp"
+        android:gravity="center">
         <bitmap
             android:gravity="fill"
-            android:src="@drawable/img_launch_splash" />
+            android:src="@drawable/ic_splash_hiraya" />
     </item>
 </layer-list>
