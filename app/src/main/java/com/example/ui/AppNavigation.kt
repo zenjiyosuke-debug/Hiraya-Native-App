@@ -321,6 +321,7 @@ private fun AuthenticatedAppShell(
 
     LaunchedEffect(account.uid) {
         viewModel.refreshWatchMinutes()
+        com.example.ui.screens.HirayaYouTubeWarmer.prewarm(context.applicationContext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = PermissionUtils.hasNotificationPermission(context)
             hadOsNotifPermOnCheck = granted
@@ -390,7 +391,7 @@ private fun AuthenticatedAppShell(
     LaunchedEffect(minimizedRoomId, liveRooms) {
         val minId = minimizedRoomId
         if (!minId.isNullOrBlank() && liveRooms.none { it.id == minId && it.isActive }) {
-            delay(1_800L)
+            delay(500L)
             if (liveRooms.none { it.id == minId && it.isActive }) {
                 val serverCheck = viewModel.refreshRoomFromServer(minId)
                 val serverRoom = serverCheck.getOrNull()
@@ -802,7 +803,11 @@ private fun AuthenticatedAppShell(
                             return@LaunchedEffect
                         }
                     }
-                    viewModel.refreshRoomFromServer(args.roomId)
+                    val initialRes = viewModel.refreshRoomFromServer(args.roomId)
+                    val initialRoom = initialRes.getOrNull()
+                    if (initialRes.isSuccess && (initialRoom == null || !initialRoom.isActive)) {
+                        confirmedEnded = true
+                    }
                 }
 
                 LaunchedEffect(room?.id, room?.isActive) {
@@ -818,13 +823,13 @@ private fun AuthenticatedAppShell(
                 LaunchedEffect(args.roomId, room == null, hasObservedActiveRoom, retryNonce) {
                     if (room == null) {
                         if (hasObservedActiveRoom) {
-                            delay(1_500L)
+                            delay(600L)
                             val check = viewModel.refreshRoomFromServer(args.roomId)
                             val serverRoom = check.getOrNull()
                             if (check.isSuccess && (serverRoom == null || !serverRoom.isActive)) {
                                 confirmedEnded = true
                             } else if (check.isFailure) {
-                                delay(4_500L)
+                                delay(2_000L)
                                 val retryCheck = viewModel.refreshRoomFromServer(args.roomId)
                                 val retryRoom = retryCheck.getOrNull()
                                 if (retryCheck.isSuccess && (retryRoom == null || !retryRoom.isActive)) {
@@ -834,19 +839,19 @@ private fun AuthenticatedAppShell(
                                 }
                             }
                         } else {
-                            delay(1_800L)
+                            delay(900L)
                             val firstCheck = viewModel.refreshRoomFromServer(args.roomId)
                             if (firstCheck.isSuccess && firstCheck.getOrNull() == null) {
                                 confirmedEnded = true
                                 return@LaunchedEffect
                             }
-                            delay(3_200L)
+                            delay(2_000L)
                             val secondCheck = viewModel.refreshRoomFromServer(args.roomId)
                             if (secondCheck.isSuccess && secondCheck.getOrNull() == null) {
                                 confirmedEnded = true
                                 return@LaunchedEffect
                             }
-                            delay(5_000L)
+                            delay(2_500L)
                             timedOutLoading = true
                         }
                     }

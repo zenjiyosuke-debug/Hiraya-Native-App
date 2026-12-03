@@ -4,6 +4,8 @@ import com.example.core.SecretsConfig
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
@@ -20,16 +22,16 @@ import java.util.concurrent.TimeUnit
 
 class BackendBridgeClient(private val auth: FirebaseAuth) {
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 32
-                maxRequestsPerHost = 12
+                maxRequests = 48
+                maxRequestsPerHost = 16
             }
         )
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -43,16 +45,25 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
     suspend fun warmUpDns() {
         val targetBase = baseUrl
         withContext(Dispatchers.IO) {
-            runCatching {
-                if (targetBase.isNotBlank()) {
-                    val host = URI(targetBase).host
-                    if (!host.isNullOrBlank()) {
-                        InetAddress.getAllByName(host)
+            coroutineScope {
+                val hosts = buildList {
+                    if (targetBase.isNotBlank()) {
+                        runCatching { URI(targetBase).host }.getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { add(it) }
+                    }
+                    add("firestore.googleapis.com")
+                    add("www.youtube-nocookie.com")
+                    add("www.youtube.com")
+                    add("s.ytimg.com")
+                    add("i.ytimg.com")
+                    add("www.googleapis.com")
+                }
+                hosts.forEach { host ->
+                    launch {
+                        runCatching { InetAddress.getAllByName(host) }
                     }
                 }
-                InetAddress.getAllByName("firestore.googleapis.com")
-                InetAddress.getAllByName("www.youtube.com")
-                InetAddress.getAllByName("i.ytimg.com")
             }
         }
     }

@@ -338,10 +338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { container.backendBridge.warmUpDns() }
-        viewModelScope.launch {
-            delay(1_200L)
-            liveKitController.prewarm()
-        }
+        viewModelScope.launch { liveKitController.prewarm() }
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
     }
@@ -365,7 +362,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     if (PermissionUtils.hasLocationPermission(getApplication())) {
                         launch {
-                            delay(1_500L)
                             detectCurrentCity(applyCountryFilter = false, silent = true)
                         }
                     }
@@ -379,8 +375,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChangedBy { it?.uid }
                 .collectLatest { acc ->
                     if (acc == null || isGuestAccount(acc)) return@collectLatest
-                    // Stagger background alert watchers so critical first-frame UI & discovery streams hydrate first
-                    delay(1_800L)
                     val prefKey = "last_alert_ms_${acc.uid}"
                     val savedCutoffMs = alertHistoryPrefs.getLong(prefKey, 0L)
                     val nowAtLaunch = System.currentTimeMillis()
@@ -543,7 +537,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         launch {
-                            delay(1_200L)
                             var seededGroup = false
                             val seenGroupIds = mutableSetOf<String>()
                             communityRepo.observeGroupMessages().collect { messages ->
@@ -578,7 +571,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
 
                         launch {
-                            delay(1_500L)
                             var seededAnn = false
                             val seenAnnIds = mutableSetOf<String>()
                             communityRepo.observeAnnouncements().collect { list ->
@@ -1228,7 +1220,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             nowMs = tickMs
         )
     }
-        .debounce(80L)
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

@@ -35,11 +35,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -51,6 +54,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class YouTubeSearchResult(
     val videoId: String,
@@ -115,41 +119,83 @@ class DiscoveryLiveRepository(
         emit(emptyList())
     }
 
+    private val youtubeSearchCache = ConcurrentHashMap<String, Pair<Long, List<YouTubeSearchResult>>>()
+
     suspend fun fetchRoomOnceResult(roomId: String): Result<LiveRoom?> {
         if (roomId.isBlank()) return Result.success(null)
-        val serverSnap = try {
-            withTimeoutOrNull(3_000L) {
-                firestore.collection("liveRooms").document(roomId).get(Source.SERVER).await()
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
-        }
-        if (serverSnap != null) {
-            return if (serverSnap.exists()) {
-                Result.success(mapLiveRoom(serverSnap))
-            } else {
-                Result.success(null)
-            }
-        }
         val rest = restClient
-        if (rest != null) {
-            val restRes = rest.getDocument("liveRooms/$roomId")
-            if (restRes.isSuccess) {
-                val doc = restRes.getOrNull()
-                return Result.success(doc?.let { mapLiveRoomFromMap(roomId, it) })
+        if (rest == null) {
+            val serverSnap = try {
+                withTimeoutOrNull(3_000L) {
+                    firestore.collection("liveRooms").document(roomId).get(Source.SERVER).await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
-            return Result.failure(
-                restRes.exceptionOrNull() ?: IllegalStateException("Unable to load room.")
+            return if (serverSnap != null) {
+                if (serverSnap.exists()) Result.success(mapLiveRoom(serverSnap)) else Result.success(null)
+            } else {
+                Result.failure(
+                    FirebaseFirestoreException(
+                        "Timed out fetching liveRooms/$roomId",
+                        FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    )
+                )
+            }
+        }
+
+        // Race Firestore gRPC against Firestore REST so fast networks never stall on cold gRPC handshake
+        return coroutineScope {
+            val grpcDeferred = async {
+                try {
+                    val snap = withTimeoutOrNull(2_500L) {
+                        firestore.collection("liveRooms").document(roomId).get(Source.SERVER).await()
+                    }
+                    if (snap != null) {
+                        Result.success(if (snap.exists()) mapLiveRoom(snap) else null)
+                    } else {
+                        null
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            val restDeferred = async {
+                kotlinx.coroutines.delay(180L)
+                rest.getDocument("liveRooms/$roomId").map { doc ->
+                    doc?.let { mapLiveRoomFromMap(roomId, it) }
+                }
+            }
+
+            val winner = select<Result<LiveRoom?>?> {
+                grpcDeferred.onAwait { res -> res }
+                restDeferred.onAwait { res -> if (res.isSuccess) res else null }
+            }
+            if (winner != null) {
+                grpcDeferred.cancel()
+                restDeferred.cancel()
+                return@coroutineScope winner
+            }
+            val grpcRes = grpcDeferred.await()
+            if (grpcRes != null) {
+                restDeferred.cancel()
+                return@coroutineScope grpcRes
+            }
+            val restRes = restDeferred.await()
+            if (restRes.isSuccess) {
+                return@coroutineScope restRes
+            }
+            Result.failure(
+                restRes.exceptionOrNull() ?: FirebaseFirestoreException(
+                    "Timed out fetching liveRooms/$roomId",
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                )
             )
         }
-        return Result.failure(
-            FirebaseFirestoreException(
-                "Timed out fetching liveRooms/$roomId",
-                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
-            )
-        )
     }
 
     fun observeRoom(roomId: String): Flow<LiveRoom?> = callbackFlow {
@@ -1435,12 +1481,26 @@ class DiscoveryLiveRepository(
         if (cleanQuery.length < 2) {
             return Result.failure(IllegalArgumentException("Enter at least 2 characters to search YouTube."))
         }
+        val cacheKey = cleanQuery.lowercase(Locale.ROOT)
+        val nowMs = System.currentTimeMillis()
+        youtubeSearchCache[cacheKey]?.let { (cachedAt, cachedItems) ->
+            if (nowMs - cachedAt < 5 * 60_000L && cachedItems.isNotEmpty()) {
+                return Result.success(cachedItems)
+            }
+        }
         val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(cleanQuery, "UTF-8") }
 
-        // 1. Prefer HIRAYA backend /api/youtube/search
+        // 1. Prefer HIRAYA backend /api/youtube/search (cap wait if direct key fallback is available)
         var backendFailureMsg: String? = null
+        val hasDirectKey = SecretsConfig.youtubeApiKey.isNotBlank()
         if (backendBridge.isConfigured) {
-            val backendRes = backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
+            val backendRes = if (hasDirectKey) {
+                withTimeoutOrNull(4_500L) {
+                    backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
+                } ?: Result.failure(IllegalStateException("Backend search timed out."))
+            } else {
+                backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
+            }
             if (backendRes.isSuccess) {
                 val json = backendRes.getOrThrow()
                 val arr = json.optJSONArray("videos")
@@ -1448,13 +1508,16 @@ class DiscoveryLiveRepository(
                     ?: json.optJSONArray("items")
                 if (arr != null) {
                     val results = parseYouTubeSearchArray(arr)
-                    if (results.isNotEmpty() || SecretsConfig.youtubeApiKey.isBlank()) {
+                    if (results.isNotEmpty() || !hasDirectKey) {
+                        if (results.isNotEmpty()) {
+                            youtubeSearchCache[cacheKey] = System.currentTimeMillis() to results
+                        }
                         return Result.success(results)
                     }
                 }
             } else {
                 backendFailureMsg = backendRes.exceptionOrNull()?.message
-                if (SecretsConfig.youtubeApiKey.isBlank()) {
+                if (!hasDirectKey) {
                     return Result.failure(IllegalStateException(backendFailureMsg ?: "YouTube search failed."))
                 }
             }
@@ -1497,7 +1560,11 @@ class DiscoveryLiveRepository(
                         return@withContext Result.failure(IllegalStateException(guidance))
                     }
                     val arr = json.optJSONArray("items") ?: return@withContext Result.success(emptyList())
-                    Result.success(parseYouTubeSearchArray(arr))
+                    val results = parseYouTubeSearchArray(arr)
+                    if (results.isNotEmpty()) {
+                        youtubeSearchCache[cacheKey] = System.currentTimeMillis() to results
+                    }
+                    Result.success(results)
                 }
             } catch (e: CancellationException) {
                 throw e
