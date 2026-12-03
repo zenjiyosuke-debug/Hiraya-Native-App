@@ -55,6 +55,7 @@ class LiveKitRoomController(
     private var swapCleanupJob: Job? = null
     private var eventJob: Job? = null
     private var speakerMonitorJob: Job? = null
+    private var mediaEnsureJob: Job? = null
     private var currentRoomId: String? = null
     private var currentHostUid: String? = null
     private var currentLocalUid: String? = null
@@ -418,14 +419,16 @@ class LiveKitRoomController(
         val effectiveMic = canPublish && micEnabled
         val effectiveCam = canPublish && cameraEnabled
 
-        if (lastAppliedMic != effectiveMic) {
-            lastAppliedMic = effectiveMic
-            runCatching {
+        val currentMicPub = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
+        val isMicCurrentlyPublished = currentMicPub != null && !currentMicPub.muted && currentMicPub.track != null
+        if (lastAppliedMic != effectiveMic || (effectiveMic && !isMicCurrentlyPublished)) {
+            val applied = runCatching {
                 lkRoom.localParticipant.setMicrophoneEnabled(effectiveMic)
-            }.onFailure {
-                lastAppliedMic = null
+            }.getOrElse {
                 Log.w("HirayaLiveKit", "Unable to sync microphone state", it)
+                false
             }
+            lastAppliedMic = if (!effectiveMic || applied) effectiveMic else null
             if (!effectiveMic) {
                 val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
                 if (!localId.isNullOrBlank()) {
@@ -435,15 +438,60 @@ class LiveKitRoomController(
             }
         }
 
-        if (lastAppliedCam != effectiveCam) {
-            lastAppliedCam = effectiveCam
-            runCatching {
+        val currentCamPub = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
+        val isCamCurrentlyPublished = currentCamPub != null && !currentCamPub.muted && currentCamPub.track is VideoTrack
+        if (lastAppliedCam != effectiveCam || (effectiveCam && !isCamCurrentlyPublished)) {
+            val applied = runCatching {
                 lkRoom.localParticipant.setCameraEnabled(effectiveCam)
-            }.onFailure {
-                lastAppliedCam = null
+            }.getOrElse {
                 Log.w("HirayaLiveKit", "Unable to sync camera state", it)
+                false
             }
+            lastAppliedCam = if (!effectiveCam || applied) effectiveCam else null
             runCatching { refreshVideoTracks() }
+        }
+
+        scheduleMediaEnsure(lkRoom)
+    }
+
+    private fun scheduleMediaEnsure(lkRoom: Room) {
+        mediaEnsureJob?.cancel()
+        val needMic = desiredCanPublish && desiredMicEnabled
+        val needCam = desiredCanPublish && desiredCameraEnabled
+        if (!needMic && !needCam) return
+
+        mediaEnsureJob = scope.launch {
+            val delays = longArrayOf(280L, 420L, 650L)
+            for (waitMs in delays) {
+                delay(waitMs)
+                if (!isActive || room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) return@launch
+                var anyPending = false
+
+                if (desiredCanPublish && desiredMicEnabled) {
+                    val micPub = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
+                    if (micPub == null || micPub.muted || micPub.track == null) {
+                        anyPending = true
+                        val ok = runCatching {
+                            lkRoom.localParticipant.setMicrophoneEnabled(true)
+                        }.getOrDefault(false)
+                        if (ok) lastAppliedMic = true
+                    }
+                }
+
+                if (desiredCanPublish && desiredCameraEnabled) {
+                    val camPub = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
+                    if (camPub == null || camPub.muted || camPub.track !is VideoTrack) {
+                        anyPending = true
+                        val ok = runCatching {
+                            lkRoom.localParticipant.setCameraEnabled(true)
+                        }.getOrDefault(false)
+                        if (ok) lastAppliedCam = true
+                    }
+                }
+
+                runCatching { refreshVideoTracks() }
+                if (!anyPending) break
+            }
         }
     }
 
@@ -472,6 +520,8 @@ class LiveKitRoomController(
         swapCleanupJob?.cancel()
         swapCleanupJob = null
         swapFallbackTracks = emptyMap()
+        mediaEnsureJob?.cancel()
+        mediaEnsureJob = null
         speakerMonitorJob?.cancel()
         speakerMonitorJob = null
         eventJob?.cancel()

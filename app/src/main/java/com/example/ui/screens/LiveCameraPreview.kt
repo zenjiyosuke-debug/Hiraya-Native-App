@@ -710,6 +710,12 @@ fun LiveCameraPreviewSurface(
                         if (bound && boundPreview == null) {
                             boundPreview = preview
                         }
+                        if (disposed && boundPreview != null) {
+                            val stale = boundPreview
+                            runCatching { stale?.surfaceProvider = null }
+                            runCatching { if (stale != null) provider.unbind(stale) }
+                            boundPreview = null
+                        }
                     }, ContextCompat.getMainExecutor(context))
                 }
                 onDispose {
@@ -722,6 +728,7 @@ fun LiveCameraPreviewSurface(
                             runCatching { provider.unbind(previewToUnbind) }
                         }
                     }
+                    boundPreview = null
                 }
             }
 
@@ -888,39 +895,47 @@ fun MicWaveAvatarRing(
     animated: Boolean = isSpeaking,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val waveColor = when (voiceWaveId) {
-        "gold_halo", "gold_crown_halo" -> HirayaGold
-        "aqua_ring", "sky_equalizer" -> HirayaCyan
-        "pink_neon" -> HirayaMagenta
-        "ruby_velvet" -> Color(0xFFF43F5E)
-        "amber_flame" -> Color(0xFFF59E0B)
-        "sunset_crimson" -> Color(0xFFFB7185)
-        "cosmic_star" -> Color(0xFF60A5FA)
-        "none" -> if (isSpeaking) HirayaEmerald else Color.White.copy(alpha = 0.45f)
-        else -> HirayaVioletSoft
-    }
-    val secondaryColor = when (voiceWaveId) {
-        "gold_halo", "gold_crown_halo" -> Color(0xFFFEF08A)
-        "aqua_ring", "sky_equalizer" -> HirayaLiveCtaCyan
-        "pink_neon" -> Color(0xFFF472B6)
-        "ruby_velvet" -> Color(0xFFFDA4AF)
-        "amber_flame" -> Color(0xFFFACC15)
-        "sunset_crimson" -> Color(0xFFF97316)
-        "cosmic_star" -> Color(0xFFC084FC)
-        "none" -> HirayaEmerald
-        else -> HirayaLiveCtaCyan
+    val palette: List<Color> = remember(voiceWaveId, isSpeaking) {
+        when (voiceWaveId) {
+            "gold_halo", "gold_crown_halo" -> listOf(
+                Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFFB7185), Color(0xFFFEF08A), Color(0xFFFDE047)
+            )
+            "aqua_ring", "sky_equalizer" -> listOf(
+                Color(0xFF22D3EE), Color(0xFF3B82F6), Color(0xFF2DD4BF), Color(0xFFA855F7), Color(0xFF22D3EE)
+            )
+            "pink_neon" -> listOf(
+                Color(0xFFFF2E93), Color(0xFFE879F9), Color(0xFF22D3EE), Color(0xFFFB7185), Color(0xFFFF2E93)
+            )
+            "ruby_velvet" -> listOf(
+                Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFC084FC), Color(0xFFFB923C), Color(0xFFF43F5E)
+            )
+            "amber_flame", "sunset_crimson" -> listOf(
+                Color(0xFFFACC15), Color(0xFFFB923C), Color(0xFFF43F5E), Color(0xFFE879F9), Color(0xFFFACC15)
+            )
+            "cosmic_star" -> listOf(
+                Color(0xFF60A5FA), Color(0xFFA855F7), Color(0xFF22D3EE), Color(0xFFF472B6), Color(0xFF60A5FA)
+            )
+            "none" -> if (isSpeaking) {
+                listOf(Color(0xFF22D3EE), Color(0xFF34D399), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF22D3EE))
+            } else {
+                listOf(Color.White.copy(alpha = 0.45f), Color.White.copy(alpha = 0.45f))
+            }
+            else -> listOf(
+                Color(0xFF22D3EE), Color(0xFFA855F7), Color(0xFFFF2E93), Color(0xFFFACC15), Color(0xFF22D3EE)
+            )
+        }
     }
 
     val shouldAnimate = animated && isSpeaking
     val phaseA: Float
     val pulseNorm: Float
     if (shouldAnimate) {
-        val transition = rememberInfiniteTransition(label = "mic_spectrum")
+        val transition = rememberInfiniteTransition(label = "mic_neon_wave")
         val a by transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = LinearEasing),
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
                 repeatMode = RepeatMode.Restart
             ),
             label = "wave_cycle"
@@ -929,7 +944,7 @@ fun MicWaveAvatarRing(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "wave_pulse"
@@ -938,11 +953,8 @@ fun MicWaveAvatarRing(
         pulseNorm = p
     } else {
         phaseA = 0f
-        pulseNorm = 0.25f
+        pulseNorm = 0f
     }
-
-    val barCount = if (size <= 36.dp) 16 else 24
-    val twoPi = (Math.PI * 2.0).toFloat()
 
     Box(
         modifier = modifier
@@ -950,297 +962,60 @@ fun MicWaveAvatarRing(
             .drawBehind {
                 val center = Offset(this.size.width / 2f, this.size.height / 2f)
                 val baseR = this.size.minDimension / 2f
-                val innerR = baseR * 0.84f
-                val maxBarLen = (baseR * 0.34f).coerceAtLeast(3.dp.toPx())
-                val barStroke = if (size <= 36.dp) 1.4.dp.toPx() else 2.0.dp.toPx()
-
-                fun drawFourPointStar(cx: Float, cy: Float, starR: Float, starColor: Color) {
-                    val starPath = Path().apply {
-                        moveTo(cx, cy - starR)
-                        lineTo(cx + starR * 0.28f, cy - starR * 0.28f)
-                        lineTo(cx + starR, cy)
-                        lineTo(cx + starR * 0.28f, cy + starR * 0.28f)
-                        lineTo(cx, cy + starR)
-                        lineTo(cx - starR * 0.28f, cy + starR * 0.28f)
-                        lineTo(cx - starR, cy)
-                        lineTo(cx - starR * 0.28f, cy - starR * 0.28f)
-                        close()
-                    }
-                    drawPath(starPath, color = starColor)
-                }
+                val innerR = baseR * 0.86f
+                val maxExpand = (baseR * 0.34f).coerceAtLeast(3.dp.toPx())
+                val compactScale = if (size <= 36.dp) 0.72f else 1f
+                val spinDeg = phaseA * 360f
 
                 if (shouldAnimate) {
-                    val radA = phaseA * twoPi
-                    val radB = ((phaseA * 2f) % 1f) * twoPi
+                    val neonBrush = Brush.sweepGradient(colors = palette, center = center)
+                    val softColors = palette.map { it.copy(alpha = 0.28f + 0.14f * pulseNorm) }
+                    val softBrush = Brush.sweepGradient(colors = softColors, center = center)
 
-                    when (voiceWaveId) {
-                        "aqua_ring" -> {
-                            // Dual expanding aqua ripple rings + floating aqua bubble particles
-                            val r1 = phaseA
-                            val r2 = (phaseA + 0.5f) % 1f
-                            drawCircle(
-                                color = waveColor.copy(alpha = (1f - r1) * 0.72f),
-                                radius = innerR + maxBarLen * (0.2f + r1 * 1.15f),
-                                center = center,
-                                style = Stroke(width = 2.0.dp.toPx())
-                            )
-                            drawCircle(
-                                color = secondaryColor.copy(alpha = (1f - r2) * 0.65f),
-                                radius = innerR + maxBarLen * (0.2f + r2 * 1.15f),
-                                center = center,
-                                style = Stroke(width = 1.6.dp.toPx())
-                            )
-                            drawCircle(
-                                color = waveColor.copy(alpha = 0.50f + 0.30f * pulseNorm),
-                                radius = innerR,
-                                center = center,
-                                style = Stroke(width = 1.6.dp.toPx())
-                            )
-                            for (p in 0 until 8) {
-                                val life = (phaseA + p * 0.125f) % 1f
-                                val ang = (p * 0.785398f) + kotlin.math.sin((radA + p).toDouble()).toFloat() * 0.24f
-                                val dist = innerR + maxBarLen * (0.25f + life * 1.25f)
-                                val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
-                                val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
-                                val pAlpha = (1f - life).coerceIn(0f, 1f) * 0.90f
-                                val pR = (1.6f + (1f - life) * 1.6f).dp.toPx() * (if (size <= 36.dp) 0.72f else 1f)
-                                drawCircle(
-                                    color = if (p % 2 == 0) secondaryColor.copy(alpha = pAlpha) else Color.White.copy(alpha = pAlpha),
-                                    radius = pR,
-                                    center = Offset(px, py)
-                                )
-                            }
-                        }
+                    // Smooth expanding neon ripple waves around the avatar (no particles, no bars)
+                    val r1 = phaseA
+                    val r2 = (phaseA + 0.5f) % 1f
+                    val wave1Colors = palette.map { it.copy(alpha = (1f - r1).coerceIn(0f, 1f) * 0.72f) }
+                    val wave2Colors = palette.map { it.copy(alpha = (1f - r2).coerceIn(0f, 1f) * 0.62f) }
 
-                        "amber_flame", "sunset_crimson" -> {
-                            // Fiery radial bars + rising flame ember particles
-                            drawCircle(
-                                color = waveColor.copy(alpha = 0.40f + 0.35f * pulseNorm),
-                                radius = innerR,
-                                center = center,
-                                style = Stroke(width = 1.8.dp.toPx())
-                            )
-                            for (i in 0 until barCount) {
-                                val theta = (i.toFloat() / barCount) * twoPi
-                                val w1 = kotlin.math.sin((theta * 4f + radA).toDouble()).toFloat()
-                                val w2 = kotlin.math.cos((theta * 7f - radB).toDouble()).toFloat()
-                                val amp = ((w1 * 0.55f + w2 * 0.45f) + 1f) * 0.5f
-                                val len = maxBarLen * (0.22f + 0.85f * amp)
-                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
-                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
-                                drawLine(
-                                    color = if (i % 2 == 0) waveColor.copy(alpha = 0.75f + 0.25f * amp) else secondaryColor.copy(alpha = 0.82f),
-                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
-                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
-                                    strokeWidth = barStroke,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            for (p in 0 until 8) {
-                                val life = (phaseA + p * 0.125f) % 1f
-                                val spreadAngle = -1.5708f + ((p - 3.5f) * 0.48f)
-                                val driftX = kotlin.math.sin((radA * 2f + p).toDouble()).toFloat() * maxBarLen * 0.32f
-                                val px = center.x + kotlin.math.cos(spreadAngle.toDouble()).toFloat() * (innerR * 0.85f) + driftX
-                                val py = center.y + kotlin.math.sin(spreadAngle.toDouble()).toFloat() * (innerR * 0.75f) - life * maxBarLen * 1.65f
-                                val pAlpha = (1f - life).coerceIn(0f, 1f)
-                                val pR = (2.1f * (1f - life * 0.45f)).dp.toPx() * (if (size <= 36.dp) 0.75f else 1f)
-                                drawCircle(
-                                    color = if (p % 2 == 0) secondaryColor.copy(alpha = pAlpha) else waveColor.copy(alpha = pAlpha),
-                                    radius = pR,
-                                    center = Offset(px, py)
-                                )
-                            }
-                        }
-
-                        "cosmic_star", "gold_halo", "gold_crown_halo" -> {
-                            // Orbiting arcs + twinkling 4-point star particles
-                            val sweepDeg = 135f
-                            val startDeg = phaseA * 360f
-                            drawCircle(
-                                color = waveColor.copy(alpha = 0.25f + 0.30f * pulseNorm),
-                                radius = innerR,
-                                center = center,
-                                style = Stroke(width = 1.6.dp.toPx())
-                            )
-                            drawArc(
-                                color = waveColor.copy(alpha = 0.88f),
-                                startAngle = startDeg,
-                                sweepAngle = sweepDeg,
-                                useCenter = false,
-                                topLeft = Offset(center.x - innerR * 1.08f, center.y - innerR * 1.08f),
-                                size = Size(innerR * 2.16f, innerR * 2.16f),
-                                style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = secondaryColor.copy(alpha = 0.78f),
-                                startAngle = startDeg + 180f,
-                                sweepAngle = sweepDeg * 0.75f,
-                                useCenter = false,
-                                topLeft = Offset(center.x - innerR * 1.18f, center.y - innerR * 1.18f),
-                                size = Size(innerR * 2.36f, innerR * 2.36f),
-                                style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                            )
-                            val halfBars = barCount / 2
-                            for (i in 0 until halfBars) {
-                                val theta = (i.toFloat() / halfBars) * twoPi + radA * 0.4f
-                                val amp = (kotlin.math.sin((theta * 3f + radB).toDouble()).toFloat() + 1f) * 0.5f
-                                val len = maxBarLen * (0.20f + 0.65f * amp)
-                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
-                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
-                                drawLine(
-                                    color = waveColor.copy(alpha = 0.55f + 0.40f * amp),
-                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
-                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
-                                    strokeWidth = barStroke * 0.9f,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            for (p in 0 until 7) {
-                                val orbitAngle = (p.toFloat() / 7f) * twoPi + radA * (if (p % 2 == 0) 1f else -0.6f)
-                                val twinkle = ((kotlin.math.sin((radB + p * 1.3f).toDouble()).toFloat() + 1f) * 0.5f)
-                                val orbitR = innerR + maxBarLen * (0.55f + 0.55f * ((p % 3) / 2f))
-                                val px = center.x + kotlin.math.cos(orbitAngle.toDouble()).toFloat() * orbitR
-                                val py = center.y + kotlin.math.sin(orbitAngle.toDouble()).toFloat() * orbitR
-                                val starR = (2.4f + twinkle * 2.2f).dp.toPx() * (if (size <= 36.dp) 0.68f else 1f)
-                                drawFourPointStar(
-                                    cx = px,
-                                    cy = py,
-                                    starR = starR,
-                                    starColor = if (p % 2 == 0) Color.White.copy(alpha = 0.45f + 0.55f * twinkle)
-                                    else secondaryColor.copy(alpha = 0.45f + 0.55f * twinkle)
-                                )
-                            }
-                        }
-
-                        "pink_neon", "ruby_velvet" -> {
-                            // Neon pulse rings + outward floating sparkle/heart glints
-                            val ringExpand = phaseA
-                            drawCircle(
-                                color = waveColor.copy(alpha = (1f - ringExpand) * 0.72f),
-                                radius = innerR + maxBarLen * (0.15f + ringExpand * 1.1f),
-                                center = center,
-                                style = Stroke(width = 2.0.dp.toPx())
-                            )
-                            drawCircle(
-                                color = secondaryColor.copy(alpha = 0.48f + 0.40f * pulseNorm),
-                                radius = innerR,
-                                center = center,
-                                style = Stroke(width = 1.8.dp.toPx())
-                            )
-                            for (i in 0 until barCount) {
-                                val theta = (i.toFloat() / barCount) * twoPi
-                                val w1 = kotlin.math.sin((theta * 3f - radA).toDouble()).toFloat()
-                                val w2 = kotlin.math.cos((theta * 5f + radB).toDouble()).toFloat()
-                                val amp = ((w1 * 0.5f + w2 * 0.5f) + 1f) * 0.5f
-                                val len = maxBarLen * (0.18f + 0.72f * amp)
-                                val c = kotlin.math.cos(theta.toDouble()).toFloat()
-                                val s = kotlin.math.sin(theta.toDouble()).toFloat()
-                                drawLine(
-                                    color = if (i % 2 == 0) waveColor.copy(alpha = 0.78f) else secondaryColor.copy(alpha = 0.85f),
-                                    start = Offset(center.x + c * innerR, center.y + s * innerR),
-                                    end = Offset(center.x + c * (innerR + len), center.y + s * (innerR + len)),
-                                    strokeWidth = barStroke,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            for (p in 0 until 6) {
-                                val life = (phaseA + p * 0.166f) % 1f
-                                val ang = (p.toFloat() / 6f) * twoPi + 0.35f
-                                val dist = innerR + maxBarLen * (0.35f + life * 1.15f)
-                                val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
-                                val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
-                                val pAlpha = (1f - life).coerceIn(0f, 1f)
-                                val dotR = (2.1f * (1f - life * 0.35f)).dp.toPx() * (if (size <= 36.dp) 0.70f else 1f)
-                                drawCircle(
-                                    color = secondaryColor.copy(alpha = pAlpha),
-                                    radius = dotR,
-                                    center = Offset(px, py)
-                                )
-                            }
-                        }
-
-                        else -> {
-                            // sky_equalizer, violet_pulse, default: reactive spectrum equalizer + orbiting motes
-                            drawCircle(
-                                color = waveColor.copy(alpha = 0.32f + pulseNorm * 0.35f),
-                                radius = innerR,
-                                center = center,
-                                style = Stroke(width = 1.5.dp.toPx())
-                            )
-                            drawCircle(
-                                color = secondaryColor.copy(alpha = 0.18f * pulseNorm),
-                                radius = innerR + maxBarLen * 0.78f,
-                                center = center,
-                                style = Stroke(width = 2.4.dp.toPx())
-                            )
-                            for (i in 0 until barCount) {
-                                val theta = (i.toFloat() / barCount) * twoPi
-                                val w1 = kotlin.math.sin((theta * 3f + radA).toDouble()).toFloat()
-                                val w2 = kotlin.math.cos((theta * 6f - radB).toDouble()).toFloat()
-                                val w3 = kotlin.math.sin((theta * 2f - radA * 1.5f).toDouble()).toFloat()
-                                val normAmp = ((w1 * 0.45f + w2 * 0.35f + w3 * 0.20f) + 1f) * 0.5f
-                                val barLen = maxBarLen * (0.20f + 0.82f * normAmp.coerceIn(0f, 1f))
-                                val cosT = kotlin.math.cos(theta.toDouble()).toFloat()
-                                val sinT = kotlin.math.sin(theta.toDouble()).toFloat()
-                                val startPt = Offset(center.x + cosT * innerR, center.y + sinT * innerR)
-                                val endPt = Offset(
-                                    center.x + cosT * (innerR + barLen),
-                                    center.y + sinT * (innerR + barLen)
-                                )
-                                val barColor = if (i % 2 == 0) {
-                                    waveColor.copy(alpha = 0.68f + 0.32f * normAmp)
-                                } else {
-                                    secondaryColor.copy(alpha = 0.62f + 0.38f * normAmp)
-                                }
-                                drawLine(
-                                    color = barColor,
-                                    start = startPt,
-                                    end = endPt,
-                                    strokeWidth = barStroke,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                            if (voiceWaveId == "violet_pulse" || voiceWaveId == "sky_equalizer") {
-                                for (p in 0 until 6) {
-                                    val ang = (p.toFloat() / 6f) * twoPi + radA
-                                    val dist = innerR + maxBarLen * (0.75f + 0.35f * pulseNorm)
-                                    val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * dist
-                                    val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * dist
-                                    drawCircle(
-                                        color = secondaryColor.copy(alpha = 0.55f + 0.40f * pulseNorm),
-                                        radius = (1.6f).dp.toPx() * (if (size <= 36.dp) 0.72f else 1f),
-                                        center = Offset(px, py)
-                                    )
-                                }
-                            }
-                        }
+                    rotate(degrees = spinDeg, pivot = center) {
+                        // Soft neon ambient outer glow ring
+                        drawCircle(
+                            brush = softBrush,
+                            radius = innerR + (1.4f * compactScale).dp.toPx(),
+                            center = center,
+                            style = Stroke(width = (5.0f * compactScale).dp.toPx())
+                        )
+                        // Ripple wave 1
+                        drawCircle(
+                            brush = Brush.sweepGradient(colors = wave1Colors, center = center),
+                            radius = innerR + maxExpand * (0.14f + r1 * 1.12f),
+                            center = center,
+                            style = Stroke(width = (2.1f * compactScale * (1f - r1 * 0.35f)).dp.toPx())
+                        )
+                        // Ripple wave 2 (reversed phase offset)
+                        drawCircle(
+                            brush = Brush.sweepGradient(colors = wave2Colors, center = center),
+                            radius = innerR + maxExpand * (0.14f + r2 * 1.12f),
+                            center = center,
+                            style = Stroke(width = (1.7f * compactScale * (1f - r2 * 0.35f)).dp.toPx())
+                        )
+                        // Crisp bright rotating inner neon ring
+                        drawCircle(
+                            brush = neonBrush,
+                            radius = innerR + (0.6f * pulseNorm * compactScale).dp.toPx(),
+                            center = center,
+                            style = Stroke(width = (2.1f * compactScale).dp.toPx())
+                        )
                     }
                 } else if (voiceWaveId != "none") {
-                    // Clean zero-cost static ring & accent particles when idle / unselected preset
+                    val idleColors = palette.map { it.copy(alpha = if (isSpeaking) 0.78f else 0.42f) }
                     drawCircle(
-                        color = waveColor.copy(alpha = if (isSpeaking) 0.65f else 0.38f),
-                        radius = innerR * 1.03f,
+                        brush = Brush.sweepGradient(colors = idleColors, center = center),
+                        radius = innerR * 1.02f,
                         center = center,
-                        style = Stroke(width = 1.5.dp.toPx())
+                        style = Stroke(width = (1.5f * compactScale).dp.toPx())
                     )
-                    if (!animated && size >= 34.dp) {
-                        val accentSpots = 4
-                        val spotR = innerR + maxBarLen * 0.45f
-                        for (p in 0 until accentSpots) {
-                            val ang = (p.toFloat() / accentSpots) * twoPi + 0.4f
-                            val px = center.x + kotlin.math.cos(ang.toDouble()).toFloat() * spotR
-                            val py = center.y + kotlin.math.sin(ang.toDouble()).toFloat() * spotR
-                            if (voiceWaveId in setOf("cosmic_star", "gold_halo", "gold_crown_halo")) {
-                                drawFourPointStar(px, py, 2.2.dp.toPx(), secondaryColor.copy(alpha = 0.75f))
-                            } else {
-                                drawCircle(
-                                    color = secondaryColor.copy(alpha = 0.70f),
-                                    radius = 1.6.dp.toPx(),
-                                    center = Offset(px, py)
-                                )
-                            }
-                        }
-                    }
                 }
             },
         contentAlignment = Alignment.Center,

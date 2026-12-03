@@ -417,7 +417,7 @@ fun LiveSetupStudioScreen(
         if (isSoloLiveMode) {
             LiveCameraPreviewSurface(
                 useFrontCamera = useFrontCamera,
-                cameraEnabled = previewCamOn,
+                cameraEnabled = previewCamOn && !isBusy,
                 hasCameraPermission = hasCameraPermission,
                 filterId = filterId,
                 fillLightMode = fillLightMode,
@@ -897,7 +897,7 @@ fun LiveSetupStudioScreen(
                             micDecorId = micDecorId,
                             voiceWaveId = voiceWaveId,
                             accessMode = accessMode,
-                            previewCamOn = previewCamOn,
+                            previewCamOn = previewCamOn && !isBusy,
                             useFrontCamera = useFrontCamera,
                             hasCameraPermission = hasCameraPermission,
                             filterId = filterId,
@@ -1041,7 +1041,7 @@ fun LiveSetupStudioScreen(
                                 ) {
                                     LiveCameraPreviewSurface(
                                         useFrontCamera = useFrontCamera,
-                                        cameraEnabled = previewCamOn,
+                                        cameraEnabled = previewCamOn && !isBusy,
                                         hasCameraPermission = hasCameraPermission,
                                         filterId = filterId,
                                         fillLightMode = fillLightMode,

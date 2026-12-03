@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
@@ -15,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
@@ -28,7 +30,10 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -163,9 +168,50 @@ private sealed interface DecodedEmojiState {
 fun AnimatedWebpEmoji(
     @DrawableRes resId: Int,
     contentDescription: String?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    animated: Boolean = true
 ) {
     val fallbackGlyph = FALLBACK_GLYPH_BY_RES[resId] ?: "😊"
+    if (!animated) {
+        val context = LocalContext.current
+        val staticBitmap by produceState<ImageBitmap?>(initialValue = null, resId) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val source = runCatching {
+                            ImageDecoder.createSource(context.resources, resId)
+                        }.getOrElse {
+                            val bytes = context.resources.openRawResource(resId).use { it.readBytes() }
+                            ImageDecoder.createSource(ByteBuffer.wrap(bytes))
+                        }
+                        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                            if (info.size.width > 256 || info.size.height > 256) {
+                                decoder.setTargetSampleSize(2)
+                            }
+                        }.asImageBitmap()
+                    } else {
+                        BitmapFactory.decodeResource(context.resources, resId)?.asImageBitmap()
+                    }
+                }.getOrNull()
+            }
+        }
+        val bmp = staticBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Fit,
+                modifier = modifier
+            )
+        } else {
+            FallbackEmojiGlyph(
+                glyph = fallbackGlyph,
+                contentDescription = contentDescription,
+                modifier = modifier
+            )
+        }
+        return
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
         val context = LocalContext.current
         val decodeState by produceState<DecodedEmojiState>(initialValue = DecodedEmojiState.Loading, resId) {

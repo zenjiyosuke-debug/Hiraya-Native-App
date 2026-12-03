@@ -649,7 +649,8 @@ internal fun LiveStickersBottomSheet(
                             AnimatedWebpEmoji(
                                 resId = preset.drawableRes,
                                 contentDescription = preset.label,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(36.dp),
+                                animated = false
                             )
                         }
                     }
@@ -712,7 +713,8 @@ internal fun LiveStickersBottomSheet(
                                     AnimatedWebpEmoji(
                                         resId = R.drawable.emoji_heart_face,
                                         contentDescription = label,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(28.dp),
+                                        animated = false
                                     )
                                 }
                                 "reactions" -> Text(text = "😍", fontSize = 22.sp)
