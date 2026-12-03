@@ -10,6 +10,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,10 +37,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,7 +99,6 @@ import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
 import com.example.ui.screens.EventsMissionsScreen
-import com.example.ui.screens.HirayaLaunchSplashScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
 import com.example.ui.screens.MediaFeedScreen
@@ -133,6 +136,14 @@ object SettingsRoute
 @Serializable
 object AdminRoute
 
+private sealed interface AccountShellTarget {
+    data object Loading : AccountShellTarget
+    data object Unauthenticated : AccountShellTarget
+    data class NeedsProfile(val uid: String) : AccountShellTarget
+    data class Error(val message: String) : AccountShellTarget
+    data class Ready(val uid: String) : AccountShellTarget
+}
+
 @Composable
 fun HirayaAppRoot(
     viewModel: MainViewModel,
@@ -145,17 +156,50 @@ fun HirayaAppRoot(
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
+    var cachedReadyAccount by remember { mutableStateOf<UserAccount?>(null) }
+    var cachedNeedsProfileUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
+    SideEffect {
+        when (val s = accountState) {
+            is AccountStreamState.Ready -> cachedReadyAccount = s.account
+            is AccountStreamState.NeedsProfile -> cachedNeedsProfileUser = s.firebaseUser
+            AccountStreamState.Unauthenticated -> {
+                cachedReadyAccount = null
+                cachedNeedsProfileUser = null
+            }
+            else -> Unit
+        }
+    }
+
+    val shellTarget = when (val s = accountState) {
+        AccountStreamState.Loading -> AccountShellTarget.Loading
+        AccountStreamState.Unauthenticated -> AccountShellTarget.Unauthenticated
+        is AccountStreamState.NeedsProfile -> AccountShellTarget.NeedsProfile(s.firebaseUser.uid)
+        is AccountStreamState.Error -> AccountShellTarget.Error(s.message)
+        is AccountStreamState.Ready -> AccountShellTarget.Ready(s.account.uid)
+    }
+
     Crossfade(
-        targetState = accountState,
+        targetState = shellTarget,
         animationSpec = tween(durationMillis = 220),
         label = "hiraya_account_crossfade"
-    ) { state ->
-        when (state) {
-            AccountStreamState.Loading -> {
-                HirayaLaunchSplashScreen(showProgress = false)
+    ) { target ->
+        when (target) {
+            AccountShellTarget.Loading -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(HirayaVoid),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = HirayaChampagneGold,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
 
-            AccountStreamState.Unauthenticated -> {
+            AccountShellTarget.Unauthenticated -> {
                 AuthScreen(
                     isSigningIn = isSigningIn,
                     statusMessage = statusMessage,
@@ -168,19 +212,25 @@ fun HirayaAppRoot(
                 )
             }
 
-            is AccountStreamState.NeedsProfile -> {
-                CompleteProfileScreen(
-                    firebaseUser = state.firebaseUser,
-                    isBusy = isBusy,
-                    statusMessage = statusMessage,
-                    statusIsError = statusIsError,
-                    onDismissBanner = viewModel::clearBanner,
-                    onSubmitProfile = viewModel::completeProfile,
-                    onSignOut = viewModel::signOut
-                )
+            is AccountShellTarget.NeedsProfile -> {
+                val fbUser = (accountState as? AccountStreamState.NeedsProfile)
+                    ?.firebaseUser
+                    ?.takeIf { it.uid == target.uid }
+                    ?: cachedNeedsProfileUser?.takeIf { it.uid == target.uid }
+                if (fbUser != null) {
+                    CompleteProfileScreen(
+                        firebaseUser = fbUser,
+                        isBusy = isBusy,
+                        statusMessage = statusMessage,
+                        statusIsError = statusIsError,
+                        onDismissBanner = viewModel::clearBanner,
+                        onSubmitProfile = viewModel::completeProfile,
+                        onSignOut = viewModel::signOut
+                    )
+                }
             }
 
-            is AccountStreamState.Error -> {
+            is AccountShellTarget.Error -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -194,7 +244,7 @@ fun HirayaAppRoot(
                     ) {
                         Text("Account Sync Error", style = MaterialTheme.typography.titleLarge.copy(color = HirayaChampagneGold))
                         Text(
-                            text = state.message,
+                            text = target.message,
                             style = MaterialTheme.typography.bodyMedium.copy(color = HirayaTextSecondary),
                             modifier = Modifier.padding(vertical = 12.dp)
                         )
@@ -207,12 +257,18 @@ fun HirayaAppRoot(
                 }
             }
 
-            is AccountStreamState.Ready -> {
-                key(state.account.uid) {
-                    AuthenticatedAppShell(
-                        account = state.account,
-                        viewModel = viewModel
-                    )
+            is AccountShellTarget.Ready -> {
+                val resolvedAccount = (accountState as? AccountStreamState.Ready)
+                    ?.account
+                    ?.takeIf { it.uid == target.uid }
+                    ?: cachedReadyAccount?.takeIf { it.uid == target.uid }
+                if (resolvedAccount != null) {
+                    key(target.uid) {
+                        AuthenticatedAppShell(
+                            account = resolvedAccount,
+                            viewModel = viewModel
+                        )
+                    }
                 }
             }
         }
@@ -301,7 +357,9 @@ private fun AuthenticatedAppShell(
         val roomId = pendingRoomNavigationId
         if (!roomId.isNullOrBlank()) {
             viewModel.consumePendingRoomNavigation()
-            navController.navigate(LiveStageRoute(roomId))
+            navController.navigate(LiveStageRoute(roomId)) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -332,9 +390,13 @@ private fun AuthenticatedAppShell(
     LaunchedEffect(minimizedRoomId, liveRooms) {
         val minId = minimizedRoomId
         if (!minId.isNullOrBlank() && liveRooms.none { it.id == minId && it.isActive }) {
-            delay(600L)
+            delay(1_800L)
             if (liveRooms.none { it.id == minId && it.isActive }) {
-                viewModel.handleObservedRoomEnded(minId)
+                val serverCheck = viewModel.refreshRoomFromServer(minId)
+                val serverRoom = serverCheck.getOrNull()
+                if (serverCheck.isSuccess && (serverRoom == null || !serverRoom.isActive)) {
+                    viewModel.handleObservedRoomEnded(minId)
+                }
             }
         }
     }
@@ -425,10 +487,16 @@ private fun AuthenticatedAppShell(
                                             onDetectGpsLocation = viewModel::detectCurrentCity,
                                             onEnterRoom = { room ->
                                                 if (viewModel.enterRoom(room.id)) {
-                                                    navController.navigate(LiveStageRoute(room.id))
+                                                    navController.navigate(LiveStageRoute(room.id)) {
+                                                        launchSingleTop = true
+                                                    }
                                                 }
                                             },
-                                            onOpenLiveSetup = { navController.navigate(LiveSetupRoute()) },
+                                            onOpenLiveSetup = {
+                                                navController.navigate(LiveSetupRoute()) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
                                             onOpenEvents = { navController.navigate(EventsRoute) },
                                             showInlineTabs = useRail,
                                             nonFeaturedTopPadding = topChromeHeightDp,
@@ -448,11 +516,15 @@ private fun AuthenticatedAppShell(
                                                 discoveryRecommendations = discoveryRecommendations,
                                                 onEnterRoom = { room ->
                                                     if (viewModel.enterRoom(room.id)) {
-                                                        navController.navigate(LiveStageRoute(room.id))
+                                                        navController.navigate(LiveStageRoute(room.id)) {
+                                                            launchSingleTop = true
+                                                        }
                                                     }
                                                 },
                                                 onStartPartyRoom = { t ->
-                                                    navController.navigate(LiveSetupRoute(t.value))
+                                                    navController.navigate(LiveSetupRoute(t.value)) {
+                                                        launchSingleTop = true
+                                                    }
                                                 }
                                             )
                                         }
@@ -604,7 +676,9 @@ private fun AuthenticatedAppShell(
                                                 onOpenAdmin = { navController.navigate(AdminRoute) },
                                                 onEnterRoom = { room ->
                                                     if (viewModel.enterRoom(room.id)) {
-                                                        navController.navigate(LiveStageRoute(room.id))
+                                                        navController.navigate(LiveStageRoute(room.id)) {
+                                                            launchSingleTop = true
+                                                        }
                                                     }
                                                 },
                                                 onOpenMessages = { viewModel.selectTab(HirayaMainTab.CHATS) },
@@ -660,7 +734,9 @@ private fun AuthenticatedAppShell(
                                             room = minimizedRoom,
                                             onRestore = {
                                                 viewModel.restoreMinimizedRoom()
-                                                navController.navigate(LiveStageRoute(minimizedRoom.id))
+                                                navController.navigate(LiveStageRoute(minimizedRoom.id)) {
+                                                    launchSingleTop = true
+                                                }
                                             },
                                             onClose = viewModel::leaveActiveOrMinimizedRoom
                                         )
@@ -672,7 +748,10 @@ private fun AuthenticatedAppShell(
                 }
             }
 
-            composable<LiveSetupRoute> { entry ->
+            composable<LiveSetupRoute>(
+                exitTransition = { ExitTransition.None },
+                popExitTransition = { fadeOut(animationSpec = tween(140)) }
+            ) { entry ->
                 val args = entry.toRoute<LiveSetupRoute>()
                 val initialType = LiveRoomType.fromString(args.roomType)
                 val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
@@ -703,36 +782,81 @@ private fun AuthenticatedAppShell(
                 )
             }
 
-            composable<LiveStageRoute> { entry ->
+            composable<LiveStageRoute>(
+                enterTransition = { EnterTransition.None }
+            ) { entry ->
                 val args = entry.toRoute<LiveStageRoute>()
                 val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
-                LaunchedEffect(args.roomId) {
-                    if (activeRoom?.id != args.roomId) {
-                        viewModel.enterRoom(args.roomId)
-                    }
-                }
+                var retryNonce by remember(args.roomId) { mutableIntStateOf(0) }
                 val room = activeRoom?.takeIf { it.id == args.roomId }
                     ?: liveRooms.firstOrNull { it.id == args.roomId }
-                var hasObservedActiveRoom by remember(args.roomId) { mutableStateOf(false) }
-                var timedOutLoading by remember(args.roomId) { mutableStateOf(false) }
+                var hasObservedActiveRoom by remember(args.roomId, retryNonce) { mutableStateOf(false) }
+                var timedOutLoading by remember(args.roomId, retryNonce) { mutableStateOf(false) }
+                var confirmedEnded by remember(args.roomId, retryNonce) { mutableStateOf(false) }
+
+                LaunchedEffect(args.roomId, retryNonce) {
+                    if (activeRoom?.id != args.roomId) {
+                        val entered = viewModel.enterRoom(args.roomId)
+                        if (!entered) {
+                            navController.popBackStack()
+                            return@LaunchedEffect
+                        }
+                    }
+                    viewModel.refreshRoomFromServer(args.roomId)
+                }
+
                 LaunchedEffect(room?.id, room?.isActive) {
                     if (room?.isActive == true) {
                         hasObservedActiveRoom = true
                         timedOutLoading = false
+                        confirmedEnded = false
+                    } else if (room != null && !room.isActive) {
+                        confirmedEnded = true
                     }
                 }
-                LaunchedEffect(args.roomId, room == null) {
+
+                LaunchedEffect(args.roomId, room == null, hasObservedActiveRoom, retryNonce) {
                     if (room == null) {
-                        delay(3_500L)
-                        timedOutLoading = true
+                        if (hasObservedActiveRoom) {
+                            delay(1_500L)
+                            val check = viewModel.refreshRoomFromServer(args.roomId)
+                            val serverRoom = check.getOrNull()
+                            if (check.isSuccess && (serverRoom == null || !serverRoom.isActive)) {
+                                confirmedEnded = true
+                            } else if (check.isFailure) {
+                                delay(4_500L)
+                                val retryCheck = viewModel.refreshRoomFromServer(args.roomId)
+                                val retryRoom = retryCheck.getOrNull()
+                                if (retryCheck.isSuccess && (retryRoom == null || !retryRoom.isActive)) {
+                                    confirmedEnded = true
+                                } else if (retryRoom == null) {
+                                    timedOutLoading = true
+                                }
+                            }
+                        } else {
+                            delay(1_800L)
+                            val firstCheck = viewModel.refreshRoomFromServer(args.roomId)
+                            if (firstCheck.isSuccess && firstCheck.getOrNull() == null) {
+                                confirmedEnded = true
+                                return@LaunchedEffect
+                            }
+                            delay(3_200L)
+                            val secondCheck = viewModel.refreshRoomFromServer(args.roomId)
+                            if (secondCheck.isSuccess && secondCheck.getOrNull() == null) {
+                                confirmedEnded = true
+                                return@LaunchedEffect
+                            }
+                            delay(5_000L)
+                            timedOutLoading = true
+                        }
                     }
                 }
-                val roomEnded = (room != null && !room.isActive) ||
-                    (hasObservedActiveRoom && room == null) ||
+                val roomEnded = confirmedEnded ||
+                    (room != null && !room.isActive) ||
                     (timedOutLoading && room == null)
 
-                LaunchedEffect(args.roomId, roomEnded) {
-                    if (roomEnded) {
+                LaunchedEffect(args.roomId, confirmedEnded, room?.isActive) {
+                    if (confirmedEnded || (room != null && !room.isActive)) {
                         viewModel.handleObservedRoomEnded(args.roomId)
                     }
                 }
@@ -759,6 +883,7 @@ private fun AuthenticatedAppShell(
                         }
                     }
                 } else if (roomEnded || room == null) {
+                    val isConnectionTimeout = room == null && !confirmedEnded
                     BackHandler {
                         viewModel.leaveActiveOrMinimizedRoom()
                         navController.popBackStack()
@@ -790,30 +915,53 @@ private fun AuthenticatedAppShell(
                                     )
                                 }
                                 Text(
-                                    text = "Live Broadcast Ended",
+                                    text = if (isConnectionTimeout) "Connection Timed Out" else "Live Broadcast Ended",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     textAlign = TextAlign.Center
                                 )
                                 Text(
-                                    text = if (room != null && room.hostName.isNotBlank()) {
-                                        "${room.hostName} has ended this live broadcast."
-                                    } else {
-                                        "This live broadcast has ended."
+                                    text = when {
+                                        room != null && room.hostName.isNotBlank() ->
+                                            "${room.hostName} has ended this live broadcast."
+                                        isConnectionTimeout ->
+                                            "Could not load the live room right now. Check your connection and retry."
+                                        else ->
+                                            "This live broadcast has ended."
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = HirayaTextSecondary,
                                     textAlign = TextAlign.Center
                                 )
-                                HirayaGradientButton(
-                                    text = "Return to Discovery",
-                                    onClick = {
-                                        viewModel.leaveActiveOrMinimizedRoom()
-                                        navController.popBackStack()
-                                    },
-                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
-                                )
+                                if (isConnectionTimeout) {
+                                    HirayaGradientButton(
+                                        text = "Retry Connection",
+                                        onClick = {
+                                            timedOutLoading = false
+                                            confirmedEnded = false
+                                            retryNonce++
+                                        },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            viewModel.leaveActiveOrMinimizedRoom()
+                                            navController.popBackStack()
+                                        }
+                                    ) {
+                                        Text("Return to Discovery", color = HirayaTextSecondary)
+                                    }
+                                } else {
+                                    HirayaGradientButton(
+                                        text = "Return to Discovery",
+                                        onClick = {
+                                            viewModel.leaveActiveOrMinimizedRoom()
+                                            navController.popBackStack()
+                                        },
+                                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -920,6 +1068,7 @@ private fun AuthenticatedAppShell(
                             if (viewModel.enterRoom(target.id)) {
                                 navController.navigate(LiveStageRoute(target.id)) {
                                     popUpTo(LiveStageRoute(room.id)) { inclusive = true }
+                                    launchSingleTop = true
                                 }
                             }
                         },
@@ -1010,7 +1159,9 @@ private fun AuthenticatedAppShell(
                     onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
                     onEnterRoom = { room ->
                         if (viewModel.enterRoom(room.id)) {
-                            navController.navigate(LiveStageRoute(room.id))
+                            navController.navigate(LiveStageRoute(room.id)) {
+                                launchSingleTop = true
+                            }
                         }
                     },
                     onInspectMember = { m -> inspectedMember = m }
@@ -1088,7 +1239,9 @@ private fun AuthenticatedAppShell(
             onDismiss = { showSearch = false },
             onSelectRoom = { room ->
                 if (viewModel.enterRoom(room.id)) {
-                    navController.navigate(LiveStageRoute(room.id))
+                    navController.navigate(LiveStageRoute(room.id)) {
+                        launchSingleTop = true
+                    }
                 }
             },
             onSelectMember = { m -> inspectedMember = m }
@@ -1107,7 +1260,9 @@ private fun AuthenticatedAppShell(
                     "live" -> {
                         if (n.linkTargetId.isNotBlank()) {
                             if (viewModel.enterRoom(n.linkTargetId)) {
-                                navController.navigate(LiveStageRoute(n.linkTargetId))
+                                navController.navigate(LiveStageRoute(n.linkTargetId)) {
+                                    launchSingleTop = true
+                                }
                             }
                         } else {
                             viewModel.selectTab(HirayaMainTab.LIVE)

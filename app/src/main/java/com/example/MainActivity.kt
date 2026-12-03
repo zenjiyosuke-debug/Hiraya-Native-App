@@ -1,10 +1,9 @@
 package com.example
 
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.MediaPlayer
@@ -12,10 +11,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
-import android.view.Surface
-import android.view.TextureView
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
@@ -31,11 +32,14 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.util.concurrent.Executors
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "HirayaLaunch"
         private const val COMPOSE_HOST_CLASS = "com.example.ComposeAppHost"
+        private const val TARGET_COLD_SPLASH_TOTAL_MS = 3_100L
+        private const val WARM_SPLASH_DURATION_MS = 2_800L
 
         @Volatile
         private var introCompletedInProcess = false
@@ -46,24 +50,29 @@ class MainActivity : ComponentActivity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaPlayer: MediaPlayer? = null
-    private var videoSurface: Surface? = null
+    private var surfaceReady: Boolean = false
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
     private var currentVolume: Float = 1f
 
-    private var splashProgressAnimator: ValueAnimator? = null
+    private var splashProgressAnimator: ObjectAnimator? = null
     private var audioFadeAnimator: ValueAnimator? = null
     private var composeMounted = false
     private var videoPrepared = false
     private var videoStarted = false
+    private var firstVideoFrameRendered = false
+    private var splashRevealStarted = false
     private var videoExiting = false
 
     private var composeHostContainer: ViewGroup? = null
-    private var promoVideoContainer: View? = null
-    private var promoTextureView: TextureView? = null
+    private var promoVideoContainer: ViewGroup? = null
+    private var promoSurfaceView: SurfaceView? = null
     private var promoSkipButton: View? = null
     private var splashOverlayContainer: View? = null
     private var pendingVideoRunnable: Runnable? = null
+    private var firstFrameFallbackRunnable: Runnable? = null
+    private var preloadClassesRunnable: Runnable? = null
+    private var preMountComposeRunnable: Runnable? = null
 
     fun setImmersiveFullscreenLocked(locked: Boolean) {
         immersiveFullscreenLocked = locked
@@ -93,7 +102,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val launchStartElapsedMs = SystemClock.elapsedRealtime()
+        val activityCreateElapsedMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashScreenView ->
@@ -111,8 +120,8 @@ class MainActivity : ComponentActivity() {
 
         val rootContainer = findViewById<View>(R.id.root_intro_container)
         val composeContainer = findViewById<ViewGroup>(R.id.compose_host_container)
-        val videoContainer = findViewById<View>(R.id.promo_video_container)
-        val textureView = findViewById<TextureView>(R.id.promo_texture_view)
+        val videoContainer = findViewById<ViewGroup>(R.id.promo_video_container)
+        val surfaceView = findViewById<SurfaceView>(R.id.promo_surface_view)
         val skipButton = findViewById<View>(R.id.promo_skip_button)
         val splashOverlay = findViewById<View>(R.id.splash_overlay_container)
         val progressTrack = findViewById<FrameLayout>(R.id.splash_progress_track)
@@ -120,7 +129,7 @@ class MainActivity : ComponentActivity() {
 
         composeHostContainer = composeContainer
         promoVideoContainer = videoContainer
-        promoTextureView = textureView
+        promoSurfaceView = surfaceView
         promoSkipButton = skipButton
         splashOverlayContainer = splashOverlay
 
@@ -128,6 +137,8 @@ class MainActivity : ComponentActivity() {
             videoExiting = true
             splashOverlay.visibility = View.GONE
             videoContainer.visibility = View.GONE
+            composeContainer.alpha = 1f
+            composeContainer.visibility = View.VISIBLE
             mountComposeHost(introFinished = true)
             return
         }
@@ -147,40 +158,49 @@ class MainActivity : ComponentActivity() {
         }
         ViewCompat.requestApplyInsets(rootContainer)
 
-        textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-                videoSurface?.release()
-                val surface = Surface(surfaceTexture)
-                videoSurface = surface
-                mediaPlayer?.setSurface(surface)
-                updateTextureCenterCropTransform()
+        videoContainer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                updateSurfaceCenterCropLayout()
+            }
+        }
+
+        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                surfaceReady = true
+                runCatching { mediaPlayer?.setDisplay(holder) }
+                updateSurfaceCenterCropLayout()
             }
 
-            override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-                updateTextureCenterCropTransform()
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                updateSurfaceCenterCropLayout()
             }
 
-            override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                mediaPlayer?.setSurface(null)
-                videoSurface?.release()
-                videoSurface = null
-                return true
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                surfaceReady = false
+                runCatching { mediaPlayer?.setDisplay(null) }
             }
+        })
 
-            override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) = Unit
+        // Measure elapsed time from true process cold-start so slow cold boots do not wait another 3.5s
+        val rawProcessElapsed = (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()).coerceAtLeast(0L)
+        val isColdStart = rawProcessElapsed in 0L..12_000L
+        val targetWaitAfterCreateMs = if (isColdStart) {
+            (TARGET_COLD_SPLASH_TOTAL_MS - rawProcessElapsed).coerceIn(550L, 2_900L)
+        } else {
+            WARM_SPLASH_DURATION_MS
+        }
+        val initialScale = if (isColdStart) {
+            (rawProcessElapsed.toFloat() / TARGET_COLD_SPLASH_TOTAL_MS.toFloat()).coerceIn(0.08f, 0.72f)
+        } else {
+            0.08f
         }
 
         progressTrack.post {
-            val targetWidth = progressTrack.width.coerceAtLeast((136f * density).toInt())
-            val startWidth = (10f * density).toInt().coerceAtMost(targetWidth)
-            splashProgressAnimator = ValueAnimator.ofInt(startWidth, targetWidth).apply {
-                duration = 3_100L
+            progressFill.pivotX = 0f
+            progressFill.scaleX = initialScale
+            splashProgressAnimator = ObjectAnimator.ofFloat(progressFill, View.SCALE_X, initialScale, 1f).apply {
+                duration = (targetWaitAfterCreateMs - 60L).coerceAtLeast(450L)
                 interpolator = LinearInterpolator()
-                addUpdateListener { anim ->
-                    val lp = progressFill.layoutParams
-                    lp.width = anim.animatedValue as Int
-                    progressFill.layoutParams = lp
-                }
                 start()
             }
         }
@@ -189,28 +209,27 @@ class MainActivity : ComponentActivity() {
             beginVideoExit()
         }
 
-        // Start native video preparation and background DEX warm-up right AFTER Frame 1 renders
+        // Prepare native hardware-overlay video right after Frame 1 paints
         splashOverlay.post {
             if (isFinishing || isDestroyed) return@post
 
-            preloadHeavyClassesInBackground()
             preparePromoMediaPlayer()
 
             val checkAndPlayRunnable = object : Runnable {
                 override fun run() {
                     if (isFinishing || isDestroyed || videoStarted || videoExiting) return
-                    val totalElapsed = SystemClock.elapsedRealtime() - launchStartElapsedMs
-                    if ((videoPrepared && videoSurface != null) || totalElapsed >= 3_800L) {
+                    val waitSinceCreate = SystemClock.elapsedRealtime() - activityCreateElapsedMs
+                    if ((videoPrepared && surfaceReady) || waitSinceCreate >= targetWaitAfterCreateMs + 600L) {
                         transitionSplashToVideo()
                     } else {
-                        mainHandler.postDelayed(this, 40L)
+                        mainHandler.postDelayed(this, 32L)
                     }
                 }
             }
             pendingVideoRunnable = checkAndPlayRunnable
 
-            val elapsed = (SystemClock.elapsedRealtime() - launchStartElapsedMs).coerceAtLeast(0L)
-            val delayMs = (3_200L - elapsed).coerceIn(1_500L, 3_200L)
+            val postCreateElapsed = (SystemClock.elapsedRealtime() - activityCreateElapsedMs).coerceAtLeast(0L)
+            val delayMs = (targetWaitAfterCreateMs - postCreateElapsed).coerceIn(450L, targetWaitAfterCreateMs)
             mainHandler.postDelayed(checkAndPlayRunnable, delayMs)
         }
     }
@@ -219,6 +238,7 @@ class MainActivity : ComponentActivity() {
         try {
             val mp = MediaPlayer()
             mediaPlayer = mp
+            mp.setScreenOnWhilePlaying(true)
             mp.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -228,12 +248,9 @@ class MainActivity : ComponentActivity() {
             resources.openRawResourceFd(R.raw.promo_intro).use { afd ->
                 mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
             }
-            promoTextureView?.let { tv ->
-                if (tv.isAvailable && tv.surfaceTexture != null) {
-                    videoSurface?.release()
-                    val surface = Surface(tv.surfaceTexture)
-                    videoSurface = surface
-                    mp.setSurface(surface)
+            promoSurfaceView?.holder?.let { holder ->
+                if (surfaceReady && holder.surface?.isValid == true) {
+                    runCatching { mp.setDisplay(holder) }
                 }
             }
             mp.isLooping = false
@@ -241,15 +258,24 @@ class MainActivity : ComponentActivity() {
                 if (w > 0 && h > 0) {
                     videoWidth = w
                     videoHeight = h
-                    updateTextureCenterCropTransform()
+                    updateSurfaceCenterCropLayout()
                 }
+            }
+            mp.setOnInfoListener { _, what, _ ->
+                if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && !firstVideoFrameRendered) {
+                    firstVideoFrameRendered = true
+                    if (videoStarted && !splashRevealStarted && !videoExiting) {
+                        revealVideoFromSplash()
+                    }
+                }
+                false
             }
             mp.setOnPreparedListener { preparedPlayer ->
                 videoPrepared = true
                 if (preparedPlayer.videoWidth > 0 && preparedPlayer.videoHeight > 0) {
                     videoWidth = preparedPlayer.videoWidth
                     videoHeight = preparedPlayer.videoHeight
-                    updateTextureCenterCropTransform()
+                    updateSurfaceCenterCropLayout()
                 }
                 if (videoStarted && !videoExiting) {
                     startMediaPlayback(preparedPlayer)
@@ -270,27 +296,33 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun updateTextureCenterCropTransform() {
-        val tv = promoTextureView ?: return
-        val vw = tv.width
-        val vh = tv.height
+    private fun updateSurfaceCenterCropLayout() {
+        val container = promoVideoContainer ?: return
+        val sv = promoSurfaceView ?: return
+        val vw = container.width
+        val vh = container.height
         if (vw <= 0 || vh <= 0 || videoWidth <= 0 || videoHeight <= 0) return
 
         val viewRatio = vw.toFloat() / vh.toFloat()
         val videoRatio = videoWidth.toFloat() / videoHeight.toFloat()
-        val scaleX: Float
-        val scaleY: Float
+        val targetW: Int
+        val targetH: Int
         if (videoRatio > viewRatio) {
-            scaleX = videoRatio / viewRatio
-            scaleY = 1f
+            targetH = vh
+            targetW = (vh * videoRatio).roundToInt()
         } else {
-            scaleX = 1f
-            scaleY = viewRatio / videoRatio
+            targetW = vw
+            targetH = (vw / videoRatio).roundToInt()
         }
-        val matrix = Matrix().apply {
-            setScale(scaleX, scaleY, vw / 2f, vh / 2f)
+
+        val lp = (sv.layoutParams as? FrameLayout.LayoutParams)
+            ?: FrameLayout.LayoutParams(targetW, targetH, Gravity.CENTER)
+        if (lp.width != targetW || lp.height != targetH || lp.gravity != Gravity.CENTER) {
+            lp.width = targetW
+            lp.height = targetH
+            lp.gravity = Gravity.CENTER
+            sv.layoutParams = lp
         }
-        tv.setTransform(matrix)
     }
 
     private fun startMediaPlayback(mp: MediaPlayer) {
@@ -310,6 +342,7 @@ class MainActivity : ComponentActivity() {
     private fun preloadHeavyClassesInBackground() {
         val executor = Executors.newSingleThreadExecutor()
         executor.execute {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             val loader = classLoader
             listOf(
                 COMPOSE_HOST_CLASS,
@@ -335,30 +368,74 @@ class MainActivity : ComponentActivity() {
         val mp = mediaPlayer
         if (mp != null && videoPrepared) {
             startMediaPlayback(mp)
+        } else {
+            beginVideoExit()
+            return
         }
+
+        if (firstVideoFrameRendered) {
+            revealVideoFromSplash()
+        } else {
+            val fallback = Runnable {
+                if (!splashRevealStarted && !videoExiting && !isFinishing && !isDestroyed) {
+                    revealVideoFromSplash()
+                }
+            }
+            firstFrameFallbackRunnable = fallback
+            mainHandler.postDelayed(fallback, 110L)
+        }
+    }
+
+    private fun revealVideoFromSplash() {
+        if (splashRevealStarted || videoExiting || isFinishing || isDestroyed) return
+        splashRevealStarted = true
+        firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
 
         promoSkipButton?.let { skip ->
             skip.alpha = 0f
             skip.visibility = View.VISIBLE
             skip.animate()
                 .alpha(1f)
-                .setDuration(280L)
-                .setStartDelay(180L)
+                .setDuration(260L)
+                .setStartDelay(120L)
                 .start()
         }
 
-        val splashOverlay = splashOverlayContainer ?: return
-        splashOverlay.animate()
-            .alpha(0f)
-            .scaleX(1.03f)
-            .scaleY(1.03f)
-            .setDuration(520L)
-            .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
-            .withEndAction {
-                splashOverlay.visibility = View.GONE
+        val splashOverlay = splashOverlayContainer
+        if (splashOverlay != null) {
+            splashOverlay.animate()
+                .alpha(0f)
+                .scaleX(1.02f)
+                .scaleY(1.02f)
+                .setDuration(380L)
+                .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                .withEndAction {
+                    splashOverlay.visibility = View.GONE
+                }
+                .start()
+        }
+
+        // Warm up classes gently well after splash dissolve so Frame 1-30 of video never stall
+        val preloadTask = Runnable {
+            if (!videoExiting && !isFinishing && !isDestroyed) {
+                preloadHeavyClassesInBackground()
+            }
+        }
+        preloadClassesRunnable = preloadTask
+        mainHandler.postDelayed(preloadTask, 1_600L)
+
+        // Pre-mount Compose silently offscreen ~3s before video ends so video-to-app crossfade is instant
+        val preMountTask = Runnable {
+            if (!videoExiting && !isFinishing && !isDestroyed && !composeMounted) {
+                composeHostContainer?.apply {
+                    alpha = 0f
+                    visibility = View.INVISIBLE
+                }
                 mountComposeHost(introFinished = false)
             }
-            .start()
+        }
+        preMountComposeRunnable = preMountTask
+        mainHandler.postDelayed(preMountTask, 6_600L)
     }
 
     private fun mountComposeHost(introFinished: Boolean) {
@@ -394,19 +471,18 @@ class MainActivity : ComponentActivity() {
         if (videoExiting || isFinishing || isDestroyed) return
         videoExiting = true
         pendingVideoRunnable?.let { mainHandler.removeCallbacks(it) }
-
-        if (!composeMounted) {
-            mountComposeHost(introFinished = false)
-        }
+        firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }
+        preMountComposeRunnable?.let { mainHandler.removeCallbacks(it) }
 
         promoSkipButton?.isEnabled = false
-        promoSkipButton?.animate()?.alpha(0f)?.setDuration(180L)?.start()
+        promoSkipButton?.animate()?.alpha(0f)?.setDuration(150L)?.start()
 
         val mp = mediaPlayer
         if (mp != null && videoPrepared) {
             audioFadeAnimator?.cancel()
             audioFadeAnimator = ValueAnimator.ofFloat(currentVolume, 0f).apply {
-                duration = 300L
+                duration = 280L
                 addUpdateListener { anim ->
                     val vol = anim.animatedValue as Float
                     currentVolume = vol
@@ -416,23 +492,34 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val container = promoVideoContainer
-        if (container != null) {
-            container.animate()
-                .alpha(0f)
-                .scaleX(0.985f)
-                .scaleY(0.985f)
-                .setDuration(480L)
-                .setInterpolator(PathInterpolator(0.4f, 0f, 0.2f, 1f))
-                .withEndAction {
-                    container.visibility = View.GONE
-                    splashOverlayContainer?.visibility = View.GONE
-                    releasePromoMediaPlayer()
-                    introCompletedInProcess = true
-                    notifyComposeIntroFinished()
-                }
-                .start()
+        val composeContainer = composeHostContainer
+        if (composeContainer != null) {
+            if (!composeMounted) {
+                composeContainer.alpha = 0f
+                composeContainer.visibility = View.VISIBLE
+                mountComposeHost(introFinished = false)
+            } else {
+                composeContainer.alpha = 0f
+                composeContainer.visibility = View.VISIBLE
+            }
+            composeContainer.post {
+                if (isFinishing || isDestroyed) return@post
+                composeContainer.animate()
+                    .alpha(1f)
+                    .setDuration(380L)
+                    .setInterpolator(PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                    .withEndAction {
+                        promoVideoContainer?.visibility = View.GONE
+                        splashOverlayContainer?.visibility = View.GONE
+                        releasePromoMediaPlayer()
+                        introCompletedInProcess = true
+                        notifyComposeIntroFinished()
+                    }
+                    .start()
+            }
         } else {
+            promoVideoContainer?.visibility = View.GONE
+            splashOverlayContainer?.visibility = View.GONE
             releasePromoMediaPlayer()
             introCompletedInProcess = true
             notifyComposeIntroFinished()
@@ -446,19 +533,17 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 if (mp.isPlaying) mp.stop()
             }
-            runCatching { mp.setSurface(null) }
+            runCatching { mp.setDisplay(null) }
             runCatching { mp.release() }
         }
         mediaPlayer = null
-        videoSurface?.release()
-        videoSurface = null
         videoPrepared = false
     }
 
     override fun onPause() {
         super.onPause()
         mediaPlayer?.let { mp ->
-            if (videoPrepared) {
+            if (videoPrepared && !videoExiting) {
                 runCatching {
                     if (mp.isPlaying) mp.pause()
                 }
@@ -502,6 +587,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         pendingVideoRunnable?.let { mainHandler.removeCallbacks(it) }
+        firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }
+        preMountComposeRunnable?.let { mainHandler.removeCallbacks(it) }
         splashProgressAnimator?.cancel()
         releasePromoMediaPlayer()
         super.onDestroy()

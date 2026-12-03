@@ -698,6 +698,7 @@ fun LiveCameraPreviewSurface(
                             true
                         }.getOrElse {
                             runCatching {
+                                provider.unbindAll()
                                 val fallbackPreview = Preview.Builder()
                                     .setResolutionSelector(resolutionSelector)
                                     .build().also { p -> p.surfaceProvider = view.surfaceProvider }
@@ -715,8 +716,11 @@ fun LiveCameraPreviewSurface(
                     disposed = true
                     val previewToUnbind = boundPreview
                     val provider = cameraProvider
-                    if (previewToUnbind != null && provider != null) {
-                        runCatching { provider.unbind(previewToUnbind) }
+                    if (previewToUnbind != null) {
+                        runCatching { previewToUnbind.surfaceProvider = null }
+                        if (provider != null) {
+                            runCatching { provider.unbind(previewToUnbind) }
+                        }
                     }
                 }
             }

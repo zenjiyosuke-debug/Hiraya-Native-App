@@ -785,6 +785,9 @@ fun LiveStageScreen(
     }
 
     LaunchedEffect(room.id, isHost, canPublishLive) {
+        if (isHost && !room.typeEnum.isVoiceOnly) {
+            delay(120L)
+        }
         onConnectLiveKit(
             room,
             canPublishLive,

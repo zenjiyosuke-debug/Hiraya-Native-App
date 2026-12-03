@@ -3,25 +3,21 @@
     android:id="@+id/root_intro_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#292826">
+    android:background="#0B0A0C">
 
-    <!-- Layer 0: Empty framework container; ComposeView is mounted lazily after splash Frame 1 -->
-    <FrameLayout
-        android:id="@+id/compose_host_container"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-
-    <!-- Layer 1: Pure framework TextureView promo video + top-right Skip pill -->
+    <!-- Layer 0: Hardware-overlay SurfaceView promo video + top-right Skip pill -->
     <FrameLayout
         android:id="@+id/promo_video_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#0B0A0C">
+        android:clipChildren="true"
+        android:clipToPadding="true">
 
-        <TextureView
-            android:id="@+id/promo_texture_view"
+        <SurfaceView
+            android:id="@+id/promo_surface_view"
             android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
 
         <FrameLayout
             android:id="@+id/promo_skip_button"
@@ -67,7 +63,16 @@
         </FrameLayout>
     </FrameLayout>
 
-    <!-- Layer 2: Instant framework fullscreen splash image + progress bar -->
+    <!-- Layer 1: Compose container positioned above video so it cross-fades in smoothly when video finishes -->
+    <FrameLayout
+        android:id="@+id/compose_host_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:alpha="0"
+        android:background="#090612"
+        android:visibility="gone" />
+
+    <!-- Layer 2: Instant framework fullscreen splash image + GPU-scaled progress bar -->
     <FrameLayout
         android:id="@+id/splash_overlay_container"
         android:layout_width="match_parent"
@@ -93,9 +98,10 @@
 
             <View
                 android:id="@+id/splash_progress_fill"
-                android:layout_width="10dp"
+                android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:background="@drawable/bg_progress_fill" />
+                android:background="@drawable/bg_progress_fill"
+                android:scaleX="0.08" />
         </FrameLayout>
     </FrameLayout>
 

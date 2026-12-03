@@ -182,6 +182,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _minimizedRoomId = MutableStateFlow<String?>(null)
     val minimizedRoomId: StateFlow<String?> = _minimizedRoomId.asStateFlow()
 
+    private val _optimisticRoom = MutableStateFlow<LiveRoom?>(null)
+
     private val _hostInitialMediaByRoom = MutableStateFlow<Map<String, HostInitialLiveMedia>>(emptyMap())
     val hostInitialMediaByRoom: StateFlow<Map<String, HostInitialLiveMedia>> = _hostInitialMediaByRoom.asStateFlow()
 
@@ -270,6 +272,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun isGuestAccount(acc: UserAccount?): Boolean =
         BuildConfig.DEBUG && acc?.uid == DebugGuestPreviewData.GUEST_UID
 
+    private var lastObservedReadyUid: String? = null
+
     val accountState: StateFlow<AccountStreamState> = combine(
         authRepo.observeAuthUser(),
         _debugGuestAccount
@@ -294,13 +298,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (state) {
                 AccountStreamState.Loading ->
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Loading")
-                AccountStreamState.Unauthenticated ->
+                AccountStreamState.Unauthenticated -> {
+                    lastObservedReadyUid = null
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Unauthenticated (AuthScreen)")
-                is AccountStreamState.NeedsProfile ->
+                }
+                is AccountStreamState.NeedsProfile -> {
+                    lastObservedReadyUid = null
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=${state.firebaseUser.uid})")
+                }
                 is AccountStreamState.Ready -> {
+                    val isNewReadySession = lastObservedReadyUid != state.account.uid
+                    lastObservedReadyUid = state.account.uid
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Ready(uid=${state.account.uid}, username=${state.account.username})")
-                    if (_statusIsError.value) {
+                    if (isNewReadySession && _statusIsError.value) {
                         _statusMessage.value = null
                     }
                 }
@@ -817,7 +827,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 id.isNullOrBlank() -> flowOf(null)
                 isGuestAccount(acc) -> _guestRooms.map { rooms -> rooms.firstOrNull { it.id == id } }
-                else -> liveRepo.observeRoom(id)
+                else -> combine(liveRepo.observeRoom(id), _optimisticRoom) { remote, optimistic ->
+                    remote ?: optimistic?.takeIf { it.id == id }
+                }
             }
         }
         .distinctUntilChanged()
@@ -1498,14 +1510,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return false
         val activeHostedRoom = liveRooms.value.firstOrNull { it.isActive && it.hostUid == acc.uid }
             ?: activeRoom.value?.takeIf { it.isActive && it.hostUid == acc.uid }
+            ?: _optimisticRoom.value?.takeIf { it.isActive && it.hostUid == acc.uid }
         if (activeHostedRoom != null && activeHostedRoom.id != roomId) {
-            showBanner(
-                "You are currently live hosting. End your live stream before joining another live room.",
-                isError = true
-            )
-            return false
+            val isHostedRoomActiveInSession = _activeRoomId.value == activeHostedRoom.id ||
+                _minimizedRoomId.value == activeHostedRoom.id
+            if (isHostedRoomActiveInSession) {
+                showBanner(
+                    "You are currently live hosting. End your live stream before joining another live room.",
+                    isError = true
+                )
+                return false
+            }
+            if (!isGuestAccount(acc)) {
+                viewModelScope.launch { liveRepo.endLiveRoom(activeHostedRoom.id) }
+            }
         }
         val prevRoomId = _activeRoomId.value
+        val knownRoom = liveRooms.value.firstOrNull { it.id == roomId }
+        if (knownRoom != null) {
+            _optimisticRoom.value = knownRoom
+        } else if (_optimisticRoom.value?.id != roomId) {
+            _optimisticRoom.value = null
+        }
         _activeRoomId.value = roomId
         _minimizedRoomId.value = null
         _contributorsLimit.value = 25
@@ -1525,6 +1551,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             liveRepo.joinViewer(roomId, acc)
         }
         return true
+    }
+
+    suspend fun refreshRoomFromServer(roomId: String): Result<LiveRoom?> {
+        if (roomId.isBlank()) return Result.success(null)
+        val acc = currentAccount.value
+        if (isGuestAccount(acc)) {
+            return Result.success(_guestRooms.value.firstOrNull { it.id == roomId })
+        }
+        val res = liveRepo.fetchRoomOnceResult(roomId)
+        res.onSuccess { remote ->
+            if (remote != null) {
+                _optimisticRoom.value = remote
+            }
+        }
+        return res
     }
 
     fun minimizeRoom() {
@@ -1553,6 +1594,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_minimizedRoomId.value == roomId) {
             _minimizedRoomId.value = null
         }
+        if (_optimisticRoom.value?.id == roomId) {
+            _optimisticRoom.value = null
+        }
         if (isGuestAccount(acc)) {
             if (!uid.isNullOrBlank()) {
                 _guestSeatsByRoom.update { map ->
@@ -1580,6 +1624,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         liveKitController.disconnect()
         _activeRoomId.value = null
         _minimizedRoomId.value = null
+        if (!roomId.isNullOrBlank() && _optimisticRoom.value?.id == roomId) {
+            _optimisticRoom.value = null
+        }
         if (isGuestAccount(acc)) {
             if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
                 _guestSeatsByRoom.update { map ->
@@ -1644,9 +1691,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         val acc = currentAccount.value ?: return
         if (_isStartingLive.value) return
-        if (PermissionUtils.hasLocationPermission(getApplication())) {
-            detectCurrentCity(applyCountryFilter = false, silent = true)
-        }
         viewModelScope.launch {
             _isStartingLive.value = true
             try {
@@ -1707,6 +1751,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
+                // Close any lingering stale live rooms owned by this host before opening a fresh room
+                val staleHostedRoomIds = liveRooms.value
+                    .asSequence()
+                    .filter { it.isActive && it.hostUid == acc.uid }
+                    .map { it.id }
+                    .toList()
+                if (staleHostedRoomIds.isNotEmpty()) {
+                    launch {
+                        staleHostedRoomIds.forEach { oldId ->
+                            liveRepo.endLiveRoom(oldId)
+                        }
+                    }
+                }
+
                 val knownFollowerUids = follows.value
                     .asSequence()
                     .filter { it.targetUid == acc.uid }
@@ -1723,10 +1781,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     coverUrl = coverDataUrl,
                     setupConfig = setupConfig,
                     knownFollowerUids = knownFollowerUids
-                ).onSuccess { roomId ->
-                    _hostInitialMediaByRoom.update { it + (roomId to initialMedia) }
-                    enterRoom(roomId)
-                    onRoomCreated(roomId)
+                ).onSuccess { createdRoom ->
+                    _optimisticRoom.value = createdRoom
+                    _hostInitialMediaByRoom.update { it + (createdRoom.id to initialMedia) }
+                    _activeRoomId.value = createdRoom.id
+                    _minimizedRoomId.value = null
+                    _contributorsLimit.value = 25
+                    _milestoneCelebration.value = null
+                    inspectedRoomIdFlow.value = createdRoom.id
+                    launch { liveRepo.joinViewer(createdRoom.id, acc) }
+                    onRoomCreated(createdRoom.id)
                 }.onFailure { err ->
                     showBanner(err.message ?: "Unable to start room.", isError = true)
                 }
@@ -1739,6 +1803,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun endLiveRoom(roomId: String) {
         viewModelScope.launch {
             liveKitController.disconnect()
+            if (_optimisticRoom.value?.id == roomId) {
+                _optimisticRoom.value = null
+            }
             if (isDebugGuestActive) {
                 _guestRooms.update { list -> list.filterNot { it.id == roomId } }
                 _guestSeatsByRoom.update { it - roomId }

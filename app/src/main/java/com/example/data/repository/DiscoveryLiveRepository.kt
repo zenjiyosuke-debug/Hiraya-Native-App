@@ -21,11 +21,14 @@ import com.example.data.model.LiveSeatRequest
 import com.example.data.model.PkBattle
 import com.example.data.model.RoomDailyTaskDoc
 import com.example.data.model.UserAccount
+import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +46,9 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 data class YouTubeSearchResult(
@@ -81,18 +87,25 @@ class DiscoveryLiveRepository(
         }.getOrNull()
     }
     fun observeActiveLiveRooms(): Flow<List<LiveRoom>> = callbackFlow {
+        var lastValidRooms: List<LiveRoom>? = null
         val reg = firestore.collection("liveRooms")
             .whereEqualTo("isActive", true)
             .limit(80)
             .addSnapshotListener { snap, error ->
                 if (error != null) {
                     FirestoreErrorHandler.handle(error, OperationType.LIST, "liveRooms")
-                    trySend(emptyList())
+                    if (lastValidRooms == null) {
+                        trySend(emptyList())
+                    }
                     return@addSnapshotListener
                 }
                 val list = snap?.documents?.map { mapLiveRoom(it) }
                     ?.sortedWith(compareByDescending<LiveRoom> { it.heatScore }.thenByDescending { it.diamondScore })
                     .orEmpty()
+                if (snap?.metadata?.isFromCache == true && list.isEmpty() && lastValidRooms != null) {
+                    return@addSnapshotListener
+                }
+                lastValidRooms = list
                 trySend(list)
             }
         awaitClose { reg.remove() }
@@ -101,21 +114,112 @@ class DiscoveryLiveRepository(
         emit(emptyList())
     }
 
+    suspend fun fetchRoomOnceResult(roomId: String): Result<LiveRoom?> {
+        if (roomId.isBlank()) return Result.success(null)
+        val serverSnap = try {
+            withTimeoutOrNull(3_000L) {
+                firestore.collection("liveRooms").document(roomId).get(Source.SERVER).await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (serverSnap != null) {
+            return if (serverSnap.exists()) {
+                Result.success(mapLiveRoom(serverSnap))
+            } else {
+                Result.success(null)
+            }
+        }
+        val rest = restClient
+        if (rest != null) {
+            val restRes = rest.getDocument("liveRooms/$roomId")
+            if (restRes.isSuccess) {
+                val doc = restRes.getOrNull()
+                return Result.success(doc?.let { mapLiveRoomFromMap(roomId, it) })
+            }
+            return Result.failure(
+                restRes.exceptionOrNull() ?: IllegalStateException("Unable to load room.")
+            )
+        }
+        return Result.failure(
+            FirebaseFirestoreException(
+                "Timed out fetching liveRooms/$roomId",
+                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+            )
+        )
+    }
+
     fun observeRoom(roomId: String): Flow<LiveRoom?> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(null)
             close()
             return@callbackFlow
         }
+        var lastEmittedRoom: LiveRoom? = null
+        var confirmedFromServer = false
+        val initialFetchJob = launch {
+            val res = fetchRoomOnceResult(roomId)
+            if (res.isSuccess) {
+                confirmedFromServer = true
+                val room = res.getOrNull()
+                lastEmittedRoom = room
+                trySend(room)
+            }
+        }
         val reg = firestore.collection("liveRooms").document(roomId)
             .addSnapshotListener { snap, error ->
-                if (error != null || snap == null || !snap.exists()) {
+                if (error != null) {
+                    val isTransient = error.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                        error.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    if (isTransient) {
+                        launch {
+                            val res = fetchRoomOnceResult(roomId)
+                            if (res.isSuccess) {
+                                confirmedFromServer = true
+                                val room = res.getOrNull()
+                                lastEmittedRoom = room
+                                trySend(room)
+                            }
+                        }
+                    } else {
+                        lastEmittedRoom = null
+                        trySend(null)
+                    }
+                    return@addSnapshotListener
+                }
+                if (snap == null || !snap.exists()) {
+                    if (snap?.metadata?.isFromCache == true) {
+                        launch {
+                            val res = fetchRoomOnceResult(roomId)
+                            if (res.isSuccess) {
+                                confirmedFromServer = true
+                                val room = res.getOrNull()
+                                lastEmittedRoom = room
+                                trySend(room)
+                            } else if (!confirmedFromServer && lastEmittedRoom == null) {
+                                // Still unresolved while cache is empty; keep loading rather than declaring ended
+                            }
+                        }
+                        return@addSnapshotListener
+                    }
+                    confirmedFromServer = true
+                    lastEmittedRoom = null
                     trySend(null)
                     return@addSnapshotListener
                 }
-                trySend(mapLiveRoom(snap))
+                if (!snap.metadata.isFromCache) {
+                    confirmedFromServer = true
+                }
+                val mapped = mapLiveRoom(snap)
+                lastEmittedRoom = mapped
+                trySend(mapped)
             }
-        awaitClose { reg.remove() }
+        awaitClose {
+            initialFetchJob.cancel()
+            reg.remove()
+        }
     }.catch { e ->
         if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
         emit(null)
@@ -141,7 +245,7 @@ class DiscoveryLiveRepository(
         coverUrl: String,
         setupConfig: LiveRoomSetupConfig,
         knownFollowerUids: List<String> = emptyList()
-    ): Result<String> {
+    ): Result<LiveRoom> {
         val firebaseUser = auth.currentUser
         if (firebaseUser == null) {
             Log.e(DIAG_TAG, "[createLiveRoom] Aborted: FirebaseAuth.currentUser is null (accountUid=${account.uid})")
@@ -271,7 +375,20 @@ class DiscoveryLiveRepository(
                         )
                     )
                     if (restRes.isFailure) {
-                        throw (restRes.exceptionOrNull() ?: IllegalStateException("Unable to publish live room to server."))
+                        val restErr = restRes.exceptionOrNull()
+                        val fsRest = restErr?.let { FirestoreErrorHandler.unwrapFirestoreException(it) }
+                        val maybeAlreadyCreated = fsRest?.code == FirebaseFirestoreException.Code.ALREADY_EXISTS ||
+                            fsRest?.code == FirebaseFirestoreException.Code.FAILED_PRECONDITION
+                        if (maybeAlreadyCreated) {
+                            val existing = fetchRoomOnceResult(roomId).getOrNull()
+                            if (existing != null && existing.hostUid == uid && existing.isActive) {
+                                Log.i(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId confirmed created via concurrent gRPC write.")
+                            } else {
+                                throw (restErr ?: IllegalStateException("Unable to publish live room to server."))
+                            }
+                        } else {
+                            throw (restErr ?: IllegalStateException("Unable to publish live room to server."))
+                        }
                     }
                 } else {
                     throw com.google.firebase.firestore.FirebaseFirestoreException(
@@ -285,6 +402,7 @@ class DiscoveryLiveRepository(
         return try {
             val fullConfig = setupConfig.toMap()
             val coreConfig = setupConfig.toCoreMap()
+            var effectiveConfig = setupConfig
             try {
                 writeRoom(fullConfig)
             } catch (e: CancellationException) {
@@ -296,6 +414,11 @@ class DiscoveryLiveRepository(
                 if (isPermissionDenied && fullConfig.size > coreConfig.size) {
                     Log.w(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId denied with extended setupConfig; retrying with core setupConfig.")
                     writeRoom(coreConfig)
+                    effectiveConfig = setupConfig.copy(
+                        announcement = "",
+                        hashtags = emptyList(),
+                        selectedGame = ""
+                    )
                 } else {
                     throw e
                 }
@@ -310,7 +433,34 @@ class DiscoveryLiveRepository(
                     knownFollowerUids = knownFollowerUids
                 )
             }
-            Result.success(roomId)
+            val nowTs = Timestamp.now()
+            Result.success(
+                LiveRoom(
+                    id = roomId,
+                    title = cleanTitle,
+                    roomType = roomType.value,
+                    hostUid = uid,
+                    hostName = cleanHostName,
+                    hostAvatar = cleanHostAvatar,
+                    hostBigoId = cleanHostBigoId,
+                    maxSeats = effectiveSeats,
+                    lockedSeats = emptyList(),
+                    accessMode = normalizedAccessMode,
+                    isRestricted = false,
+                    isActive = true,
+                    coverUrl = cleanCoverUrl,
+                    category = cleanCategory,
+                    setupConfig = effectiveConfig,
+                    diamondScore = 0,
+                    heatScore = 0,
+                    heartCount = 0,
+                    peakViewers = 1,
+                    adminIds = emptyList(),
+                    hostNetworkStatus = "stable",
+                    createdAt = nowTs,
+                    updatedAt = nowTs
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1385,7 +1535,11 @@ class DiscoveryLiveRepository(
     }
 
     private fun mapLiveRoom(d: DocumentSnapshot): LiveRoom {
-        val cfgMap = d.get("setupConfig") as? Map<*, *>
+        return mapLiveRoomFromMap(d.id, d.data.orEmpty())
+    }
+
+    private fun mapLiveRoomFromMap(docId: String, d: Map<String, Any?>): LiveRoom {
+        val cfgMap = d["setupConfig"] as? Map<*, *>
         val setup = cfgMap?.let {
             LiveRoomSetupConfig(
                 themeId = it["themeId"] as? String ?: "hiraya_royal",
@@ -1400,7 +1554,7 @@ class DiscoveryLiveRepository(
                 selectedGame = it["selectedGame"] as? String ?: ""
             )
         }
-        val ytMap = d.get("youtubeVideo") as? Map<*, *>
+        val ytMap = d["youtubeVideo"] as? Map<*, *>
         val ytState = ytMap?.let {
             LiveRoomYouTubeState(
                 videoId = it["videoId"] as? String ?: "",
@@ -1412,35 +1566,56 @@ class DiscoveryLiveRepository(
                 startedAtMs = (it["startedAtMs"] as? Number)?.toLong() ?: 0L
             )
         }
-        val locked = (d.get("lockedSeats") as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
+        val locked = (d["lockedSeats"] as? List<*>)?.mapNotNull { (it as? Number)?.toInt() }.orEmpty()
         return LiveRoom(
-            id = d.getString("id") ?: d.id,
-            title = d.getString("title") ?: "HIRAYA Live",
-            roomType = d.getString("roomType") ?: "standard_live",
-            hostUid = d.getString("hostUid") ?: "",
-            hostName = d.getString("hostName") ?: "Creator",
-            hostAvatar = d.getString("hostAvatar") ?: "",
-            hostBigoId = d.getString("hostBigoId") ?: "",
-            maxSeats = (d.get("maxSeats") as? Number)?.toInt() ?: 0,
+            id = (d["id"] as? String)?.takeIf { it.isNotBlank() } ?: docId,
+            title = d["title"] as? String ?: "HIRAYA Live",
+            roomType = d["roomType"] as? String ?: "standard_live",
+            hostUid = d["hostUid"] as? String ?: "",
+            hostName = d["hostName"] as? String ?: "Creator",
+            hostAvatar = d["hostAvatar"] as? String ?: "",
+            hostBigoId = d["hostBigoId"] as? String ?: "",
+            maxSeats = (d["maxSeats"] as? Number)?.toInt() ?: 0,
             lockedSeats = locked,
-            accessMode = d.getString("accessMode") ?: "public",
-            isRestricted = d.getBoolean("isRestricted") ?: false,
-            isActive = d.getBoolean("isActive") ?: true,
-            coverUrl = d.getString("coverUrl") ?: "",
-            category = d.getString("category") ?: "All",
-            activeEventTitle = d.getString("activeEventTitle") ?: "",
+            accessMode = d["accessMode"] as? String ?: "public",
+            isRestricted = d["isRestricted"] as? Boolean ?: false,
+            isActive = d["isActive"] as? Boolean ?: true,
+            coverUrl = d["coverUrl"] as? String ?: "",
+            category = d["category"] as? String ?: "All",
+            activeEventTitle = d["activeEventTitle"] as? String ?: "",
             setupConfig = setup,
-            pkBattleId = d.getString("pkBattleId") ?: "",
-            diamondScore = (d.get("diamondScore") as? Number)?.toInt() ?: 0,
-            heatScore = (d.get("heat_score") as? Number)?.toInt() ?: 0,
-            heartCount = (d.get("heartCount") as? Number)?.toInt() ?: 0,
-            peakViewers = (d.get("peakViewers") as? Number)?.toInt() ?: 0,
-            adminIds = (d.get("adminIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
-            hostNetworkStatus = d.getString("hostNetworkStatus") ?: "stable",
+            pkBattleId = d["pkBattleId"] as? String ?: "",
+            diamondScore = (d["diamondScore"] as? Number)?.toInt() ?: 0,
+            heatScore = (d["heat_score"] as? Number)?.toInt() ?: 0,
+            heartCount = (d["heartCount"] as? Number)?.toInt() ?: 0,
+            peakViewers = (d["peakViewers"] as? Number)?.toInt() ?: 0,
+            adminIds = (d["adminIds"] as? List<*>)?.mapNotNull { it as? String }.orEmpty(),
+            hostNetworkStatus = d["hostNetworkStatus"] as? String ?: "stable",
             youtubeVideo = ytState,
-            createdAt = d.getTimestamp("createdAt"),
-            updatedAt = d.getTimestamp("updatedAt")
+            createdAt = parseTimestampAny(d["createdAt"]),
+            updatedAt = parseTimestampAny(d["updatedAt"])
         )
+    }
+
+    private fun parseTimestampAny(raw: Any?): Timestamp? {
+        if (raw is Timestamp) return raw
+        if (raw is String && raw.isNotBlank()) {
+            val patterns = listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            )
+            for (pattern in patterns) {
+                val parsed = runCatching {
+                    val sdf = SimpleDateFormat(pattern, Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    sdf.parse(raw)
+                }.getOrNull()
+                if (parsed != null) return Timestamp(parsed)
+            }
+        }
+        return null
     }
 
     companion object {
