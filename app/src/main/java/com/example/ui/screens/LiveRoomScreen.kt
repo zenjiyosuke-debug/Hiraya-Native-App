@@ -148,6 +148,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.core.AppContainer
 import com.example.core.LiveKitStatus
 import com.example.core.PermissionUtils
 import com.example.core.rememberNetworkSignalInfo
@@ -213,9 +214,9 @@ import io.livekit.android.room.track.VideoTrack
 import livekit.org.webrtc.RendererCommon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
@@ -286,12 +287,16 @@ internal object HirayaYouTubeWarmer {
                     resumeTimers()
                 }
                 var destroyed = false
-                val cleanup = Runnable {
+                lateinit var cleanup: Runnable
+                cleanup = Runnable {
                     if (!destroyed) {
                         destroyed = true
+                        handler.removeCallbacks(cleanup)
                         runCatching {
                             wv.stopLoading()
                             wv.loadUrl("about:blank")
+                            wv.clearHistory()
+                            wv.removeAllViews()
                             wv.destroy()
                         }
                     }
@@ -660,7 +665,7 @@ fun LiveStageScreen(
             var lastActiveMs = 0L
             try {
                 recorder.startRecording()
-                while (true) {
+                while (isActive) {
                     val read = recorder.read(buffer, 0, buffer.size)
                     if (read > 0) {
                         var sumSq = 0.0
@@ -672,19 +677,24 @@ fun LiveStageScreen(
                         val now = System.currentTimeMillis()
                         if (rms > 260.0) {
                             lastActiveMs = now
-                            if (!localMicSpeaking) localMicSpeaking = true
+                            if (!localMicSpeaking) {
+                                withContext(Dispatchers.Main) { localMicSpeaking = true }
+                            }
                         } else if (now - lastActiveMs > 240L) {
-                            if (localMicSpeaking) localMicSpeaking = false
+                            if (localMicSpeaking) {
+                                withContext(Dispatchers.Main) { localMicSpeaking = false }
+                            }
                         }
+                    } else {
+                        delay(50L)
                     }
-                    delay(65L)
                 }
             } catch (_: Throwable) {
-                localMicSpeaking = false
+                withContext(Dispatchers.Main) { localMicSpeaking = false }
             } finally {
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
-                localMicSpeaking = false
+                withContext(Dispatchers.Main) { localMicSpeaking = false }
             }
         }
     }
@@ -2720,16 +2730,28 @@ private fun formatYouTubeTime(totalSeconds: Float): String {
 }
 
 private object HirayaYouTubeEmbedProxy {
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .build()
+    @Volatile
+    private var sharedClient: OkHttpClient? = null
+
+    private fun getClient(appContext: Context): OkHttpClient {
+        sharedClient?.let { return it }
+        return synchronized(this) {
+            sharedClient ?: AppContainer.getOrCreate(appContext)
+                .newSharedHttpClientBuilder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .readTimeout(12, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+                .also { sharedClient = it }
+        }
     }
 
     private const val HIDE_YOUTUBE_CHROME_CSS = """
+        .html5-video-player > *:not(.html5-video-container),
+        button,
+        a,
+        [role="button"],
+        svg,
         .ytp-chrome-top,
         .ytp-chrome-top-buttons,
         .ytp-title,
@@ -2780,6 +2802,20 @@ private object HirayaYouTubeEmbedProxy {
         .ytp-tooltip,
         .ytp-contextmenu,
         .ytp-popup,
+        .ytp-caption-window-container,
+        .ytp-caption-window-bottom,
+        .ytp-caption-window-top,
+        .caption-window,
+        .captions-text,
+        .ytp-caption-segment,
+        .ytp-subtitles-button,
+        [class*="caption"],
+        [class*="copylink"],
+        [class*="copy-link"],
+        [class*="watermark"],
+        [aria-label*="Copy" i],
+        [aria-label*="Share" i],
+        [aria-label*="YouTube" i],
         .iv-branding,
         .annotation,
         .ytp-spinner {
@@ -2793,8 +2829,19 @@ private object HirayaYouTubeEmbedProxy {
             overflow: hidden !important;
             pointer-events: none !important;
         }
+        video::cue {
+            opacity: 0 !important;
+            color: transparent !important;
+            background: transparent !important;
+        }
         html, body, #player, .html5-video-player, .html5-video-container {
             background: #000 !important;
+        }
+        .html5-video-container,
+        video.html5-main-video {
+            display: block !important;
+            opacity: 1 !important;
+            visibility: visible !important;
         }
         video.html5-main-video {
             object-fit: contain !important;
@@ -2802,6 +2849,7 @@ private object HirayaYouTubeEmbedProxy {
     """
 
     fun maybeInterceptEmbedHtml(
+        appContext: Context,
         request: WebResourceRequest?,
         fallbackReferer: String
     ): WebResourceResponse? {
@@ -2837,7 +2885,7 @@ private object HirayaYouTubeEmbedProxy {
                 reqBuilder.header("Cookie", cookie)
             }
 
-            client.newCall(reqBuilder.build()).execute().use { resp ->
+            getClient(appContext).newCall(reqBuilder.build()).execute().use { resp ->
                 val contentType = resp.header("Content-Type").orEmpty()
                 if (!resp.isSuccessful || !contentType.contains("text/html", ignoreCase = true)) {
                     return@runCatching null
@@ -2983,7 +3031,7 @@ private fun buildYouTubeEmbedHtml(
                   var muted = typeof ytPlayer.isMuted === 'function' ? ytPlayer.isMuted() : false;
                   var vol = typeof ytPlayer.getVolume === 'function' ? Math.round(ytPlayer.getVolume()) : 80;
                   if (state === 1 && fastPollActive) {
-                    fastPollActive = false;
+                    fastPollActive = false
                     restartPoll(250);
                   }
                   if (window.AndroidYtBridge) {
@@ -2991,17 +3039,36 @@ private fun buildYouTubeEmbedHtml(
                   }
                 } catch (e) {}
               }
+              function stopPoll() {
+                if (snapshotTimer) {
+                  clearInterval(snapshotTimer);
+                  snapshotTimer = null;
+                }
+              }
               function restartPoll(ms) {
-                if (snapshotTimer) clearInterval(snapshotTimer);
+                stopPoll();
                 snapshotTimer = setInterval(pushSnapshot, ms);
               }
               restartPoll(110);
+              function disableCaptions(player) {
+                try {
+                  if (player && typeof player.unloadModule === 'function') {
+                    player.unloadModule('captions');
+                    player.unloadModule('cc');
+                  }
+                  if (player && typeof player.setOption === 'function') {
+                    player.setOption('captions', 'track', {});
+                    player.setOption('cc', 'track', {});
+                  }
+                } catch (err) {}
+              }
               function onYouTubeIframeAPIReady() {
                 ytPlayer = new YT.Player('yt-player', {
                   events: {
                     onReady: function(e) {
                       try {
                         e.target.setVolume(80);
+                        disableCaptions(e.target);
                         var st = typeof e.target.getPlayerState === 'function' ? e.target.getPlayerState() : -1;
                         var cur = typeof e.target.getCurrentTime === 'function' ? (e.target.getCurrentTime() || 0) : 0;
                         if (window.hirayaInitialStart > 0 && Math.abs(cur - window.hirayaInitialStart) > 2.5) {
@@ -3018,7 +3085,16 @@ private fun buildYouTubeEmbedHtml(
                       }
                       pushSnapshot();
                     },
+                    onApiChange: function(e) {
+                      disableCaptions(e.target);
+                    },
                     onStateChange: function(e) {
+                      if (e.data === 1 || e.data === 3) {
+                        disableCaptions(e.target);
+                        restartPoll(e.data === 1 ? 250 : 110);
+                      } else if (e.data === 2 || e.data === 0) {
+                        stopPoll();
+                      }
                       if (e.data === 0 && window.hirayaLoop && window.hirayaDesiredPlay) {
                         try {
                           e.target.seekTo(0, true);
@@ -3028,6 +3104,7 @@ private fun buildYouTubeEmbedHtml(
                       pushSnapshot();
                     },
                     onError: function(e) {
+                      stopPoll();
                       if (window.AndroidYtBridge && window.AndroidYtBridge.onPlayerError) {
                         window.AndroidYtBridge.onPlayerError(typeof e.data === 'number' ? e.data : -1);
                       }
@@ -3165,9 +3242,17 @@ private fun YouTubeWatchTogetherCard(
 
     DisposableEffect(lifecycleOwner, webViewRef) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                webViewRef?.onResume()
-                webViewRef?.resumeTimers()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    webViewRef?.onResume()
+                    webViewRef?.resumeTimers()
+                }
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    webViewRef?.onPause()
+                    webViewRef?.pauseTimers()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -3218,27 +3303,32 @@ private fun YouTubeWatchTogetherCard(
     val latestOnProgress = androidx.compose.runtime.rememberUpdatedState {
             pos: Float, dur: Float, st: Int, playing: Boolean, muted: Boolean, vol: Int ->
         mainHandler.post {
-            playerState = st
+            if (playerState != st) {
+                playerState = st
+            }
             if (st == 1) {
-                hasStartedPlaying = true
-                playerErrorCode = null
+                if (!hasStartedPlaying) hasStartedPlaying = true
+                if (playerErrorCode != null) playerErrorCode = null
             }
-            if (dragSeekFraction == null) {
-                currentPosSec = pos.coerceAtLeast(0f)
+            if (dragSeekFraction == null && canManage) {
+                val clamped = pos.coerceAtLeast(0f)
+                if (abs(currentPosSec - clamped) >= 0.4f) {
+                    currentPosSec = clamped
+                }
             }
-            if (dur > 0f) {
+            if (dur > 0f && abs(durationSec - dur) >= 0.5f) {
                 durationSec = dur
             }
             if (canManage) {
-                isPlaying = playing
-                if (!playing && st == 2) {
+                if (isPlaying != playing) isPlaying = playing
+                if (!playing && st == 2 && !isUserPausedOverlay) {
                     isUserPausedOverlay = true
-                } else if (st == 1) {
+                } else if (st == 1 && isUserPausedOverlay) {
                     isUserPausedOverlay = false
                 }
             }
-            isMuted = muted
-            if (!muted && vol in 0..100) {
+            if (isMuted != muted) isMuted = muted
+            if (!muted && vol in 0..100 && volumeLevel != vol) {
                 volumeLevel = vol
             }
         }
@@ -3301,12 +3391,14 @@ private fun YouTubeWatchTogetherCard(
 
                         override fun getDefaultVideoPoster(): android.graphics.Bitmap = blankPoster
                     }
+                    val appCtx = ctx.applicationContext
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(
                             view: WebView?,
                             request: WebResourceRequest?
                         ): WebResourceResponse? {
                             return HirayaYouTubeEmbedProxy.maybeInterceptEmbedHtml(
+                                appContext = appCtx,
                                 request = request,
                                 fallbackReferer = "$appOrigin/"
                             ) ?: super.shouldInterceptRequest(view, request)
@@ -3358,10 +3450,15 @@ private fun YouTubeWatchTogetherCard(
             onRelease = { webView ->
                 webViewRef = null
                 isPlayerBridgeReady = false
+                mainHandler.removeCallbacksAndMessages(null)
                 runCatching {
+                    webView.onPause()
+                    webView.pauseTimers()
                     webView.removeJavascriptInterface("AndroidYtBridge")
                     webView.stopLoading()
                     webView.loadUrl("about:blank")
+                    webView.clearHistory()
+                    webView.removeAllViews()
                     webView.destroy()
                 }
             },

@@ -111,6 +111,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -263,12 +264,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestRankingBadges = MutableStateFlow<List<RankingBadge>>(emptyList())
 
     private val _activeRankingSelection = MutableStateFlow(GlobalRankCategory.ROOM to RankingPeriod.DAILY)
-    private val discoveryRotationTicker = flow {
-        while (true) {
-            emit(System.currentTimeMillis())
-            delay(60_000L)
+    private val discoveryRotationTicker = _isAppInForeground
+        .flatMapLatest { inForeground ->
+            if (!inForeground) {
+                emptyFlow()
+            } else {
+                flow {
+                    while (true) {
+                        emit(System.currentTimeMillis())
+                        delay(60_000L)
+                    }
+                }
+            }
         }
-    }
 
     private val _contributorsLimit = MutableStateFlow(25)
     private val _milestoneCelebration = MutableStateFlow<Int?>(null)
@@ -336,9 +344,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val currentAccount: StateFlow<UserAccount?> = readyAccountFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
+    @Volatile
+    private var dnsWarmedUp = false
+
     init {
-        viewModelScope.launch { container.backendBridge.warmUpDns() }
-        viewModelScope.launch { liveKitController.prewarm() }
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
     }
@@ -349,6 +358,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChangedBy { it?.uid }
                 .collect { acc ->
                     if (acc == null) return@collect
+                    if (!dnsWarmedUp) {
+                        dnsWarmedUp = true
+                        launch { container.backendBridge.warmUpDns() }
+                    }
                     if (_selectedCity.value == "Metro Manila" && acc.city.isNotBlank()) {
                         _selectedCity.value = acc.city
                     }
@@ -1573,6 +1586,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         inspectedRoomIdFlow.value = roomId
         if (isGuestAccount(acc)) return true
         viewModelScope.launch {
+            launch { liveKitController.prewarm() }
             if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
                 launch {
                     withContext(NonCancellable) {
@@ -1760,6 +1774,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value ?: return
         if (_isStartingLive.value) return
         viewModelScope.launch {
+            if (!isGuestAccount(acc)) {
+                launch { liveKitController.prewarm() }
+            }
             _isStartingLive.value = true
             try {
                 val coverDataUrl = if (coverUri != null) {

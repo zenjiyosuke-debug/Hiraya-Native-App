@@ -17,6 +17,10 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.PersistentCacheSettings
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 class AppContainer(context: Context) {
     companion object {
@@ -37,6 +41,21 @@ class AppContainer(context: Context) {
             runCatching { FirebaseApp.initializeApp(appContext) }
         }
     }
+
+    val sharedHttpClient: OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 48
+                maxRequestsPerHost = 16
+            }
+        )
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    fun newSharedHttpClientBuilder(): OkHttpClient.Builder = sharedHttpClient.newBuilder()
 
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
@@ -60,12 +79,15 @@ class AppContainer(context: Context) {
         }
     }
 
-    val backendBridge = BackendBridgeClient(auth = auth)
+    val backendBridge = BackendBridgeClient(
+        auth = auth,
+        httpClient = sharedHttpClient
+    )
     val firestoreRestClient = FirestoreRestClient(
         context = appContext,
         auth = auth,
         firestore = firestore,
-        httpClient = backendBridge.httpClient
+        httpClient = sharedHttpClient
     )
     val authRepository = AuthRepository(
         context = appContext,
@@ -73,30 +95,38 @@ class AppContainer(context: Context) {
         firestore = firestore,
         restClient = firestoreRestClient
     )
-    val communityRepository = CommunityRepository(
-        auth = auth,
-        firestore = firestore,
-        restClient = firestoreRestClient
-    )
-    val discoveryLiveRepository = DiscoveryLiveRepository(
-        context = appContext,
-        auth = auth,
-        firestore = firestore,
-        backendBridge = backendBridge,
-        restClient = firestoreRestClient
-    )
-    val economyRepository = EconomyRepository(
-        context = appContext,
-        auth = auth,
-        firestore = firestore,
-        backendBridge = backendBridge
-    )
-    val globalRankingRepository = GlobalRankingRepository(
-        context = appContext,
-        auth = auth,
-        firestore = firestore,
-        backendBridge = backendBridge
-    )
+    val communityRepository: CommunityRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        CommunityRepository(
+            auth = auth,
+            firestore = firestore,
+            restClient = firestoreRestClient
+        )
+    }
+    val discoveryLiveRepository: DiscoveryLiveRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        DiscoveryLiveRepository(
+            context = appContext,
+            auth = auth,
+            firestore = firestore,
+            backendBridge = backendBridge,
+            restClient = firestoreRestClient
+        )
+    }
+    val economyRepository: EconomyRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        EconomyRepository(
+            context = appContext,
+            auth = auth,
+            firestore = firestore,
+            backendBridge = backendBridge
+        )
+    }
+    val globalRankingRepository: GlobalRankingRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        GlobalRankingRepository(
+            context = appContext,
+            auth = auth,
+            firestore = firestore,
+            backendBridge = backendBridge
+        )
+    }
 
     // Defer heavy WebRTC/LiveKit, Firebase AI, upload, and admin/task graphs until actually needed
     @Volatile

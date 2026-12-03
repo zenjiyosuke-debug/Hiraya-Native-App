@@ -512,9 +512,7 @@ object GlobalRankingEngine {
             allEntries = ranked.take(50),
             totalParticipants = ranked.size,
             totalScore = ranked.sumOf { it.score },
-            finalizedAtIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US).apply {
-                timeZone = java.util.TimeZone.getTimeZone("UTC")
-            }.format(java.util.Date(finalizedAtMs))
+            finalizedAtIso = com.example.core.TimeUtils.formatIsoMillisUtc(finalizedAtMs)
         )
     }
 

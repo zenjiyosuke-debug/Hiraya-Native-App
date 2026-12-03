@@ -123,21 +123,22 @@ fun readNetworkSignalInfo(context: Context): NetworkSignalInfo {
 @Composable
 fun rememberNetworkSignalInfo(): NetworkSignalInfo {
     val context = LocalContext.current
-    var info by remember(context) { mutableStateOf(readNetworkSignalInfo(context)) }
+    val appContext = remember(context) { context.applicationContext }
+    var info by remember(appContext) { mutableStateOf(readNetworkSignalInfo(appContext)) }
 
-    DisposableEffect(context) {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    DisposableEffect(appContext) {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                info = readNetworkSignalInfo(context)
+                info = readNetworkSignalInfo(appContext)
             }
 
             override fun onLost(network: Network) {
-                info = readNetworkSignalInfo(context)
+                info = readNetworkSignalInfo(appContext)
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                info = readNetworkSignalInfo(context)
+                info = readNetworkSignalInfo(appContext)
             }
         }
         runCatching { cm?.registerDefaultNetworkCallback(callback) }
@@ -146,10 +147,16 @@ fun rememberNetworkSignalInfo(): NetworkSignalInfo {
         }
     }
 
-    LaunchedEffect(context) {
-        while (true) {
-            delay(3000L)
-            info = readNetworkSignalInfo(context)
+    // API 29+ reports link bandwidth & signalStrength via NetworkCallback.onCapabilitiesChanged;
+    // only legacy pre-Q devices lack signal callbacks for Wi-Fi RSSI changes.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        LaunchedEffect(appContext, info.kind) {
+            if (info.kind == NetworkKind.WIFI) {
+                while (true) {
+                    delay(10_000L)
+                    info = readNetworkSignalInfo(appContext)
+                }
+            }
         }
     }
 

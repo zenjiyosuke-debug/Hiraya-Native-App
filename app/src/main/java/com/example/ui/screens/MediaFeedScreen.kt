@@ -1102,11 +1102,14 @@ private fun VideoReelPage(
     LaunchedEffect(isPlayingPage, userPaused) {
         player.playWhenReady = isPlayingPage && !userPaused
     }
-    LaunchedEffect(player, isPlayingPage) {
+    LaunchedEffect(player, isPlayingPage, userPaused) {
+        positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
+        durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
+        if (!isPlayingPage || userPaused) return@LaunchedEffect
         while (true) {
+            delay(250L)
             positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
             durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
-            delay(250L)
         }
     }
     LaunchedEffect(muted) {

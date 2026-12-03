@@ -14,17 +14,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
-import com.example.core.FirestoreRestClient
+import com.example.core.AppContainer
 import com.example.core.FirestoreRestWrite
-import com.example.data.repository.BackendBridgeClient
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -115,20 +113,14 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val auth = FirebaseAuth.getInstance()
-        val uid = auth.currentUser?.uid ?: return
+        val container = AppContainer.getOrCreate(applicationContext)
+        val uid = container.auth.currentUser?.uid ?: return
         if (token.isBlank()) return
 
         serviceScope.launch {
             runCatching {
-                val dbId = applicationContext.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(dbId)
-                val rest = FirestoreRestClient(
-                    context = applicationContext,
-                    auth = auth,
-                    firestore = firestore,
-                    httpClient = BackendBridgeClient(auth = auth).httpClient
-                )
+                val firestore = container.firestore
+                val rest = container.firestoreRestClient
                 val userRef = firestore.collection("users").document(uid)
                 val grpcSnap = withTimeoutOrNull(4_000L) {
                     runCatching { userRef.get().await() }.getOrNull()
@@ -196,5 +188,10 @@ class HirayaFirebaseMessagingService : FirebaseMessagingService() {
             linkSection = linkSection,
             linkTargetId = linkTargetId
         )
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }

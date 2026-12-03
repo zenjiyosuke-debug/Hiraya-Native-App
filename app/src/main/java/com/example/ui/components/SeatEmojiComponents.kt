@@ -158,6 +158,8 @@ private val FALLBACK_GLYPH_BY_RES: Map<Int, String> =
 fun resolveSeatEmojiPreset(emojiId: String?): SeatAnimatedEmojiPreset? =
     if (emojiId.isNullOrBlank()) null else SEAT_EMOJI_BY_ID[emojiId]
 
+private val STATIC_EMOJI_CACHE = android.util.LruCache<Int, ImageBitmap>(15)
+
 private sealed interface DecodedEmojiState {
     data object Loading : DecodedEmojiState
     data class Ready(val drawable: Drawable) : DecodedEmojiState
@@ -174,10 +176,12 @@ fun AnimatedWebpEmoji(
     val fallbackGlyph = FALLBACK_GLYPH_BY_RES[resId] ?: "😊"
     if (!animated) {
         val context = LocalContext.current
-        val staticBitmap by produceState<ImageBitmap?>(initialValue = null, resId) {
+        val cached = remember(resId) { STATIC_EMOJI_CACHE.get(resId) }
+        val staticBitmap by produceState<ImageBitmap?>(initialValue = cached, resId) {
+            if (value != null) return@produceState
             value = withContext(Dispatchers.IO) {
-                runCatching {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                STATIC_EMOJI_CACHE.get(resId) ?: runCatching {
+                    val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         val source = runCatching {
                             ImageDecoder.createSource(context.resources, resId)
                         }.getOrElse {
@@ -192,6 +196,10 @@ fun AnimatedWebpEmoji(
                     } else {
                         BitmapFactory.decodeResource(context.resources, resId)?.asImageBitmap()
                     }
+                    if (decoded != null) {
+                        STATIC_EMOJI_CACHE.put(resId, decoded)
+                    }
+                    decoded
                 }.getOrNull()
             }
         }

@@ -19,10 +19,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.TimeZone
 
 data class FirestoreRestWrite(
     val documentPath: String,
@@ -330,11 +328,7 @@ class FirestoreRestClient(
     private fun encodeDocPath(path: String): String =
         path.trimStart('/').split('/').joinToString("/") { encodeSeg(it) }
 
-    private fun formatIso8601Utc(date: Date): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
-        sdf.timeZone = TimeZone.getTimeZone("UTC")
-        return sdf.format(date)
-    }
+    private fun formatIso8601Utc(date: Date): String = TimeUtils.formatIsoMillisUtc(date.time)
 
     companion object {
         private const val TAG = "HirayaFirestoreRest"

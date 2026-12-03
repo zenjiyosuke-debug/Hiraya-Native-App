@@ -20,19 +20,24 @@ import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
-class BackendBridgeClient(private val auth: FirebaseAuth) {
-    val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-        .dispatcher(
-            Dispatcher().apply {
-                maxRequests = 48
-                maxRequestsPerHost = 16
-            }
-        )
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+class BackendBridgeClient(
+    private val auth: FirebaseAuth,
+    val httpClient: OkHttpClient = createDefaultHttpClient()
+) {
+    companion object {
+        fun createDefaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 48
+                    maxRequestsPerHost = 16
+                }
+            )
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 

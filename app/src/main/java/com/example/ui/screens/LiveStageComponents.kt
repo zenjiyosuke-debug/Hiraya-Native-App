@@ -120,6 +120,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -3450,26 +3451,22 @@ internal fun LiveChatMessageList(
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                // Top vertical fade
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.Transparent,
-                        0.28f to Color.Black,
-                        1.0f to Color.Black
-                    ),
-                    blendMode = BlendMode.DstIn
+            .drawWithCache {
+                val topFadeBrush = Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.28f to Color.Black,
+                    1.0f to Color.Black
                 )
-                // Right-side horizontal fade
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0.0f to Color.Black,
-                        0.84f to Color.Black,
-                        1.0f to Color.Transparent
-                    ),
-                    blendMode = BlendMode.DstIn
+                val rightFadeBrush = Brush.horizontalGradient(
+                    0.0f to Color.Black,
+                    0.84f to Color.Black,
+                    1.0f to Color.Transparent
                 )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(brush = topFadeBrush, blendMode = BlendMode.DstIn)
+                    drawRect(brush = rightFadeBrush, blendMode = BlendMode.DstIn)
+                }
             },
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
         contentPadding = PaddingValues(top = 18.dp, bottom = 2.dp)

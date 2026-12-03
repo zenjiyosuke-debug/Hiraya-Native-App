@@ -31,13 +31,14 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import java.util.concurrent.Executors
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "HirayaLaunch"
-        private const val COMPOSE_HOST_CLASS = "com.example.ComposeAppHost"
         private const val TARGET_COLD_SPLASH_TOTAL_MS = 900L
         private const val WARM_SPLASH_DURATION_MS = 320L
         private const val SPLASH_TO_VIDEO_FADE_MS = 380L
@@ -366,29 +367,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun warmUpInBackground() {
-        val executor = Executors.newSingleThreadExecutor()
-        executor.execute {
+        lifecycleScope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
-            runCatching {
-                val hostClass = Class.forName(COMPOSE_HOST_CLASS)
-                val method = hostClass.getMethod("warmAppCheck", ComponentActivity::class.java, Intent::class.java)
-                method.invoke(null, this, intent)
-            }
-            val loader = classLoader
-            listOf(
-                COMPOSE_HOST_CLASS,
-                "com.example.ui.MainViewModel",
-                "com.example.ui.AppNavigationKt",
-                "com.example.ui.screens.AuthScreensKt",
-                "com.example.ui.screens.DiscoveryHomeScreenKt",
-                "com.example.ui.theme.ThemeKt",
-                "com.example.ui.theme.TypeKt",
-                "com.google.firebase.auth.FirebaseAuth",
-                "com.google.firebase.firestore.FirebaseFirestore"
-            ).forEach { name ->
-                runCatching { Class.forName(name, false, loader) }
-            }
-            executor.shutdown()
+            runCatching { ComposeAppHost.warmAppCheck(this@MainActivity, intent) }
+            runCatching { com.example.core.AppContainer.getOrCreate(applicationContext) }
         }
     }
 
@@ -468,15 +450,7 @@ class MainActivity : ComponentActivity() {
         val container = composeHostContainer ?: return
         composeMounted = true
         runCatching {
-            val hostClass = Class.forName(COMPOSE_HOST_CLASS)
-            val method = hostClass.getMethod(
-                "mount",
-                ComponentActivity::class.java,
-                ViewGroup::class.java,
-                Intent::class.java,
-                Boolean::class.javaPrimitiveType
-            )
-            method.invoke(null, this, container, intent, introFinished)
+            ComposeAppHost.mount(this, container, intent, introFinished)
         }.onFailure { err ->
             Log.e(TAG, "Failed mounting ComposeAppHost", err)
         }
@@ -484,9 +458,7 @@ class MainActivity : ComponentActivity() {
 
     private fun notifyComposeIntroFinished() {
         runCatching {
-            val hostClass = Class.forName(COMPOSE_HOST_CLASS)
-            val method = hostClass.getMethod("setIntroFinished", Boolean::class.javaPrimitiveType)
-            method.invoke(null, true)
+            ComposeAppHost.setIntroFinished(true)
         }.onFailure { err ->
             Log.w(TAG, "Failed updating ComposeAppHost intro state", err)
         }
@@ -620,11 +592,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (composeMounted) {
-            runCatching {
-                val hostClass = Class.forName(COMPOSE_HOST_CLASS)
-                val method = hostClass.getMethod("onNewIntent", Intent::class.java)
-                method.invoke(null, intent)
-            }
+            runCatching { ComposeAppHost.onNewIntent(intent) }
         }
     }
 
@@ -633,8 +601,30 @@ class MainActivity : ComponentActivity() {
         firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }
         preMountComposeRunnable?.let { mainHandler.removeCallbacks(it) }
+        mainHandler.removeCallbacksAndMessages(null)
+        pendingVideoRunnable = null
+        firstFrameFallbackRunnable = null
+        preloadClassesRunnable = null
+        preMountComposeRunnable = null
+
         splashProgressAnimator?.cancel()
+        splashProgressAnimator = null
+        promoSkipButton?.animate()?.cancel()
+        splashOverlayContainer?.animate()?.cancel()
+        composeHostContainer?.animate()?.cancel()
+
         releasePromoMediaPlayer()
+
+        composeHostContainer = null
+        promoVideoContainer = null
+        promoSurfaceView = null
+        promoTouchShield = null
+        promoSkipButton = null
+        promoSkipText = null
+        splashOverlayContainer = null
+        if (composeMounted) {
+            runCatching { ComposeAppHost.clearActivityRefs() }
+        }
         super.onDestroy()
     }
 }

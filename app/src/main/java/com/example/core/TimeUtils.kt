@@ -10,9 +10,47 @@ import kotlin.math.sqrt
 
 object TimeUtils {
     private val manilaTz: TimeZone = TimeZone.getTimeZone("Asia/Manila")
+    private val utcTz: TimeZone = TimeZone.getTimeZone("UTC")
+
+    private val manilaDateFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = manilaTz }
+    }
+
+    private val shortMonthDayFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM d", Locale.US)
+    }
+
+    private val utcIsoParser: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcIsoMillisFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcDayFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcPrettyDayFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM d, yyyy", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcMonthKeyFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcPrettyMonthFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcShortMonthDayFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM d", Locale.US).apply { timeZone = utcTz }
+    }
 
     fun getManilaDateKey(nowMs: Long = System.currentTimeMillis()): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = manilaTz }
+        val fmt = manilaDateFmt.get()
+            ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = manilaTz }
         return fmt.format(Date(nowMs))
     }
 
@@ -30,12 +68,6 @@ object TimeUtils {
     fun formatRelativeTime(timestamp: Timestamp?): String {
         if (timestamp == null) return "Just now"
         return formatRelativeMillis(timestamp.toDate().time)
-    }
-
-    private val utcIsoParser: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
     }
 
     fun parseIsoMillis(iso: String): Long {
@@ -65,7 +97,7 @@ object TimeUtils {
             min < 60 -> "${min}m ago"
             hr < 24 -> "${hr}h ago"
             day < 7 -> "${day}d ago"
-            else -> SimpleDateFormat("MMM d", Locale.US).format(Date(millis))
+            else -> (shortMonthDayFmt.get() ?: SimpleDateFormat("MMM d", Locale.US)).format(Date(millis))
         }
     }
 
@@ -86,12 +118,13 @@ object TimeUtils {
         return (1 + floor(sqrt(xp / 100.0)).toInt()).coerceIn(1, 999)
     }
 
-    fun nowIso(): String {
-        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        return fmt.format(Date())
+    fun formatIsoMillisUtc(millis: Long): String {
+        val fmt = utcIsoMillisFmt.get()
+            ?: SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = utcTz }
+        return fmt.format(Date(millis))
     }
+
+    fun nowIso(): String = formatIsoMillisUtc(System.currentTimeMillis())
 
     data class UtcPeriodWindow(
         val periodValue: String,
@@ -100,8 +133,6 @@ object TimeUtils {
         val startsAtMs: Long,
         val endsAtMs: Long
     )
-
-    private val utcTz: TimeZone = TimeZone.getTimeZone("UTC")
 
     fun computeUtcRankingWindow(
         periodValue: String,
@@ -117,10 +148,14 @@ object TimeUtils {
             set(java.util.Calendar.SECOND, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }
-        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
-        val prettyDayFmt = SimpleDateFormat("MMM d, yyyy", Locale.US).apply { timeZone = utcTz }
-        val monthKeyFmt = SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = utcTz }
-        val prettyMonthFmt = SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = utcTz }
+        val dayFmt = utcDayFmt.get()
+            ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
+        val prettyDayFmt = utcPrettyDayFmt.get()
+            ?: SimpleDateFormat("MMM d, yyyy", Locale.US).apply { timeZone = utcTz }
+        val monthKeyFmt = utcMonthKeyFmt.get()
+            ?: SimpleDateFormat("yyyy-MM", Locale.US).apply { timeZone = utcTz }
+        val prettyMonthFmt = utcPrettyMonthFmt.get()
+            ?: SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = utcTz }
 
         return when (normalized) {
             "weekly" -> {
@@ -138,7 +173,8 @@ object TimeUtils {
                 val endDisplayCal = (endCal.clone() as java.util.Calendar).apply {
                     add(java.util.Calendar.MILLISECOND, -1)
                 }
-                val shortFmt = SimpleDateFormat("MMM d", Locale.US).apply { timeZone = utcTz }
+                val shortFmt = utcShortMonthDayFmt.get()
+                    ?: SimpleDateFormat("MMM d", Locale.US).apply { timeZone = utcTz }
                 val label = "${shortFmt.format(Date(startMs))} – ${prettyDayFmt.format(Date(endDisplayCal.timeInMillis))} UTC"
                 UtcPeriodWindow("weekly", key, label, startMs, endMs)
             }

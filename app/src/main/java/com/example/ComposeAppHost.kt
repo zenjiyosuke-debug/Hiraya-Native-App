@@ -15,6 +15,7 @@ import com.example.service.HirayaFirebaseMessagingService
 import com.example.ui.HirayaAppRoot
 import com.example.ui.MainViewModel
 import com.example.ui.theme.HirayaTheme
+import java.lang.ref.WeakReference
 
 /**
  * Isolated Compose/Firebase entry point loaded asynchronously AFTER the pure-framework
@@ -23,7 +24,7 @@ import com.example.ui.theme.HirayaTheme
  * graphs on MainActivity cold start.
  */
 object ComposeAppHost {
-    private var mainViewModelRef: MainViewModel? = null
+    private var mainViewModelRef: WeakReference<MainViewModel>? = null
     private var introFinishedState by mutableStateOf(false)
 
     @JvmStatic
@@ -50,7 +51,7 @@ object ComposeAppHost {
             setContent {
                 HirayaTheme {
                     val vm: MainViewModel = viewModel(viewModelStoreOwner = activity)
-                    mainViewModelRef = vm
+                    mainViewModelRef = WeakReference(vm)
                     LaunchedEffect(vm) {
                         val section = intent?.getStringExtra(HirayaFirebaseMessagingService.EXTRA_LINK_SECTION)
                         val target = intent?.getStringExtra(HirayaFirebaseMessagingService.EXTRA_LINK_TARGET_ID)
@@ -76,6 +77,11 @@ object ComposeAppHost {
     fun onNewIntent(intent: Intent?) {
         val section = intent?.getStringExtra(HirayaFirebaseMessagingService.EXTRA_LINK_SECTION)
         val target = intent?.getStringExtra(HirayaFirebaseMessagingService.EXTRA_LINK_TARGET_ID)
-        mainViewModelRef?.handleNotificationIntent(section, target)
+        mainViewModelRef?.get()?.handleNotificationIntent(section, target)
+    }
+
+    @JvmStatic
+    fun clearActivityRefs() {
+        mainViewModelRef = null
     }
 }

@@ -66,7 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -962,63 +962,65 @@ fun MicWaveAvatarRing(
     Box(
         modifier = modifier
             .size(size)
-            .drawBehind {
+            .drawWithCache {
                 val center = Offset(this.size.width / 2f, this.size.height / 2f)
                 val baseR = this.size.minDimension / 2f
                 val innerR = baseR * 0.86f
                 val maxExpand = (baseR * 0.34f).coerceAtLeast(3.dp.toPx())
                 val compactScale = if (size <= 36.dp) 0.72f else 1f
-                val spinDeg = phaseA * 360f
+                val neonBrush = Brush.sweepGradient(colors = palette, center = center)
+                val softGlowWidth = (5.0f * compactScale).dp.toPx()
+                val innerStrokeWidth = (2.1f * compactScale).dp.toPx()
+                val idleStrokeWidth = (1.5f * compactScale).dp.toPx()
+                val outerGlowRadius = innerR + (1.4f * compactScale).dp.toPx()
 
-                if (shouldAnimate) {
-                    val neonBrush = Brush.sweepGradient(colors = palette, center = center)
-                    val softColors = palette.map { it.copy(alpha = 0.28f + 0.14f * pulseNorm) }
-                    val softBrush = Brush.sweepGradient(colors = softColors, center = center)
+                onDrawBehind {
+                    val spinDeg = phaseA * 360f
+                    if (shouldAnimate) {
+                        val r1 = phaseA
+                        val r2 = (phaseA + 0.5f) % 1f
+                        val softAlpha = (0.28f + 0.14f * pulseNorm).coerceIn(0f, 1f)
+                        val wave1Alpha = ((1f - r1) * 0.72f).coerceIn(0f, 1f)
+                        val wave2Alpha = ((1f - r2) * 0.62f).coerceIn(0f, 1f)
 
-                    // Smooth expanding neon ripple waves around the avatar (no particles, no bars)
-                    val r1 = phaseA
-                    val r2 = (phaseA + 0.5f) % 1f
-                    val wave1Colors = palette.map { it.copy(alpha = (1f - r1).coerceIn(0f, 1f) * 0.72f) }
-                    val wave2Colors = palette.map { it.copy(alpha = (1f - r2).coerceIn(0f, 1f) * 0.62f) }
-
-                    rotate(degrees = spinDeg, pivot = center) {
-                        // Soft neon ambient outer glow ring
-                        drawCircle(
-                            brush = softBrush,
-                            radius = innerR + (1.4f * compactScale).dp.toPx(),
-                            center = center,
-                            style = Stroke(width = (5.0f * compactScale).dp.toPx())
-                        )
-                        // Ripple wave 1
-                        drawCircle(
-                            brush = Brush.sweepGradient(colors = wave1Colors, center = center),
-                            radius = innerR + maxExpand * (0.14f + r1 * 1.12f),
-                            center = center,
-                            style = Stroke(width = (2.1f * compactScale * (1f - r1 * 0.35f)).dp.toPx())
-                        )
-                        // Ripple wave 2 (reversed phase offset)
-                        drawCircle(
-                            brush = Brush.sweepGradient(colors = wave2Colors, center = center),
-                            radius = innerR + maxExpand * (0.14f + r2 * 1.12f),
-                            center = center,
-                            style = Stroke(width = (1.7f * compactScale * (1f - r2 * 0.35f)).dp.toPx())
-                        )
-                        // Crisp bright rotating inner neon ring
+                        rotate(degrees = spinDeg, pivot = center) {
+                            drawCircle(
+                                brush = neonBrush,
+                                radius = outerGlowRadius,
+                                center = center,
+                                alpha = softAlpha,
+                                style = Stroke(width = softGlowWidth)
+                            )
+                            drawCircle(
+                                brush = neonBrush,
+                                radius = innerR + maxExpand * (0.14f + r1 * 1.12f),
+                                center = center,
+                                alpha = wave1Alpha,
+                                style = Stroke(width = (2.1f * compactScale * (1f - r1 * 0.35f)).dp.toPx())
+                            )
+                            drawCircle(
+                                brush = neonBrush,
+                                radius = innerR + maxExpand * (0.14f + r2 * 1.12f),
+                                center = center,
+                                alpha = wave2Alpha,
+                                style = Stroke(width = (1.7f * compactScale * (1f - r2 * 0.35f)).dp.toPx())
+                            )
+                            drawCircle(
+                                brush = neonBrush,
+                                radius = innerR + (0.6f * pulseNorm * compactScale).dp.toPx(),
+                                center = center,
+                                style = Stroke(width = innerStrokeWidth)
+                            )
+                        }
+                    } else if (voiceWaveId != "none") {
                         drawCircle(
                             brush = neonBrush,
-                            radius = innerR + (0.6f * pulseNorm * compactScale).dp.toPx(),
+                            radius = innerR * 1.02f,
                             center = center,
-                            style = Stroke(width = (2.1f * compactScale).dp.toPx())
+                            alpha = if (isSpeaking) 0.78f else 0.42f,
+                            style = Stroke(width = idleStrokeWidth)
                         )
                     }
-                } else if (voiceWaveId != "none") {
-                    val idleColors = palette.map { it.copy(alpha = if (isSpeaking) 0.78f else 0.42f) }
-                    drawCircle(
-                        brush = Brush.sweepGradient(colors = idleColors, center = center),
-                        radius = innerR * 1.02f,
-                        center = center,
-                        style = Stroke(width = (1.5f * compactScale).dp.toPx())
-                    )
                 }
             },
         contentAlignment = Alignment.Center,
@@ -1194,75 +1196,73 @@ fun HeartPlusSeatIcon(
     tint: Color = Color.White,
     modifier: Modifier = Modifier
 ) {
-    Canvas(
-        modifier = modifier.graphicsLayer {
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        val heartPath = Path().apply {
-            moveTo(w * 0.50f, h * 0.87f)
-            cubicTo(w * 0.22f, h * 0.69f, w * 0.06f, h * 0.49f, w * 0.08f, h * 0.30f)
-            cubicTo(w * 0.09f, h * 0.14f, w * 0.24f, h * 0.07f, w * 0.38f, h * 0.12f)
-            cubicTo(w * 0.44f, h * 0.14f, w * 0.48f, h * 0.19f, w * 0.50f, h * 0.24f)
-            cubicTo(w * 0.52f, h * 0.19f, w * 0.56f, h * 0.14f, w * 0.62f, h * 0.12f)
-            cubicTo(w * 0.76f, h * 0.07f, w * 0.91f, h * 0.14f, w * 0.92f, h * 0.30f)
-            cubicTo(w * 0.94f, h * 0.49f, w * 0.78f, h * 0.69f, w * 0.50f, h * 0.87f)
-            close()
-        }
-        // Soft frosted body
-        drawPath(
-            path = heartPath,
-            brush = Brush.verticalGradient(
-                listOf(
-                    tint.copy(alpha = 0.36f),
-                    tint.copy(alpha = 0.22f)
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val heartPath = Path().apply {
+                    moveTo(w * 0.50f, h * 0.87f)
+                    cubicTo(w * 0.22f, h * 0.69f, w * 0.06f, h * 0.49f, w * 0.08f, h * 0.30f)
+                    cubicTo(w * 0.09f, h * 0.14f, w * 0.24f, h * 0.07f, w * 0.38f, h * 0.12f)
+                    cubicTo(w * 0.44f, h * 0.14f, w * 0.48f, h * 0.19f, w * 0.50f, h * 0.24f)
+                    cubicTo(w * 0.52f, h * 0.19f, w * 0.56f, h * 0.14f, w * 0.62f, h * 0.12f)
+                    cubicTo(w * 0.76f, h * 0.07f, w * 0.91f, h * 0.14f, w * 0.92f, h * 0.30f)
+                    cubicTo(w * 0.94f, h * 0.49f, w * 0.78f, h * 0.69f, w * 0.50f, h * 0.87f)
+                    close()
+                }
+                val bodyBrush = Brush.verticalGradient(
+                    listOf(tint.copy(alpha = 0.36f), tint.copy(alpha = 0.22f))
                 )
-            )
-        )
-        // Subtle crisp rim
-        drawPath(
-            path = heartPath,
-            color = tint.copy(alpha = 0.22f),
-            style = Stroke(width = (w * 0.03f).coerceAtLeast(1.dp.toPx()), join = StrokeJoin.Round)
-        )
-        // Cutout "+" in the center
-        val plusStroke = (w * 0.075f).coerceAtLeast(1.6.dp.toPx())
-        val cy = h * 0.46f
-        val arm = w * 0.16f
-        drawLine(
-            color = Color.Transparent,
-            start = Offset(w * 0.50f - arm, cy),
-            end = Offset(w * 0.50f + arm, cy),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round,
-            blendMode = BlendMode.Clear
-        )
-        drawLine(
-            color = Color.Transparent,
-            start = Offset(w * 0.50f, cy - arm),
-            end = Offset(w * 0.50f, cy + arm),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round,
-            blendMode = BlendMode.Clear
-        )
-        // Faint translucent "+" shimmer so it stays readable over bright themes too
-        drawLine(
-            color = tint.copy(alpha = 0.32f),
-            start = Offset(w * 0.50f - arm, cy),
-            end = Offset(w * 0.50f + arm, cy),
-            strokeWidth = plusStroke * 0.72f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = tint.copy(alpha = 0.32f),
-            start = Offset(w * 0.50f, cy - arm),
-            end = Offset(w * 0.50f, cy + arm),
-            strokeWidth = plusStroke * 0.72f,
-            cap = StrokeCap.Round
-        )
-    }
+                val rimStroke = Stroke(
+                    width = (w * 0.03f).coerceAtLeast(1.dp.toPx()),
+                    join = StrokeJoin.Round
+                )
+                val rimColor = tint.copy(alpha = 0.22f)
+                val shimmerColor = tint.copy(alpha = 0.32f)
+                val plusStroke = (w * 0.075f).coerceAtLeast(1.6.dp.toPx())
+                val cy = h * 0.46f
+                val arm = w * 0.16f
+
+                onDrawBehind {
+                    drawPath(path = heartPath, brush = bodyBrush)
+                    drawPath(path = heartPath, color = rimColor, style = rimStroke)
+                    drawLine(
+                        color = Color.Transparent,
+                        start = Offset(w * 0.50f - arm, cy),
+                        end = Offset(w * 0.50f + arm, cy),
+                        strokeWidth = plusStroke,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear
+                    )
+                    drawLine(
+                        color = Color.Transparent,
+                        start = Offset(w * 0.50f, cy - arm),
+                        end = Offset(w * 0.50f, cy + arm),
+                        strokeWidth = plusStroke,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear
+                    )
+                    drawLine(
+                        color = shimmerColor,
+                        start = Offset(w * 0.50f - arm, cy),
+                        end = Offset(w * 0.50f + arm, cy),
+                        strokeWidth = plusStroke * 0.72f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = shimmerColor,
+                        start = Offset(w * 0.50f, cy - arm),
+                        end = Offset(w * 0.50f, cy + arm),
+                        strokeWidth = plusStroke * 0.72f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+    )
 }
 
 @Composable
@@ -1352,61 +1352,61 @@ fun CirclePlusSeatIcon(
     tint: Color = Color.White,
     modifier: Modifier = Modifier
 ) {
-    Canvas(
-        modifier = modifier.graphicsLayer {
-            compositingStrategy = CompositingStrategy.Offscreen
-        }
-    ) {
-        val w = size.width
-        val h = size.height
-        val radius = minOf(w, h) * 0.41f
-        val center = Offset(w * 0.5f, h * 0.5f)
-        drawCircle(
-            brush = Brush.verticalGradient(
-                listOf(tint.copy(alpha = 0.30f), tint.copy(alpha = 0.18f))
-            ),
-            radius = radius,
-            center = center
-        )
-        drawCircle(
-            color = tint.copy(alpha = 0.55f),
-            radius = radius,
-            center = center,
-            style = Stroke(width = (w * 0.052f).coerceAtLeast(1.3.dp.toPx()))
-        )
-        val plusStroke = (w * 0.072f).coerceAtLeast(1.6.dp.toPx())
-        val arm = w * 0.16f
-        drawLine(
-            color = Color.Transparent,
-            start = Offset(center.x - arm, center.y),
-            end = Offset(center.x + arm, center.y),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round,
-            blendMode = BlendMode.Clear
-        )
-        drawLine(
-            color = Color.Transparent,
-            start = Offset(center.x, center.y - arm),
-            end = Offset(center.x, center.y + arm),
-            strokeWidth = plusStroke,
-            cap = StrokeCap.Round,
-            blendMode = BlendMode.Clear
-        )
-        drawLine(
-            color = tint.copy(alpha = 0.68f),
-            start = Offset(center.x - arm, center.y),
-            end = Offset(center.x + arm, center.y),
-            strokeWidth = plusStroke * 0.75f,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = tint.copy(alpha = 0.68f),
-            start = Offset(center.x, center.y - arm),
-            end = Offset(center.x, center.y + arm),
-            strokeWidth = plusStroke * 0.75f,
-            cap = StrokeCap.Round
-        )
-    }
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val radius = minOf(w, h) * 0.41f
+                val center = Offset(w * 0.5f, h * 0.5f)
+                val fillBrush = Brush.verticalGradient(
+                    listOf(tint.copy(alpha = 0.30f), tint.copy(alpha = 0.18f))
+                )
+                val rimStroke = Stroke(width = (w * 0.052f).coerceAtLeast(1.3.dp.toPx()))
+                val rimColor = tint.copy(alpha = 0.55f)
+                val plusStroke = (w * 0.072f).coerceAtLeast(1.6.dp.toPx())
+                val plusColor = tint.copy(alpha = 0.68f)
+                val arm = w * 0.16f
+
+                onDrawBehind {
+                    drawCircle(brush = fillBrush, radius = radius, center = center)
+                    drawCircle(color = rimColor, radius = radius, center = center, style = rimStroke)
+                    drawLine(
+                        color = Color.Transparent,
+                        start = Offset(center.x - arm, center.y),
+                        end = Offset(center.x + arm, center.y),
+                        strokeWidth = plusStroke,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear
+                    )
+                    drawLine(
+                        color = Color.Transparent,
+                        start = Offset(center.x, center.y - arm),
+                        end = Offset(center.x, center.y + arm),
+                        strokeWidth = plusStroke,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.Clear
+                    )
+                    drawLine(
+                        color = plusColor,
+                        start = Offset(center.x - arm, center.y),
+                        end = Offset(center.x + arm, center.y),
+                        strokeWidth = plusStroke * 0.75f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = plusColor,
+                        start = Offset(center.x, center.y - arm),
+                        end = Offset(center.x, center.y + arm),
+                        strokeWidth = plusStroke * 0.75f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+    )
 }
 
 @Composable
