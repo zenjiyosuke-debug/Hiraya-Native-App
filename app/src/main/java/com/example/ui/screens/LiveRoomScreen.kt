@@ -15,9 +15,11 @@ import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -117,8 +119,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.ui.layout.ContentScale
-import coil.compose.AsyncImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -215,6 +215,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.ByteArrayInputStream
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -2713,66 +2719,200 @@ private fun formatYouTubeTime(totalSeconds: Float): String {
     return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 }
 
-@Composable
-private fun YouTubeAudioEqualizerBars(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "yt_cover_eq")
-    val bar1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq1"
-    )
-    val bar2 by transition.animateFloat(
-        initialValue = 0.90f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq2"
-    )
-    val bar3 by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 490, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq3"
-    )
-    val bar4 by transition.animateFloat(
-        initialValue = 0.80f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 390, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq4"
-    )
-    Surface(
-        color = Color.Black.copy(alpha = 0.48f),
-        shape = RoundedCornerShape(999.dp),
-        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
-        modifier = modifier
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.Bottom
-        ) {
-            listOf(bar1, bar2, bar3, bar4).forEach { level ->
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height((13f * level).coerceAtLeast(3.5f).dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0xFF24F0E9))
+private object HirayaYouTubeEmbedProxy {
+    private val client: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(6, 5, TimeUnit.MINUTES))
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    private const val HIDE_YOUTUBE_CHROME_CSS = """
+        .ytp-chrome-top,
+        .ytp-chrome-top-buttons,
+        .ytp-title,
+        .ytp-title-text,
+        .ytp-title-link,
+        .ytp-title-channel,
+        .ytp-title-channel-logo,
+        .ytp-title-expanded-overlay,
+        .ytp-watch-later-button,
+        .ytp-share-button,
+        .ytp-copylink-button,
+        .ytp-overflow-button,
+        .ytp-show-cards-title,
+        .ytp-cards-button,
+        .ytp-cards-teaser,
+        .ytp-watermark,
+        a.ytp-watermark,
+        .ytp-watermark-small,
+        .ytp-watermark-button,
+        .ytp-youtube-button,
+        .ytp-impression-link,
+        a.ytp-impression-link,
+        a[href*="youtube.com/watch"],
+        a[href*="youtu.be"],
+        .ytp-paid-content-overlay,
+        .ytp-chrome-bottom,
+        .ytp-chrome-controls,
+        .ytm-chrome-top,
+        .player-controls-top,
+        .ytp-gradient-top,
+        .ytp-gradient-bottom,
+        .ytp-progress-bar-container,
+        .ytp-large-play-button,
+        .ytp-cued-thumbnail-overlay,
+        .ytp-cued-thumbnail-overlay-image,
+        .ytp-pause-overlay,
+        .ytp-pause-overlay-container,
+        .ytp-scroll-min,
+        .ytp-suggestions,
+        .ytp-videowall-still,
+        .ytp-endscreen-content,
+        .html5-endscreen,
+        .ytp-ce-element,
+        .ytp-upnext,
+        .ytp-bezel,
+        .ytp-bezel-text-wrapper,
+        .ytp-doubletap-ui-legacy,
+        .ytp-tooltip,
+        .ytp-contextmenu,
+        .ytp-popup,
+        .iv-branding,
+        .annotation,
+        .ytp-spinner {
+            display: none !important;
+            opacity: 0 !important;
+            visibility: hidden !important;
+            width: 0 !important;
+            height: 0 !important;
+            max-width: 0 !important;
+            max-height: 0 !important;
+            overflow: hidden !important;
+            pointer-events: none !important;
+        }
+        html, body, #player, .html5-video-player, .html5-video-container {
+            background: #000 !important;
+        }
+        video.html5-main-video {
+            object-fit: contain !important;
+        }
+    """
+
+    fun maybeInterceptEmbedHtml(
+        request: WebResourceRequest?,
+        fallbackReferer: String
+    ): WebResourceResponse? {
+        if (request == null || !request.method.equals("GET", ignoreCase = true)) return null
+        val uri = request.url ?: return null
+        val host = uri.host.orEmpty().lowercase(Locale.ROOT)
+        val path = uri.path.orEmpty()
+        val isEmbedHost = host == "www.youtube-nocookie.com" ||
+            host == "www.youtube.com" ||
+            host == "youtube.com"
+        if (!isEmbedHost || !path.startsWith("/embed/")) return null
+
+        val url = uri.toString()
+        return runCatching {
+            val reqBuilder = Request.Builder().url(url).get()
+            var hasReferer = false
+            request.requestHeaders?.forEach { (key, value) ->
+                val lower = key.lowercase(Locale.ROOT)
+                if (lower != "accept-encoding" &&
+                    lower != "host" &&
+                    lower != "content-length" &&
+                    lower != "connection"
+                ) {
+                    if (lower == "referer") hasReferer = true
+                    reqBuilder.header(key, value)
+                }
+            }
+            if (!hasReferer && fallbackReferer.isNotBlank()) {
+                reqBuilder.header("Referer", fallbackReferer)
+            }
+            val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+            if (!cookie.isNullOrBlank()) {
+                reqBuilder.header("Cookie", cookie)
+            }
+
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                val contentType = resp.header("Content-Type").orEmpty()
+                if (!resp.isSuccessful || !contentType.contains("text/html", ignoreCase = true)) {
+                    return@runCatching null
+                }
+                val html = resp.body?.string().orEmpty()
+                if (html.isBlank()) return@runCatching null
+
+                val cspHeader = resp.headers("Content-Security-Policy").joinToString("; ")
+                val styleNonceFromCsp = Regex("style-src[^;]*'nonce-([A-Za-z0-9+/=_-]+)'")
+                    .find(cspHeader)?.groupValues?.getOrNull(1)
+                val styleNonceFromHtml = Regex(
+                    "<style[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
+                    RegexOption.IGNORE_CASE
+                ).find(html)?.groupValues?.getOrNull(1)
+                val scriptNonceFromHtml = Regex(
+                    "<script[^>]*\\bnonce=[\"']([A-Za-z0-9+/=_-]+)[\"']",
+                    RegexOption.IGNORE_CASE
+                ).find(html)?.groupValues?.getOrNull(1)
+                val styleHasUnsafeInline = Regex("style-src[^;]*'unsafe-inline'")
+                    .containsMatchIn(cspHeader)
+                val chosenNonce = styleNonceFromCsp
+                    ?: styleNonceFromHtml
+                    ?: if (!styleHasUnsafeInline) scriptNonceFromHtml else null
+                val nonceAttr = if (!chosenNonce.isNullOrBlank()) """ nonce="$chosenNonce"""" else ""
+                val styleTag = """<style id="hiraya-clean-yt-css"$nonceAttr>$HIDE_YOUTUBE_CHROME_CSS</style>"""
+
+                val headEnd = html.indexOf("</head>", ignoreCase = true)
+                val modifiedHtml = if (headEnd >= 0) {
+                    html.substring(0, headEnd) + styleTag + html.substring(headEnd)
+                } else {
+                    styleTag + html
+                }
+
+                val responseHeaders = linkedMapOf<String, String>()
+                val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+                for (i in 0 until resp.headers.size) {
+                    val name = resp.headers.name(i)
+                    val value = resp.headers.value(i)
+                    val lower = name.lowercase(Locale.ROOT)
+                    when (lower) {
+                        "set-cookie" -> runCatching { cm?.setCookie(url, value) }
+                        "content-encoding",
+                        "content-length",
+                        "transfer-encoding",
+                        "x-frame-options",
+                        "connection" -> Unit
+                        "content-security-policy" -> {
+                            val patchedCsp = if (chosenNonce.isNullOrBlank() && !styleHasUnsafeInline) {
+                                if (value.contains("style-src", ignoreCase = true)) {
+                                    value.replace(
+                                        Regex("style-src\\b", RegexOption.IGNORE_CASE),
+                                        "style-src 'unsafe-inline'"
+                                    )
+                                } else {
+                                    "$value; style-src 'self' 'unsafe-inline' https: data:"
+                                }
+                            } else {
+                                value
+                            }
+                            responseHeaders[name] = responseHeaders[name]?.let { "$it, $patchedCsp" } ?: patchedCsp
+                        }
+                        else -> responseHeaders[name] = value
+                    }
+                }
+
+                WebResourceResponse(
+                    "text/html",
+                    "utf-8",
+                    resp.code,
+                    resp.message.ifBlank { "OK" },
+                    responseHeaders,
+                    ByteArrayInputStream(modifiedHtml.toByteArray(Charsets.UTF_8))
                 )
             }
-        }
+        }.getOrNull()
     }
 }
 
@@ -2809,10 +2949,9 @@ private fun buildYouTubeEmbedHtml(
               }
               #yt-player {
                 position: fixed;
-                top: -50px;
-                left: -89px;
-                width: calc(100% + 178px);
-                height: calc(100% + 100px);
+                inset: 0;
+                width: 100%;
+                height: 100%;
                 border: 0;
                 pointer-events: none;
               }
@@ -2996,7 +3135,7 @@ private fun YouTubeWatchTogetherCard(
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var isPlayerBridgeReady by remember { mutableStateOf(false) }
-    var showHud by remember(safeVideoId) { mutableStateOf(!canManage) }
+    var showHud by remember(safeVideoId, canManage) { mutableStateOf(canManage) }
     var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
     var isPlaying by remember(safeVideoId) { mutableStateOf(yt.isPlaying) }
     var isUserPausedOverlay by remember(safeVideoId) { mutableStateOf(!yt.isPlaying) }
@@ -3037,9 +3176,9 @@ private fun YouTubeWatchTogetherCard(
         }
     }
 
-    LaunchedEffect(showHud, interactionNonce, isPlaying, canManage) {
-        if (showHud && (isPlaying || !canManage)) {
-            delay(3600L)
+    LaunchedEffect(showHud, interactionNonce, isPlaying, hasStartedPlaying, canManage) {
+        if (showHud && ((hasStartedPlaying && isPlaying) || !canManage)) {
+            delay(3_000L)
             showHud = false
         }
     }
@@ -3125,13 +3264,9 @@ private fun YouTubeWatchTogetherCard(
         webViewRef?.evaluateJavascript(script, null)
     }
 
-    // Only mask initial pre-play state, paused state, ended state, or error state.
-    // Once playerState == 1 (playing), video reveals immediately with 0ms artificial delay!
-    val showCleanCover = !hasStartedPlaying || isUserPausedOverlay || playerState == 2 || playerState == 0 || playerErrorCode != null
+    // Clean black loading surface before frame 1 or on error; paused frames stay visible cleanly without thumbnail overlay
+    val showCleanCover = !hasStartedPlaying || playerState == 0 || playerErrorCode != null
     val isMidPlayBuffering = hasStartedPlaying && !isUserPausedOverlay && playerState == 3 && playerErrorCode == null
-    val coverImageUrl = remember(safeVideoId, yt.thumbnailUrl) {
-        yt.thumbnailUrl.ifBlank { "https://i.ytimg.com/vi/$safeVideoId/hqdefault.jpg" }
-    }
 
     Box(
         modifier = Modifier
@@ -3167,6 +3302,16 @@ private fun YouTubeWatchTogetherCard(
                         override fun getDefaultVideoPoster(): android.graphics.Bitmap = blankPoster
                     }
                     webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView?,
+                            request: WebResourceRequest?
+                        ): WebResourceResponse? {
+                            return HirayaYouTubeEmbedProxy.maybeInterceptEmbedHtml(
+                                request = request,
+                                fallbackReferer = "$appOrigin/"
+                            ) ?: super.shouldInterceptRequest(view, request)
+                        }
+
                         override fun shouldOverrideUrlLoading(
                             view: WebView?,
                             request: WebResourceRequest?
@@ -3223,7 +3368,7 @@ private fun YouTubeWatchTogetherCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Clean cover ONLY while loading initial frame, paused, ended, or errored (never delays active video!)
+        // Clean black loading / error state matching Bigo Live (no static thumbnail cover)
         AnimatedVisibility(
             visible = showCleanCover,
             enter = EnterTransition.None,
@@ -3231,17 +3376,6 @@ private fun YouTubeWatchTogetherCard(
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-                AsyncImage(
-                    model = coverImageUrl,
-                    contentDescription = yt.title.ifBlank { "Video preview" },
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.34f))
-                )
                 if (playerErrorCode != null) {
                     Column(
                         modifier = Modifier
@@ -3279,17 +3413,11 @@ private fun YouTubeWatchTogetherCard(
                     }
                 } else if (!hasStartedPlaying && isPlaying) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = Color.White.copy(alpha = 0.88f),
                         strokeWidth = 2.dp,
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .size(26.dp)
-                    )
-                } else if (hasStartedPlaying && isPlaying && playerState == 0) {
-                    YouTubeAudioEqualizerBars(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(start = 10.dp, bottom = 10.dp)
+                            .size(28.dp)
                     )
                 }
             }
@@ -3332,7 +3460,7 @@ private fun YouTubeWatchTogetherCard(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)
+                                    listOf(Color.Black.copy(alpha = 0.86f), Color.Transparent)
                                 )
                             )
                             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -3469,7 +3597,7 @@ private fun YouTubeWatchTogetherCard(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
                                 )
                             )
                             .padding(horizontal = 10.dp, vertical = 6.dp),
