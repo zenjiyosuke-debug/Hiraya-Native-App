@@ -187,7 +187,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _minimizedRoomId = MutableStateFlow<String?>(null)
     val minimizedRoomId: StateFlow<String?> = _minimizedRoomId.asStateFlow()
 
+    private data class OptimisticYouTubeEntry(
+        val expiresAtMs: Long,
+        val state: LiveRoomYouTubeState?
+    )
+
     private val _optimisticRoom = MutableStateFlow<LiveRoom?>(null)
+    private val _optimisticYouTubeByRoom = MutableStateFlow<Map<String, OptimisticYouTubeEntry>>(emptyMap())
 
     private val _hostInitialMediaByRoom = MutableStateFlow<Map<String, HostInitialLiveMedia>>(emptyMap())
     val hostInitialMediaByRoom: StateFlow<Map<String, HostInitialLiveMedia>> = _hostInitialMediaByRoom.asStateFlow()
@@ -332,6 +338,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch { container.backendBridge.warmUpDns() }
+        viewModelScope.launch {
+            delay(1_200L)
+            liveKitController.prewarm()
+        }
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
     }
@@ -839,8 +849,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 id.isNullOrBlank() -> flowOf(null)
                 isGuestAccount(acc) -> _guestRooms.map { rooms -> rooms.firstOrNull { it.id == id } }
-                else -> combine(liveRepo.observeRoom(id), _optimisticRoom) { remote, optimistic ->
-                    remote ?: optimistic?.takeIf { it.id == id }
+                else -> combine(
+                    liveRepo.observeRoom(id),
+                    _optimisticRoom,
+                    _optimisticYouTubeByRoom
+                ) { remote, optimistic, ytOverrides ->
+                    val base = remote ?: optimistic?.takeIf { it.id == id } ?: return@combine null
+                    val override = ytOverrides[id]
+                    if (override != null && System.currentTimeMillis() < override.expiresAtMs) {
+                        val remoteYt = remote?.youtubeVideo
+                        val synced = if (override.state == null) {
+                            remoteYt == null
+                        } else {
+                            remoteYt?.videoId == override.state.videoId &&
+                                remoteYt.isPlaying == override.state.isPlaying &&
+                                remoteYt.updatedAtMs >= override.state.updatedAtMs
+                        }
+                        if (!synced) base.copy(youtubeVideo = override.state) else base
+                    } else {
+                        base
+                    }
                 }
             }
         }
@@ -1555,9 +1583,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (isGuestAccount(acc)) return true
         viewModelScope.launch {
             if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
-                withContext(NonCancellable) {
-                    liveRepo.removeUserFromAllSeatsInRoom(prevRoomId, acc.uid)
-                    liveRepo.leaveViewer(prevRoomId, acc.uid)
+                launch {
+                    withContext(NonCancellable) {
+                        liveRepo.removeUserFromAllSeatsInRoom(prevRoomId, acc.uid)
+                        liveRepo.leaveViewer(prevRoomId, acc.uid)
+                    }
                 }
             }
             if (knownRoom != null && knownRoom.hostUid != acc.uid) {
@@ -1571,6 +1601,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         micEnabled = false,
                         useFrontCamera = true
                     )
+                }
+            } else if (knownRoom == null) {
+                launch {
+                    val fetched = liveRepo.fetchRoomOnceResult(roomId).getOrNull()
+                    if (fetched != null) {
+                        if (_optimisticRoom.value == null && _activeRoomId.value == roomId) {
+                            _optimisticRoom.value = fetched
+                        }
+                        if (fetched.hostUid != acc.uid && _activeRoomId.value == roomId) {
+                            liveKitController.connectToRoom(
+                                roomId = fetched.id,
+                                hostUid = fetched.hostUid,
+                                localUid = acc.uid,
+                                canPublish = false,
+                                cameraEnabled = false,
+                                micEnabled = false,
+                                useFrontCamera = true
+                            )
+                        }
+                    }
                 }
             }
             liveRepo.joinViewer(roomId, acc)
@@ -1883,29 +1933,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Only the room host can control YouTube playback.", isError = true)
             return
         }
-        viewModelScope.launch {
-            val nowMs = System.currentTimeMillis()
-            val state = LiveRoomYouTubeState(
-                videoId = video.videoId,
-                title = video.title,
-                channelTitle = video.channelTitle,
-                thumbnailUrl = video.thumbnailUrl,
-                startedByUid = acc.uid,
-                isPlaying = true,
-                startedAtMs = nowMs,
-                positionMs = 0L,
-                updatedAtMs = nowMs
-            )
-            if (isGuestAccount(acc)) {
-                _guestRooms.update { rooms ->
-                    rooms.map { if (it.id == roomId) it.copy(youtubeVideo = state) else it }
-                }
-                showBanner("Watch Together: ${video.title}", isError = false)
-                return@launch
+        val nowMs = System.currentTimeMillis()
+        val state = LiveRoomYouTubeState(
+            videoId = video.videoId,
+            title = video.title,
+            channelTitle = video.channelTitle,
+            thumbnailUrl = video.thumbnailUrl,
+            startedByUid = acc.uid,
+            isPlaying = true,
+            startedAtMs = nowMs,
+            positionMs = 0L,
+            updatedAtMs = nowMs
+        )
+        if (isGuestAccount(acc)) {
+            _guestRooms.update { rooms ->
+                rooms.map { if (it.id == roomId) it.copy(youtubeVideo = state) else it }
             }
+            showBanner("Watch Together: ${video.title}", isError = false)
+            return
+        }
+        _optimisticYouTubeByRoom.update {
+            it + (roomId to OptimisticYouTubeEntry(nowMs + 5_000L, state))
+        }
+        viewModelScope.launch {
             liveRepo.updateRoomYouTubeVideo(roomId, state)
-                .onSuccess { showBanner("Watch Together: ${video.title}", isError = false) }
-                .onFailure { showBanner(it.message ?: "Unable to start YouTube playback.", isError = true) }
+                .onFailure {
+                    _optimisticYouTubeByRoom.update { map -> map - roomId }
+                    showBanner(it.message ?: "Unable to start YouTube playback.", isError = true)
+                }
         }
     }
 
@@ -1934,6 +1989,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val optimisticState = currentYt.copy(
+            isPlaying = isPlaying,
+            positionMs = clampedPos,
+            updatedAtMs = nowMs
+        )
+        _optimisticYouTubeByRoom.update {
+            it + (roomId to OptimisticYouTubeEntry(nowMs + 4_000L, optimisticState))
+        }
         viewModelScope.launch {
             liveRepo.updateRoomYouTubePlayback(
                 roomId = roomId,
@@ -1952,15 +2015,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Only the room host can close YouTube.", isError = true)
             return
         }
-        viewModelScope.launch {
-            if (isGuestAccount(acc)) {
-                _guestRooms.update { rooms ->
-                    rooms.map { if (it.id == roomId) it.copy(youtubeVideo = null) else it }
-                }
-                return@launch
+        if (isGuestAccount(acc)) {
+            _guestRooms.update { rooms ->
+                rooms.map { if (it.id == roomId) it.copy(youtubeVideo = null) else it }
             }
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        _optimisticYouTubeByRoom.update {
+            it + (roomId to OptimisticYouTubeEntry(nowMs + 5_000L, null))
+        }
+        viewModelScope.launch {
             liveRepo.updateRoomYouTubeVideo(roomId, null)
-                .onFailure { showBanner(it.message ?: "Unable to stop YouTube playback.", isError = true) }
+                .onFailure {
+                    _optimisticYouTubeByRoom.update { map -> map - roomId }
+                    showBanner(it.message ?: "Unable to stop YouTube playback.", isError = true)
+                }
         }
     }
 

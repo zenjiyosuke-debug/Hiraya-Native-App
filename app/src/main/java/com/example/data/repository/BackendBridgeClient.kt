@@ -42,14 +42,17 @@ class BackendBridgeClient(private val auth: FirebaseAuth) {
 
     suspend fun warmUpDns() {
         val targetBase = baseUrl
-        if (targetBase.isBlank()) return
         withContext(Dispatchers.IO) {
             runCatching {
-                val host = URI(targetBase).host
-                if (!host.isNullOrBlank()) {
-                    InetAddress.getAllByName(host)
+                if (targetBase.isNotBlank()) {
+                    val host = URI(targetBase).host
+                    if (!host.isNullOrBlank()) {
+                        InetAddress.getAllByName(host)
+                    }
                 }
                 InetAddress.getAllByName("firestore.googleapis.com")
+                InetAddress.getAllByName("www.youtube.com")
+                InetAddress.getAllByName("i.ytimg.com")
             }
         }
     }

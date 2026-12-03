@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.RendererCommon
 
 enum class LiveKitStatus {
     IDLE,
@@ -84,6 +85,10 @@ class LiveKitRoomController(
 
     private val _remoteMutedAudioUids = MutableStateFlow<Set<String>>(emptySet())
     val remoteMutedAudioUids: StateFlow<Set<String>> = _remoteMutedAudioUids.asStateFlow()
+
+    fun prewarm() {
+        runCatching { sharedEglBase }
+    }
 
     suspend fun connectToRoom(
         roomId: String,
@@ -202,27 +207,26 @@ class LiveKitRoomController(
             }
 
             val deviceTier = DevicePerformance.tier(appContext)
-            val tierMaxFps = when (deviceTier) {
-                DeviceTier.LOW -> 30
-                DeviceTier.MID -> 30
-                DeviceTier.HIGH -> 60
-            }
+            val tierMaxFps = 30
             val targetFps = if (canPublish && cameraEnabled) {
                 resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = tierMaxFps)
             } else {
                 tierMaxFps
             }
-            val captureWidth = if (deviceTier == DeviceTier.LOW) 540 else 720
-            val captureHeight = if (deviceTier == DeviceTier.LOW) 960 else 1280
+            val captureWidth = if (deviceTier == DeviceTier.HIGH) 720 else 540
+            val captureHeight = if (deviceTier == DeviceTier.HIGH) 1280 else 960
             val targetBitrate = when (deviceTier) {
-                DeviceTier.LOW -> 1_100_000
-                DeviceTier.MID -> 1_800_000
-                DeviceTier.HIGH -> if (targetFps >= 60) 2_400_000 else 1_800_000
+                DeviceTier.LOW -> 850_000
+                DeviceTier.MID -> 1_100_000
+                DeviceTier.HIGH -> 1_450_000
             }
 
+            // Disable adaptiveStream & dynacast so joining viewers immediately receive every active camera track
+            // without layout-size negotiation pauses or simulcast layer wake-up delays, and disable simulcast
+            // so the mobile hardware encoder runs one crisp 30fps stream cleanly without lag.
             val roomOptions = RoomOptions(
-                adaptiveStream = true,
-                dynacast = true,
+                adaptiveStream = false,
+                dynacast = false,
                 videoTrackCaptureDefaults = LocalVideoTrackOptions(
                     position = if (useFrontCamera) CameraPosition.FRONT else CameraPosition.BACK,
                     captureParams = VideoCaptureParameter(
@@ -236,7 +240,7 @@ class LiveKitRoomController(
                         maxBitrate = targetBitrate,
                         maxFps = targetFps
                     ),
-                    simulcast = deviceTier != DeviceTier.LOW
+                    simulcast = false
                 )
             )
             val overrides = LiveKitOverrides(
@@ -508,14 +512,20 @@ class LiveKitRoomController(
         runCatching { localTrack?.switchCamera() }
     }
 
-    fun initRenderer(renderer: TextureViewRenderer): Boolean {
+    fun initRenderer(
+        renderer: TextureViewRenderer,
+        rendererEvents: RendererCommon.RendererEvents? = null
+    ): Boolean {
         val lkRoom = room
         return runCatching {
-            if (lkRoom != null) {
+            if (rendererEvents != null) {
+                renderer.init(sharedEglBase.eglBaseContext, rendererEvents)
+            } else if (lkRoom != null) {
                 lkRoom.initVideoRenderer(renderer)
             } else {
                 renderer.init(sharedEglBase.eglBaseContext, null)
             }
+            runCatching { renderer.disableFpsReduction() }
             true
         }.getOrElse { false }
     }

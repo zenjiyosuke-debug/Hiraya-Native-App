@@ -3,6 +3,7 @@ package com.example.data.repository
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.core.text.HtmlCompat
 import com.example.core.FirestoreErrorHandler
 import com.example.core.FirestoreRestClient
 import com.example.core.FirestoreRestWrite
@@ -1506,6 +1507,13 @@ class DiscoveryLiveRepository(
         }
     }
 
+    private fun decodeHtmlText(raw: String): String {
+        if (raw.isBlank() || (!raw.contains('&') && !raw.contains('<'))) return raw
+        return runCatching {
+            HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_LEGACY).toString().trim()
+        }.getOrDefault(raw)
+    }
+
     private fun parseYouTubeSearchArray(arr: org.json.JSONArray): List<YouTubeSearchResult> {
         return buildList {
             for (i in 0 until arr.length()) {
@@ -1515,10 +1523,12 @@ class DiscoveryLiveRepository(
                 val videoId = idObj?.optString("videoId")?.ifBlank { null }
                     ?: obj.optString("videoId").ifBlank { obj.optString("id") }
                 if (!videoId.matches(Regex("^[a-zA-Z0-9_\\-]{11}$"))) continue
-                val title = snippet?.optString("title")?.ifBlank { null }
+                val rawTitle = snippet?.optString("title")?.ifBlank { null }
                     ?: obj.optString("title").ifBlank { "YouTube Video" }
-                val channel = snippet?.optString("channelTitle")?.ifBlank { null }
+                val rawChannel = snippet?.optString("channelTitle")?.ifBlank { null }
                     ?: obj.optString("channelTitle").orEmpty()
+                val title = decodeHtmlText(rawTitle).ifBlank { "YouTube Video" }
+                val channel = decodeHtmlText(rawChannel)
                 val thumb = snippet?.optJSONObject("thumbnails")?.optJSONObject("medium")?.optString("url")
                     ?.ifBlank { snippet.optJSONObject("thumbnails")?.optJSONObject("default")?.optString("url") }
                     ?: obj.optString("thumbnailUrl").ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }

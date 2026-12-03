@@ -1022,7 +1022,9 @@ private fun AuthenticatedAppShell(
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
                         youtubeError = youtubeError,
-                        onInitLiveKitRenderer = viewModel.liveKitController::initRenderer,
+                        onInitLiveKitRenderer = { renderer, events ->
+                            viewModel.liveKitController.initRenderer(renderer, events)
+                        },
                         onConnectLiveKit = viewModel::connectLiveKitForRoom,
                         onSyncLiveKitControls = viewModel::syncLiveKitControls,
                         onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,

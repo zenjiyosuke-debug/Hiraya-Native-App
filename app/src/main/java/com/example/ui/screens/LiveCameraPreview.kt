@@ -555,13 +555,12 @@ val LIVE_STAGE_STICKERS = listOf(
 fun resolvePreferredHighFpsRange(
     context: Context,
     useFrontCamera: Boolean,
-    targetMaxFps: Int = 60
+    targetMaxFps: Int = 30
 ): Range<Int>? = runCatching {
     val tierCap = when (DevicePerformance.tier(context)) {
-        DeviceTier.LOW, DeviceTier.MID -> 30
-        DeviceTier.HIGH -> 60
+        DeviceTier.LOW, DeviceTier.MID, DeviceTier.HIGH -> 30
     }
-    val effectiveMaxFps = targetMaxFps.coerceAtMost(tierCap)
+    val effectiveMaxFps = targetMaxFps.coerceIn(15, tierCap)
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
     val targetFacing = if (useFrontCamera) {
         CameraCharacteristics.LENS_FACING_FRONT
@@ -572,7 +571,12 @@ fun resolvePreferredHighFpsRange(
         val chars = manager.getCameraCharacteristics(id)
         if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
         val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
-        val withinTarget = ranges.filter { it.upper in 30..effectiveMaxFps }
+        // Prefer steady fixed 30fps [30,30] or tight high-floor [24,30] over wide [15,30]/[7,30] that drag exposure down
+        val exactThirty = ranges
+            .filter { it.upper == effectiveMaxFps }
+            .maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { it.upper })
+        if (exactThirty != null) return exactThirty
+        val withinTarget = ranges.filter { it.upper in 24..effectiveMaxFps }
         val best = withinTarget
             .maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
             ?: ranges.maxWithOrNull(
@@ -586,15 +590,14 @@ fun resolvePreferredHighFpsRange(
 fun resolveOptimalCameraMaxFps(
     context: Context,
     useFrontCamera: Boolean,
-    targetMaxFps: Int = 60
+    targetMaxFps: Int = 30
 ): Int {
     val tierCap = when (DevicePerformance.tier(context)) {
-        DeviceTier.LOW, DeviceTier.MID -> 30
-        DeviceTier.HIGH -> 60
+        DeviceTier.LOW, DeviceTier.MID, DeviceTier.HIGH -> 30
     }
-    val effectiveMaxFps = targetMaxFps.coerceAtMost(tierCap)
+    val effectiveMaxFps = targetMaxFps.coerceIn(15, tierCap)
     val rangeMax = resolvePreferredHighFpsRange(context, useFrontCamera, effectiveMaxFps)?.upper
-    return (rangeMax ?: 30).coerceIn(30, effectiveMaxFps)
+    return (rangeMax ?: 30).coerceIn(24, effectiveMaxFps)
 }
 
 @OptIn(ExperimentalCamera2Interop::class)

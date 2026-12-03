@@ -25,10 +25,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -254,6 +259,51 @@ private suspend fun playSeatJoinNotificationSound(context: Context) {
     }
 }
 
+private object HirayaYouTubeWarmer {
+    private val warmed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun prewarm(appContext: Context) {
+        if (!warmed.compareAndSet(false, true)) return
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        handler.post {
+            runCatching {
+                val origin = "https://${appContext.packageName}"
+                val wv = WebView(appContext).apply {
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    layoutParams = ViewGroup.LayoutParams(1, 1)
+                }
+                var destroyed = false
+                val cleanup = Runnable {
+                    if (!destroyed) {
+                        destroyed = true
+                        runCatching {
+                            wv.stopLoading()
+                            wv.loadUrl("about:blank")
+                            wv.destroy()
+                        }
+                    }
+                }
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        handler.postDelayed(cleanup, 1_500L)
+                    }
+                }
+                wv.loadDataWithBaseURL(
+                    origin,
+                    "<!DOCTYPE html><html><head><script src=\"https://www.youtube.com/iframe_api\"></script></head><body></body></html>",
+                    "text/html",
+                    "utf-8",
+                    null
+                )
+                handler.postDelayed(cleanup, 4_500L)
+            }
+        }
+    }
+}
+
 @Composable
 fun LiveStageScreen(
     room: LiveRoom,
@@ -274,7 +324,7 @@ fun LiveStageScreen(
     youtubeResults: List<YouTubeSearchResult>,
     isSearchingYoutube: Boolean,
     youtubeError: String? = null,
-    onInitLiveKitRenderer: (TextureViewRenderer) -> Boolean,
+    onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
     onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onSyncLiveKitControls: (Boolean, Boolean, Boolean) -> Unit,
     onSwitchLiveKitCamera: () -> Unit,
@@ -830,10 +880,12 @@ fun LiveStageScreen(
         }
     }
 
+    LaunchedEffect(room.id) {
+        delay(450L)
+        HirayaYouTubeWarmer.prewarm(context.applicationContext)
+    }
+
     LaunchedEffect(room.id, isHost, canPublishLive) {
-        if (isHost && !room.typeEnum.isVoiceOnly) {
-            delay(90L)
-        }
         onConnectLiveKit(
             room,
             canPublishLive,
@@ -1222,6 +1274,28 @@ fun LiveStageScreen(
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
                         onInitRenderer = onInitLiveKitRenderer,
+                        placeholder = {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                HirayaImage(
+                                    urlOrKey = stageBgKey,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.24f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    HirayaAvatar(
+                                        imageUrl = room.hostAvatar,
+                                        displayName = room.hostName,
+                                        size = 86.dp,
+                                        showRing = true
+                                    )
+                                }
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -2452,20 +2526,42 @@ internal fun LiveKitVideoRendererView(
     filterId: String = "none",
     beautyAdjust: BeautyAdjustState = BeautyAdjustState(),
     fillLightMode: String = "off",
-    onInitRenderer: (TextureViewRenderer) -> Boolean,
+    onInitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    placeholder: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var rendererRef by remember { mutableStateOf<TextureViewRenderer?>(null) }
     var rendererInitialized by remember { mutableStateOf(false) }
     var isAttachedToWindow by remember { mutableStateOf(false) }
+    var firstFrameRendered by remember(track) { mutableStateOf(false) }
+    val onFirstFrameCallback = androidx.compose.runtime.rememberUpdatedState {
+        mainHandler.post { firstFrameRendered = true }
+    }
+    val rendererEvents = remember {
+        object : RendererCommon.RendererEvents {
+            override fun onFirstFrameRendered() {
+                onFirstFrameCallback.value.invoke()
+            }
+
+            override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {}
+        }
+    }
     val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
+
+    LaunchedEffect(track, rendererInitialized) {
+        if (rendererInitialized && !firstFrameRendered) {
+            delay(500L)
+            firstFrameRendered = true
+        }
+    }
 
     DisposableEffect(track, rendererRef, isAttachedToWindow) {
         val renderer = rendererRef
         var attachedTrack: VideoTrack? = null
         if (renderer != null && isAttachedToWindow) {
             if (!rendererInitialized) {
-                rendererInitialized = onInitRenderer(renderer)
+                rendererInitialized = onInitRenderer(renderer, rendererEvents)
             }
             runCatching { renderer.setMirror(mirror) }
             runCatching { renderer.setEnableHardwareScaler(true) }
@@ -2508,7 +2604,7 @@ internal fun LiveKitVideoRendererView(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    rendererInitialized = onInitRenderer(this)
+                    rendererInitialized = onInitRenderer(this, rendererEvents)
                     runCatching { setMirror(mirror) }
                     runCatching { setEnableHardwareScaler(true) }
                     runCatching { setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
@@ -2564,12 +2660,26 @@ internal fun LiveKitVideoRendererView(
                 modifier = Modifier.fillMaxSize()
             )
         }
+        AnimatedVisibility(
+            visible = placeholder != null && !firstFrameRendered,
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            placeholder?.invoke()
+        }
     }
 }
 
 private class HirayaYouTubeBridge(
+    private val onReady: () -> Unit,
     private val onProgress: (posSec: Float, durationSec: Float, playerState: Int, playing: Boolean, muted: Boolean, volume: Int) -> Unit
 ) {
+    @JavascriptInterface
+    fun onPlayerReady() {
+        onReady()
+    }
+
     @JavascriptInterface
     fun postState(posSec: Float, durationSec: Float, playerState: Int, playing: Boolean, muted: Boolean, volume: Int) {
         onProgress(posSec, durationSec, playerState, playing, muted, volume)
@@ -2583,55 +2693,77 @@ private fun formatYouTubeTime(totalSeconds: Float): String {
     return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
 }
 
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
-private fun YouTubeWatchTogetherCard(
-    yt: LiveRoomYouTubeState,
-    canManage: Boolean,
-    onOpenPlaylist: () -> Unit,
-    onSyncPlayback: (Boolean, Long) -> Unit = { _, _ -> },
-    onStop: () -> Unit
-) {
-    val safeVideoId = remember(yt.videoId) {
-        yt.videoId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(11)
+private fun YouTubeAudioEqualizerBars(modifier: Modifier = Modifier) {
+    val transition = rememberInfiniteTransition(label = "yt_cover_eq")
+    val bar1 by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq1"
+    )
+    val bar2 by transition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq2"
+    )
+    val bar3 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 490, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq3"
+    )
+    val bar4 by transition.animateFloat(
+        initialValue = 0.80f,
+        targetValue = 0.25f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 390, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq4"
+    )
+    Surface(
+        color = Color.Black.copy(alpha = 0.48f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            listOf(bar1, bar2, bar3, bar4).forEach { level ->
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height((13f * level).coerceAtLeast(3.5f).dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF24F0E9))
+                )
+            }
+        }
     }
-    if (safeVideoId.isBlank()) return
+}
 
-    val context = LocalContext.current
-    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
-    val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var showHud by remember(safeVideoId) { mutableStateOf(!canManage) }
-    var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
-    var isPlaying by remember(safeVideoId) { mutableStateOf(yt.isPlaying) }
-    var playerState by remember(safeVideoId) { mutableIntStateOf(-1) }
-    var hasStartedVideoFrame by remember(safeVideoId) { mutableStateOf(false) }
-    var isSeekStabilizing by remember(safeVideoId) { mutableStateOf(false) }
-    var seekStabilizeNonce by remember(safeVideoId) { mutableIntStateOf(0) }
-    var isMuted by remember(safeVideoId) { mutableStateOf(false) }
-    var volumeLevel by remember(safeVideoId) { mutableIntStateOf(80) }
-    var isLooping by remember(safeVideoId) { mutableStateOf(true) }
-    var currentPosSec by remember(safeVideoId) {
-        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
-        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
-            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
-        } else 0f
-        mutableFloatStateOf(base + elapsed)
-    }
-    var durationSec by remember { mutableFloatStateOf(0f) }
-    var dragSeekFraction by remember { mutableStateOf<Float?>(null) }
-
-    val initialStartSec = remember(safeVideoId) {
-        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
-        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
-            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
-        } else 0f
-        (base + elapsed).toInt().coerceAtLeast(0)
-    }
-    val initialShouldAutoplay = remember(safeVideoId) { if (yt.isPlaying) 1 else 0 }
-
-    val embedHtml = remember(safeVideoId, appOrigin) {
-        """
+private fun buildYouTubeEmbedHtml(
+    videoId: String,
+    startSec: Int,
+    shouldPlay: Boolean,
+    appOrigin: String
+): String {
+    val autoplayFlag = if (shouldPlay) 1 else 0
+    return """
         <!DOCTYPE html>
         <html>
           <head>
@@ -2658,7 +2790,7 @@ private fun YouTubeWatchTogetherCard(
           <body>
             <iframe
               id="yt-player"
-              src="https://www.youtube.com/embed/$safeVideoId?enablejsapi=1&autoplay=$initialShouldAutoplay&start=$initialStartSec&controls=0&modestbranding=1&rel=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1&origin=$appOrigin"
+              src="https://www.youtube.com/embed/$videoId?enablejsapi=1&autoplay=$autoplayFlag&start=$startSec&controls=0&modestbranding=1&rel=0&iv_load_policy=3&cc_load_policy=0&hl=en&fs=0&disablekb=1&playsinline=1&origin=$appOrigin"
               referrerpolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media; picture-in-picture"
               frameborder="0">
@@ -2667,8 +2799,8 @@ private fun YouTubeWatchTogetherCard(
             <script>
               var ytPlayer = null;
               window.hirayaLoop = true;
-              window.hirayaDesiredPlay = ${yt.isPlaying};
-              window.hirayaInitialStart = $initialStartSec;
+              window.hirayaDesiredPlay = $shouldPlay;
+              window.hirayaInitialStart = $startSec;
               function pushSnapshot() {
                 if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
                 try {
@@ -2695,6 +2827,9 @@ private fun YouTubeWatchTogetherCard(
                         if (window.hirayaDesiredPlay) e.target.playVideo();
                         else e.target.pauseVideo();
                       } catch (err) {}
+                      if (window.AndroidYtBridge && window.AndroidYtBridge.onPlayerReady) {
+                        window.AndroidYtBridge.onPlayerReady();
+                      }
                       pushSnapshot();
                     },
                     onStateChange: function(e) {
@@ -2710,6 +2845,22 @@ private fun YouTubeWatchTogetherCard(
                 });
               }
               setInterval(pushSnapshot, 350);
+              window.hirayaLoadVideo = function(videoId, startSec, shouldPlay) {
+                window.hirayaDesiredPlay = !!shouldPlay;
+                window.hirayaInitialStart = Math.max(0, startSec || 0);
+                if (!ytPlayer || typeof ytPlayer.loadVideoById !== 'function') return false;
+                try {
+                  if (shouldPlay) {
+                    ytPlayer.loadVideoById({ videoId: videoId, startSeconds: window.hirayaInitialStart });
+                  } else {
+                    ytPlayer.cueVideoById({ videoId: videoId, startSeconds: window.hirayaInitialStart });
+                  }
+                  setTimeout(pushSnapshot, 80);
+                  return true;
+                } catch (err) {
+                  return false;
+                }
+              };
               window.hirayaTogglePlay = function() {
                 if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
                 var st = ytPlayer.getPlayerState();
@@ -2769,13 +2920,74 @@ private fun YouTubeWatchTogetherCard(
             </script>
           </body>
         </html>
-        """.trimIndent()
+    """.trimIndent()
+}
+
+@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+@Composable
+private fun YouTubeWatchTogetherCard(
+    yt: LiveRoomYouTubeState,
+    canManage: Boolean,
+    onOpenPlaylist: () -> Unit,
+    onSyncPlayback: (Boolean, Long) -> Unit = { _, _ -> },
+    onStop: () -> Unit
+) {
+    val safeVideoId = remember(yt.videoId) {
+        yt.videoId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(11)
+    }
+    if (safeVideoId.isBlank()) return
+
+    val context = LocalContext.current
+    val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isPlayerBridgeReady by remember { mutableStateOf(false) }
+    var showHud by remember(safeVideoId) { mutableStateOf(!canManage) }
+    var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
+    var isPlaying by remember(safeVideoId) { mutableStateOf(yt.isPlaying) }
+    var isUserPausedOverlay by remember(safeVideoId) { mutableStateOf(!yt.isPlaying) }
+    var playerState by remember(safeVideoId) { mutableIntStateOf(-1) }
+    var chromeCleared by remember(safeVideoId) { mutableStateOf(false) }
+    var hasClearedOnce by remember(safeVideoId) { mutableStateOf(false) }
+    var isSeekStabilizing by remember(safeVideoId) { mutableStateOf(false) }
+    var seekStabilizeNonce by remember(safeVideoId) { mutableIntStateOf(0) }
+    var isMuted by remember(safeVideoId) { mutableStateOf(false) }
+    var volumeLevel by remember(safeVideoId) { mutableIntStateOf(80) }
+    var isLooping by remember(safeVideoId) { mutableStateOf(true) }
+    var currentPosSec by remember(safeVideoId) {
+        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
+        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
+            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
+        } else 0f
+        mutableFloatStateOf(base + elapsed)
+    }
+    var durationSec by remember(safeVideoId) { mutableFloatStateOf(0f) }
+    var dragSeekFraction by remember { mutableStateOf<Float?>(null) }
+
+    val initialStartSec = remember(safeVideoId) {
+        val base = (yt.positionMs / 1000f).coerceAtLeast(0f)
+        val elapsed = if (yt.isPlaying && yt.updatedAtMs > 0L) {
+            ((System.currentTimeMillis() - yt.updatedAtMs).coerceIn(0L, 86_400_000L) / 1000f)
+        } else 0f
+        (base + elapsed).toInt().coerceAtLeast(0)
     }
 
     LaunchedEffect(seekStabilizeNonce) {
         if (seekStabilizeNonce > 0) {
-            delay(500L)
+            delay(650L)
             isSeekStabilizing = false
+        }
+    }
+
+    // Zero-chrome reveal timer: keep clean thumbnail + equalizer over YT player until YT's initial ~3.5s title/logo overlay fades away
+    LaunchedEffect(safeVideoId, playerState, isSeekStabilizing, isUserPausedOverlay, isPlaying) {
+        if (playerState != 1 || isSeekStabilizing || isUserPausedOverlay || !isPlaying) {
+            chromeCleared = false
+        } else {
+            val waitMs = if (!hasClearedOnce) 3_550L else 2_700L
+            delay(waitMs)
+            hasClearedOnce = true
+            chromeCleared = true
         }
     }
 
@@ -2806,34 +3018,59 @@ private fun YouTubeWatchTogetherCard(
         } else 0f
         val targetSec = (baseSec + elapsedSec).coerceAtLeast(0f)
         isPlaying = yt.isPlaying
+        if (!yt.isPlaying) {
+            isUserPausedOverlay = true
+            chromeCleared = false
+        } else {
+            isUserPausedOverlay = false
+        }
+        if (abs(currentPosSec - targetSec) > 1.8f) {
+            isSeekStabilizing = true
+            chromeCleared = false
+            seekStabilizeNonce += 1
+        }
         webViewRef?.evaluateJavascript(
             "window.hirayaSyncState && window.hirayaSyncState(${yt.isPlaying}, $targetSec);",
             null
         )
     }
 
-    val bridge = remember(safeVideoId) {
-        HirayaYouTubeBridge { pos, dur, st, playing, muted, vol ->
-            mainHandler.post {
-                playerState = st
-                if (st == 1 && pos > 0.12f) {
-                    hasStartedVideoFrame = true
-                }
-                if (dragSeekFraction == null) {
-                    currentPosSec = pos.coerceAtLeast(0f)
-                }
-                if (dur > 0f) {
-                    durationSec = dur
-                }
-                if (canManage) {
-                    isPlaying = playing
-                }
-                isMuted = muted
-                if (!muted && vol in 0..100) {
-                    volumeLevel = vol
+    val latestOnReady = androidx.compose.runtime.rememberUpdatedState {
+        mainHandler.post { isPlayerBridgeReady = true }
+    }
+    val latestOnProgress = androidx.compose.runtime.rememberUpdatedState {
+            pos: Float, dur: Float, st: Int, playing: Boolean, muted: Boolean, vol: Int ->
+        mainHandler.post {
+            playerState = st
+            if (st != 1) {
+                chromeCleared = false
+            }
+            if (dragSeekFraction == null) {
+                currentPosSec = pos.coerceAtLeast(0f)
+            }
+            if (dur > 0f) {
+                durationSec = dur
+            }
+            if (canManage) {
+                isPlaying = playing
+                if (!playing && st == 2) {
+                    isUserPausedOverlay = true
                 }
             }
+            isMuted = muted
+            if (!muted && vol in 0..100) {
+                volumeLevel = vol
+            }
         }
+    }
+
+    val bridge = remember {
+        HirayaYouTubeBridge(
+            onReady = { latestOnReady.value.invoke() },
+            onProgress = { pos, dur, st, playing, muted, vol ->
+                latestOnProgress.value.invoke(pos, dur, st, playing, muted, vol)
+            }
+        )
     }
 
     fun runJs(script: String) {
@@ -2841,7 +3078,7 @@ private fun YouTubeWatchTogetherCard(
         webViewRef?.evaluateJavascript(script, null)
     }
 
-    val showCleanCover = !hasStartedVideoFrame || playerState != 1 || isSeekStabilizing
+    val showCleanCover = !chromeCleared || playerState != 1 || isSeekStabilizing || isUserPausedOverlay
     val coverImageUrl = remember(safeVideoId, yt.thumbnailUrl) {
         yt.thumbnailUrl.ifBlank { "https://img.youtube.com/vi/$safeVideoId/hqdefault.jpg" }
     }
@@ -2863,6 +3100,7 @@ private fun YouTubeWatchTogetherCard(
                     setBackgroundColor(android.graphics.Color.BLACK)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
                     settings.mediaPlaybackRequiresUserGesture = false
                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     addJavascriptInterface(bridge, "AndroidYtBridge")
@@ -2876,7 +3114,13 @@ private fun YouTubeWatchTogetherCard(
                             return !(url.startsWith(appOrigin) || url.startsWith("https://www.youtube.com/embed/"))
                         }
                     }
-                    loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
+                    loadDataWithBaseURL(
+                        appOrigin,
+                        buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
+                        "text/html",
+                        "utf-8",
+                        null
+                    )
                     tag = safeVideoId
                     webViewRef = this
                 }
@@ -2885,11 +3129,25 @@ private fun YouTubeWatchTogetherCard(
                 webViewRef = webView
                 if (webView.tag != safeVideoId) {
                     webView.tag = safeVideoId
-                    webView.loadDataWithBaseURL(appOrigin, embedHtml, "text/html", "utf-8", null)
+                    if (isPlayerBridgeReady) {
+                        webView.evaluateJavascript(
+                            "window.hirayaLoadVideo && window.hirayaLoadVideo('$safeVideoId', $initialStartSec, ${yt.isPlaying});",
+                            null
+                        )
+                    } else {
+                        webView.loadDataWithBaseURL(
+                            appOrigin,
+                            buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
+                            "text/html",
+                            "utf-8",
+                            null
+                        )
+                    }
                 }
             },
             onRelease = { webView ->
                 webViewRef = null
+                isPlayerBridgeReady = false
                 runCatching {
                     webView.removeJavascriptInterface("AndroidYtBridge")
                     webView.stopLoading()
@@ -2900,11 +3158,11 @@ private fun YouTubeWatchTogetherCard(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Zero-chrome mask: completely hides YouTube's built-in pause screen, spinner, logos, Share, CC, Gear & title
+        // Zero-chrome mask: appears instantaneously (0ms) over pause/seek/intro so YouTube logo, title, avatar & More Videos never show
         AnimatedVisibility(
             visible = showCleanCover,
-            enter = fadeIn(tween(120)),
-            exit = fadeOut(tween(180)),
+            enter = EnterTransition.None,
+            exit = fadeOut(tween(240)),
             modifier = Modifier.fillMaxSize()
         ) {
             Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
@@ -2919,13 +3177,19 @@ private fun YouTubeWatchTogetherCard(
                         .fillMaxSize()
                         .background(Color.Black.copy(alpha = 0.28f))
                 )
-                if ((playerState == -1 || playerState == 3 || isSeekStabilizing) && yt.isPlaying) {
+                if ((playerState != 1 || isSeekStabilizing) && isPlaying) {
                     CircularProgressIndicator(
                         color = Color.White,
                         strokeWidth = 2.dp,
                         modifier = Modifier
                             .align(Alignment.Center)
                             .size(26.dp)
+                    )
+                } else if (playerState == 1 && !chromeCleared && isPlaying) {
+                    YouTubeAudioEqualizerBars(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 10.dp, bottom = 10.dp)
                     )
                 }
             }
@@ -3026,6 +3290,7 @@ private fun YouTubeWatchTogetherCard(
                                 val targetSec = (currentPosSec - 10f).coerceAtLeast(0f)
                                 currentPosSec = targetSec
                                 isSeekStabilizing = true
+                                chromeCleared = false
                                 seekStabilizeNonce += 1
                                 runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
                                 onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
@@ -3048,6 +3313,12 @@ private fun YouTubeWatchTogetherCard(
                             onClick = {
                                 val nextPlaying = !isPlaying
                                 isPlaying = nextPlaying
+                                if (!nextPlaying) {
+                                    isUserPausedOverlay = true
+                                    chromeCleared = false
+                                } else {
+                                    isUserPausedOverlay = false
+                                }
                                 runJs("window.hirayaTogglePlay && window.hirayaTogglePlay();")
                                 onSyncPlayback(nextPlaying, (currentPosSec * 1000f).toLong().coerceAtLeast(0L))
                             },
@@ -3071,6 +3342,7 @@ private fun YouTubeWatchTogetherCard(
                                 val targetSec = (currentPosSec + 10f).coerceAtMost(maxSec)
                                 currentPosSec = targetSec
                                 isSeekStabilizing = true
+                                chromeCleared = false
                                 seekStabilizeNonce += 1
                                 runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
                                 onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
@@ -3187,6 +3459,7 @@ private fun YouTubeWatchTogetherCard(
                                         val targetSec = frac * durationSec
                                         currentPosSec = targetSec
                                         isSeekStabilizing = true
+                                        chromeCleared = false
                                         seekStabilizeNonce += 1
                                         runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
                                         onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
@@ -3211,6 +3484,7 @@ private fun YouTubeWatchTogetherCard(
                                                 val targetSec = frac * durationSec
                                                 currentPosSec = targetSec
                                                 isSeekStabilizing = true
+                                                chromeCleared = false
                                                 seekStabilizeNonce += 1
                                                 runJs("window.hirayaSeekTo && window.hirayaSeekTo($targetSec);")
                                                 onSyncPlayback(isPlaying, (targetSec * 1000f).toLong().coerceAtLeast(0L))
