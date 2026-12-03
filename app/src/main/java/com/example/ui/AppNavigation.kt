@@ -68,6 +68,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.core.LiveRoomStageCoordinator
 import com.example.core.PermissionUtils
 import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
@@ -798,7 +799,7 @@ private fun AuthenticatedAppShell(
                 var confirmedEnded by remember(args.roomId, retryNonce) { mutableStateOf(false) }
 
                 LaunchedEffect(args.roomId, retryNonce) {
-                    if (activeRoom?.id != args.roomId) {
+                    if (viewModel.activeRoomId.value != args.roomId) {
                         val entered = viewModel.enterRoom(args.roomId)
                         if (!entered) {
                             navController.popBackStack()
@@ -1007,10 +1008,20 @@ private fun AuthenticatedAppShell(
                     val isFollowingHost = remember(follows, account.uid, room.hostUid) {
                         follows.any { it.followerUid == account.uid && it.targetUid == room.hostUid }
                     }
+                    val scopedRoomSeats = remember(args.roomId, activeRoomSeats) {
+                        LiveRoomStageCoordinator.resolveRoomScopedSeats(
+                            roomId = args.roomId,
+                            activeSeats = activeRoomSeats,
+                            cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
+                        )
+                    }
+                    val onInitLiveKitRenderer = remember(viewModel) {
+                        viewModel.liveKitController::initRenderer
+                    }
                     LiveStageScreen(
                         room = room,
                         account = account,
-                        seats = activeRoomSeats,
+                        seats = scopedRoomSeats,
                         viewers = activeRoomViewers,
                         messages = activeRoomMessages,
                         seatRequests = activeRoomSeatRequests,
@@ -1029,9 +1040,7 @@ private fun AuthenticatedAppShell(
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
                         youtubeError = youtubeError,
-                        onInitLiveKitRenderer = { renderer, events ->
-                            viewModel.liveKitController.initRenderer(renderer, events)
-                        },
+                        onInitLiveKitRenderer = onInitLiveKitRenderer,
                         onConnectLiveKit = viewModel::connectLiveKitForRoom,
                         onSyncLiveKitControls = viewModel::syncLiveKitControls,
                         onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,

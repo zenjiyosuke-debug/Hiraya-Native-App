@@ -113,6 +113,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -431,7 +432,7 @@ fun LiveStageScreen(
     val isRoomAdmin = account.uid in room.adminIds
     val canManageSeats = isHost || isRoomAdmin
     val canManageYouTube = isHost
-    val mySeat = seats.firstOrNull { it.uid == account.uid }
+    val mySeat = remember(seats, account.uid) { seats.firstOrNull { it.uid == account.uid } }
     val canPublishLive = isHost || mySeat != null
     val firstOpenSeatIndex = remember(room.maxSeats, room.lockedSeats, seats) {
         (0 until room.maxSeats).firstOrNull { idx ->
@@ -445,12 +446,21 @@ fun LiveStageScreen(
     }
     var cameraEnabled by remember(room.id) {
         mutableStateOf(
-            if (isHost) (!room.typeEnum.isVoiceOnly && (initialHostMedia?.cameraEnabled ?: true))
-            else !room.typeEnum.isVoiceOnly
+            when {
+                isHost -> !room.typeEnum.isVoiceOnly && (initialHostMedia?.cameraEnabled ?: true)
+                mySeat != null -> !room.typeEnum.isVoiceOnly && mySeat.isCameraOn
+                else -> !room.typeEnum.isVoiceOnly
+            }
         )
     }
     var micEnabled by remember(room.id) {
-        mutableStateOf(if (isHost) (initialHostMedia?.micEnabled ?: true) else true)
+        mutableStateOf(
+            when {
+                isHost -> initialHostMedia?.micEnabled ?: true
+                mySeat != null -> mySeat.isMicOn
+                else -> true
+            }
+        )
     }
     var filterId by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.filterId ?: "none") else "none")
@@ -995,8 +1005,16 @@ fun LiveStageScreen(
             )
     }
 
-    val topSupporters = remember(room.id, giftTransactions, members, viewers) {
-        computeRoomSupporters(room.id, giftTransactions, members, viewers)
+    val roomGiftTransactions = remember(room.id, giftTransactions) {
+        giftTransactions.filter { it.roomId == room.id }
+    }
+    val seatReactionsSnapshot by remember(room.id) {
+        derivedStateOf {
+            if (visibleSeatReactionsByUid.isEmpty()) emptyMap() else visibleSeatReactionsByUid.toMap()
+        }
+    }
+    val topSupporters = remember(room.id, roomGiftTransactions, members, viewers) {
+        computeRoomSupporters(room.id, roomGiftTransactions, members, viewers)
     }
     val hostMember = remember(members, room.hostUid) {
         members.firstOrNull { it.uid == room.hostUid }
@@ -1418,7 +1436,7 @@ fun LiveStageScreen(
                         hostBigoId = room.hostBigoId.ifBlank { hostMember?.bigoId.orEmpty() },
                         viewers = viewers,
                         seatedGuestCount = seats.size,
-                        giftTransactions = giftTransactions,
+                        giftTransactions = roomGiftTransactions,
                         topSupporters = topSupporters,
                         dailyTask = dailyTask,
                         taskCycle = taskCycle,
@@ -1590,6 +1608,18 @@ fun LiveStageScreen(
                     }
                 }
 
+                val onGridJoinSeat = remember(room.id) {
+                    { _: LiveRoom, seatIdx: Int, _: Boolean -> openJoinModePromptOrRequest(seatIdx) }
+                }
+                val onGridTapOwnSeat = remember(room.id) {
+                    { _: LiveRoomSeat -> showOwnSeatControlSheet = true }
+                }
+                val onGridTapGuestForGift = remember(room.id) {
+                    { seat: LiveRoomSeat ->
+                        giftTargetUid = seat.uid
+                        showGiftSheet = true
+                    }
+                }
                 val activeYouTube = room.youtubeVideo?.takeIf { it.videoId.isNotBlank() }
                 if (activeYouTube != null) {
                     // Edge-to-edge YouTube Watch-Together + flush 4/6/9/12 seat grid directly below
@@ -1609,8 +1639,8 @@ fun LiveStageScreen(
                                 account = account,
                                 isHost = isHost,
                                 seats = seats,
-                                seatReactionsByUid = visibleSeatReactionsByUid,
-                                giftTransactions = giftTransactions,
+                                seatReactionsByUid = seatReactionsSnapshot,
+                                giftTransactions = roomGiftTransactions,
                                 liveKitStatus = liveKitStatus,
                                 liveKitTracks = liveKitTracks,
                                 activeSpeakerUids = effectiveActiveSpeakerUids,
@@ -1628,13 +1658,10 @@ fun LiveStageScreen(
                                 hostLevel = hostMember?.userLevel ?: account.userLevel,
                                 onInitLiveKitRenderer = onInitLiveKitRenderer,
                                 onToggleSeatLock = onToggleSeatLock,
-                                onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                                onJoinSeat = onGridJoinSeat,
                                 onLeaveSeat = onLeaveSeat,
-                                onTapOwnSeat = { showOwnSeatControlSheet = true },
-                                onTapGuestForGift = { seat ->
-                                    giftTargetUid = seat.uid
-                                    showGiftSheet = true
-                                },
+                                onTapOwnSeat = onGridTapOwnSeat,
+                                onTapGuestForGift = onGridTapGuestForGift,
                                 isYouTubeOpen = true
                             )
                         }
@@ -1661,8 +1688,8 @@ fun LiveStageScreen(
                                     account = account,
                                     isHost = isHost,
                                     seats = seats,
-                                    seatReactionsByUid = visibleSeatReactionsByUid,
-                                    giftTransactions = giftTransactions,
+                                    seatReactionsByUid = seatReactionsSnapshot,
+                                    giftTransactions = roomGiftTransactions,
                                     liveKitStatus = liveKitStatus,
                                     liveKitTracks = liveKitTracks,
                                     activeSpeakerUids = effectiveActiveSpeakerUids,
@@ -1680,13 +1707,10 @@ fun LiveStageScreen(
                                     hostLevel = hostMember?.userLevel ?: account.userLevel,
                                     onInitLiveKitRenderer = onInitLiveKitRenderer,
                                     onToggleSeatLock = onToggleSeatLock,
-                                    onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                                    onJoinSeat = onGridJoinSeat,
                                     onLeaveSeat = onLeaveSeat,
-                                    onTapOwnSeat = { showOwnSeatControlSheet = true },
-                                    onTapGuestForGift = { seat ->
-                                        giftTargetUid = seat.uid
-                                        showGiftSheet = true
-                                    }
+                                    onTapOwnSeat = onGridTapOwnSeat,
+                                    onTapGuestForGift = onGridTapGuestForGift
                                 )
                             }
                         }
@@ -1696,8 +1720,8 @@ fun LiveStageScreen(
                             account = account,
                             isHost = isHost,
                             seats = seats,
-                            seatReactionsByUid = visibleSeatReactionsByUid,
-                            giftTransactions = giftTransactions,
+                            seatReactionsByUid = seatReactionsSnapshot,
+                            giftTransactions = roomGiftTransactions,
                             liveKitStatus = liveKitStatus,
                             liveKitTracks = liveKitTracks,
                             activeSpeakerUids = effectiveActiveSpeakerUids,
@@ -1715,13 +1739,10 @@ fun LiveStageScreen(
                             hostLevel = hostMember?.userLevel ?: account.userLevel,
                             onInitLiveKitRenderer = onInitLiveKitRenderer,
                             onToggleSeatLock = onToggleSeatLock,
-                            onJoinSeat = { _, seatIdx, _ -> openJoinModePromptOrRequest(seatIdx) },
+                            onJoinSeat = onGridJoinSeat,
                             onLeaveSeat = onLeaveSeat,
-                            onTapOwnSeat = { showOwnSeatControlSheet = true },
-                            onTapGuestForGift = { seat ->
-                                giftTargetUid = seat.uid
-                                showGiftSheet = true
-                            }
+                            onTapOwnSeat = onGridTapOwnSeat,
+                            onTapGuestForGift = onGridTapGuestForGift
                         )
                     }
                 }
@@ -2554,6 +2575,11 @@ private fun LiveFloatingHeartsOverlay(
     }
 }
 
+private class AttachedTrackHolder(
+    var track: VideoTrack? = null,
+    var mirror: Boolean? = null
+)
+
 @Composable
 internal fun LiveKitVideoRendererView(
     track: VideoTrack,
@@ -2568,8 +2594,9 @@ internal fun LiveKitVideoRendererView(
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var rendererRef by remember { mutableStateOf<TextureViewRenderer?>(null) }
     var rendererInitialized by remember { mutableStateOf(false) }
-    var isAttachedToWindow by remember { mutableStateOf(false) }
-    var firstFrameRendered by remember(track) { mutableStateOf(false) }
+    // Keep rendered state across track swaps on the same participant renderer to prevent 500ms black/spinner flicker
+    var firstFrameRendered by remember { mutableStateOf(false) }
+    val attachedHolder = remember { AttachedTrackHolder() }
     val onFirstFrameCallback = androidx.compose.runtime.rememberUpdatedState {
         mainHandler.post { firstFrameRendered = true }
     }
@@ -2586,34 +2613,51 @@ internal fun LiveKitVideoRendererView(
 
     LaunchedEffect(track, rendererInitialized) {
         if (rendererInitialized && !firstFrameRendered) {
-            delay(500L)
+            delay(400L)
             firstFrameRendered = true
         }
     }
 
-    DisposableEffect(track, rendererRef, isAttachedToWindow) {
+    DisposableEffect(track, rendererRef, rendererInitialized) {
         val renderer = rendererRef
         var attachedTrack: VideoTrack? = null
-        if (renderer != null && isAttachedToWindow) {
-            if (!rendererInitialized) {
-                rendererInitialized = onInitRenderer(renderer, rendererEvents)
+        if (renderer != null && rendererInitialized) {
+            attachedHolder.track?.let { prev ->
+                if (prev !== track) {
+                    runCatching { prev.removeRenderer(renderer) }
+                    attachedHolder.track = null
+                }
             }
-            runCatching { renderer.setMirror(mirror) }
+            if (attachedHolder.mirror != mirror) {
+                runCatching { renderer.setMirror(mirror) }
+                attachedHolder.mirror = mirror
+            }
             runCatching { renderer.setEnableHardwareScaler(true) }
             runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
-            runCatching {
-                track.addRenderer(renderer)
+            if (attachedHolder.track !== track) {
+                runCatching {
+                    track.addRenderer(renderer)
+                    attachedTrack = track
+                    attachedHolder.track = track
+                }
+            } else {
                 attachedTrack = track
             }
-            renderer.post {
-                if (renderer.isAttachedToWindow && attachedTrack === track) {
-                    runCatching { renderer.requestLayout() }
+            if (renderer.isAttachedToWindow) {
+                renderer.post {
+                    if (renderer.isAttachedToWindow && attachedHolder.track === track) {
+                        runCatching { renderer.requestLayout() }
+                    }
                 }
             }
         }
         onDispose {
-            if (renderer != null && attachedTrack != null) {
-                runCatching { attachedTrack?.removeRenderer(renderer) }
+            val activeAttached = attachedTrack ?: attachedHolder.track
+            if (renderer != null && activeAttached != null) {
+                runCatching { activeAttached.removeRenderer(renderer) }
+                if (attachedHolder.track === activeAttached) {
+                    attachedHolder.track = null
+                }
             }
         }
     }
@@ -2641,16 +2685,15 @@ internal fun LiveKitVideoRendererView(
                     )
                     rendererInitialized = onInitRenderer(this, rendererEvents)
                     runCatching { setMirror(mirror) }
+                    attachedHolder.mirror = mirror
                     runCatching { setEnableHardwareScaler(true) }
                     runCatching { setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
                     addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                         override fun onViewAttachedToWindow(v: View) {
-                            isAttachedToWindow = true
+                            v.post { runCatching { v.requestLayout() } }
                         }
 
-                        override fun onViewDetachedFromWindow(v: View) {
-                            isAttachedToWindow = false
-                        }
+                        override fun onViewDetachedFromWindow(v: View) = Unit
                     })
                     rendererRef = this
                 }
@@ -2663,27 +2706,28 @@ internal fun LiveKitVideoRendererView(
                     clipToPadding = true
                     clipToOutline = true
                     addView(renderer)
-                    isAttachedToWindow = renderer.isAttachedToWindow
                 }
             },
             update = { container ->
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
-                if (renderer != null) {
-                    if (isAttachedToWindow != renderer.isAttachedToWindow) {
-                        isAttachedToWindow = renderer.isAttachedToWindow
-                    }
+                if (renderer != null && attachedHolder.mirror != mirror) {
                     runCatching { renderer.setMirror(mirror) }
+                    attachedHolder.mirror = mirror
                 }
             },
             onRelease = { container ->
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
                 if (renderer != null) {
-                    runCatching { track.removeRenderer(renderer) }
+                    attachedHolder.track?.let { activeAttached ->
+                        runCatching { activeAttached.removeRenderer(renderer) }
+                    }
                     runCatching { renderer.release() }
                 }
-                isAttachedToWindow = false
+                attachedHolder.track = null
+                attachedHolder.mirror = null
                 rendererRef = null
                 rendererInitialized = false
+                firstFrameRendered = false
             },
             modifier = androidViewModifier
         )

@@ -8,8 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.core.AppContainer
+import com.example.core.DevicePerformance
 import com.example.core.ImageUtils
 import com.example.core.LiveKitRoomController
+import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocationDetectionException
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
@@ -118,6 +120,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.NonCancellable
@@ -350,6 +353,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
+        observeSeatPrefetchWarmup()
+    }
+
+    private fun observeSeatPrefetchWarmup() {
+        viewModelScope.launch {
+            combine(readyAccountFlow, liveRooms) { acc, rooms -> acc to rooms }
+                .collect { (acc, rooms) ->
+                    if (acc == null || isGuestAccount(acc)) return@collect
+                    val roomIds = LiveRoomStageCoordinator.selectRoomsForSeatPrefetch(rooms, maxRooms = 6)
+                    if (roomIds.isNotEmpty()) {
+                        liveRepo.prefetchSeatsForRooms(roomIds)
+                    }
+                    if (!container.isLiveKitInitialized() &&
+                        rooms.any { it.isActive } &&
+                        !DevicePerformance.isLowEndDevice(getApplication())
+                    ) {
+                        launch(Dispatchers.Default) {
+                            liveKitController.prewarm()
+                        }
+                    }
+                }
+        }
     }
 
     private fun observeReadyAccountBootstrap() {
@@ -880,12 +905,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    fun getCachedSeatsForRoom(roomId: String): List<LiveRoomSeat>? {
+        val acc = currentAccount.value
+        return if (isGuestAccount(acc)) {
+            _guestSeatsByRoom.value[roomId]
+        } else {
+            liveRepo.getCachedSeats(roomId)
+        }
+    }
+
     val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
         .flatMapLatest { (acc, id) ->
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestSeatsByRoom.map { it[id].orEmpty() }
-                else -> liveRepo.observeSeats(id)
+                else -> {
+                    val cached = liveRepo.getCachedSeats(id).orEmpty()
+                    liveRepo.observeSeats(id).onStart { emit(cached) }
+                }
             }
         }
         .distinctUntilChanged()
@@ -1585,8 +1622,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _milestoneCelebration.value = null
         inspectedRoomIdFlow.value = roomId
         if (isGuestAccount(acc)) return true
+        val initialCachedSeats = liveRepo.getCachedSeats(roomId).orEmpty()
+        if (initialCachedSeats.isEmpty()) {
+            liveRepo.prefetchSeatsForRooms(listOf(roomId), forceRefresh = true)
+        }
         viewModelScope.launch {
-            launch { liveKitController.prewarm() }
+            launch(Dispatchers.Default) { liveKitController.prewarm() }
             if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
                 launch {
                     withContext(NonCancellable) {
@@ -1595,17 +1636,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            if (knownRoom != null && knownRoom.hostUid != acc.uid) {
-                launch {
-                    liveKitController.connectToRoom(
-                        roomId = knownRoom.id,
-                        hostUid = knownRoom.hostUid,
-                        localUid = acc.uid,
-                        canPublish = false,
-                        cameraEnabled = false,
-                        micEnabled = false,
-                        useFrontCamera = true
-                    )
+            if (knownRoom != null && _activeRoomId.value == roomId) {
+                val joinPolicy = LiveRoomStageCoordinator.resolveInitialJoinMediaPolicy(
+                    room = knownRoom,
+                    localUid = acc.uid,
+                    cachedSeats = initialCachedSeats,
+                    initialHostMedia = _hostInitialMediaByRoom.value[knownRoom.id]
+                )
+                if (knownRoom.hostUid != acc.uid || joinPolicy.canPublish) {
+                    launch {
+                        liveKitController.connectToRoom(
+                            roomId = knownRoom.id,
+                            hostUid = knownRoom.hostUid,
+                            localUid = acc.uid,
+                            canPublish = joinPolicy.canPublish,
+                            cameraEnabled = joinPolicy.cameraEnabled,
+                            micEnabled = joinPolicy.micEnabled,
+                            useFrontCamera = joinPolicy.useFrontCamera
+                        )
+                    }
                 }
             } else if (knownRoom == null) {
                 launch {
@@ -1614,16 +1663,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (_optimisticRoom.value == null && _activeRoomId.value == roomId) {
                             _optimisticRoom.value = fetched
                         }
-                        if (fetched.hostUid != acc.uid && _activeRoomId.value == roomId) {
-                            liveKitController.connectToRoom(
-                                roomId = fetched.id,
-                                hostUid = fetched.hostUid,
+                        if (_activeRoomId.value == roomId) {
+                            val cachedOrLatestSeats = liveRepo.getCachedSeats(roomId).orEmpty()
+                            val joinPolicy = LiveRoomStageCoordinator.resolveInitialJoinMediaPolicy(
+                                room = fetched,
                                 localUid = acc.uid,
-                                canPublish = false,
-                                cameraEnabled = false,
-                                micEnabled = false,
-                                useFrontCamera = true
+                                cachedSeats = cachedOrLatestSeats,
+                                initialHostMedia = _hostInitialMediaByRoom.value[fetched.id]
                             )
+                            if (fetched.hostUid != acc.uid || joinPolicy.canPublish) {
+                                liveKitController.connectToRoom(
+                                    roomId = fetched.id,
+                                    hostUid = fetched.hostUid,
+                                    localUid = acc.uid,
+                                    canPublish = joinPolicy.canPublish,
+                                    cameraEnabled = joinPolicy.cameraEnabled,
+                                    micEnabled = joinPolicy.micEnabled,
+                                    useFrontCamera = joinPolicy.useFrontCamera
+                                )
+                            }
                         }
                     }
                 }
@@ -1659,8 +1717,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun restoreMinimizedRoom() {
         val min = _minimizedRoomId.value
         if (!min.isNullOrBlank()) {
+            val knownRoom = liveRooms.value.firstOrNull { it.id == min }
+            if (knownRoom != null) {
+                _optimisticRoom.value = knownRoom
+            }
             _activeRoomId.value = min
             _minimizedRoomId.value = null
+            if (!isGuestAccount(currentAccount.value)) {
+                liveRepo.prefetchSeatsForRooms(listOf(min), forceRefresh = true)
+            }
         }
     }
 
@@ -1679,6 +1744,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_optimisticRoom.value?.id == roomId) {
             _optimisticRoom.value = null
         }
+        liveRepo.clearRoomSeatsCache(roomId)
         if (isGuestAccount(acc)) {
             if (!uid.isNullOrBlank()) {
                 _guestSeatsByRoom.update { map ->
@@ -1775,7 +1841,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_isStartingLive.value) return
         viewModelScope.launch {
             if (!isGuestAccount(acc)) {
-                launch { liveKitController.prewarm() }
+                launch(Dispatchers.Default) { liveKitController.prewarm() }
             }
             _isStartingLive.value = true
             try {
@@ -1874,6 +1940,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _contributorsLimit.value = 25
                     _milestoneCelebration.value = null
                     inspectedRoomIdFlow.value = createdRoom.id
+                    launch {
+                        liveKitController.connectToRoom(
+                            roomId = createdRoom.id,
+                            hostUid = createdRoom.hostUid,
+                            localUid = acc.uid,
+                            canPublish = true,
+                            cameraEnabled = !createdRoom.typeEnum.isVoiceOnly && initialMedia.cameraEnabled,
+                            micEnabled = initialMedia.micEnabled,
+                            useFrontCamera = initialMedia.useFrontCamera
+                        )
+                    }
                     launch { liveRepo.joinViewer(createdRoom.id, acc) }
                     onRoomCreated(createdRoom.id)
                 }.onFailure { err ->
@@ -1893,6 +1970,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_optimisticRoom.value?.id == roomId) {
                 _optimisticRoom.value = null
             }
+            liveRepo.clearRoomSeatsCache(roomId)
             if (isDebugGuestActive) {
                 _guestRooms.update { list -> list.filterNot { it.id == roomId } }
                 _guestSeatsByRoom.update { it - roomId }

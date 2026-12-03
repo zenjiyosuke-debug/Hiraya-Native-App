@@ -162,6 +162,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
+import com.example.core.LiveRoomStageCoordinator
 import com.example.core.NetworkKind
 import com.example.core.NetworkSignalInfo
 import com.example.core.TimeUtils
@@ -1249,6 +1250,7 @@ internal fun StageMultiGuestGrid(
 ) {
     val micDecorId = room.setupConfig?.micDecorId ?: "plus"
     val voiceWaveId = room.setupConfig?.voiceWaveId ?: "violet_pulse"
+    val seatByIndex = remember(seats) { seats.associateBy { it.seatIndex } }
 
     if (isYouTubeOpen && room.maxSeats > 0) {
         YouTubeStageSeatGrid(
@@ -1295,7 +1297,7 @@ internal fun StageMultiGuestGrid(
 
         @Composable
         fun renderSeat(seatIdx: Int, cellWidth: Dp = 68.dp, compactSeat: Boolean = false) {
-            val occupant = seats.firstOrNull { it.seatIndex == seatIdx }
+            val occupant = seatByIndex[seatIdx]
             VoiceStageSeatCell(
                 room = room,
                 seatIdx = seatIdx,
@@ -1596,7 +1598,7 @@ internal fun StageMultiGuestGrid(
                                 seatIdx = 0,
                                 account = account,
                                 isHost = isHost,
-                                occupant = seats.firstOrNull { it.seatIndex == 0 },
+                                occupant = seatByIndex[0],
                                 seatReactionsByUid = seatReactionsByUid,
                                 giftTransactions = giftTransactions,
                                 isLocked = 0 in room.lockedSeats,
@@ -1630,7 +1632,7 @@ internal fun StageMultiGuestGrid(
                                     seatIdx = seatIdx,
                                     account = account,
                                     isHost = isHost,
-                                    occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    occupant = seatByIndex[seatIdx],
                                     seatReactionsByUid = seatReactionsByUid,
                                     giftTransactions = giftTransactions,
                                     isLocked = seatIdx in room.lockedSeats,
@@ -1690,7 +1692,7 @@ internal fun StageMultiGuestGrid(
                                         seatIdx = seatIdx,
                                         account = account,
                                         isHost = isHost,
-                                        occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                        occupant = seatByIndex[seatIdx],
                                         seatReactionsByUid = seatReactionsByUid,
                                         giftTransactions = giftTransactions,
                                         isLocked = seatIdx in room.lockedSeats,
@@ -1726,7 +1728,7 @@ internal fun StageMultiGuestGrid(
                                     seatIdx = seatIdx,
                                     account = account,
                                     isHost = isHost,
-                                    occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                    occupant = seatByIndex[seatIdx],
                                     seatReactionsByUid = seatReactionsByUid,
                                     giftTransactions = giftTransactions,
                                     isLocked = seatIdx in room.lockedSeats,
@@ -1792,7 +1794,7 @@ internal fun StageMultiGuestGrid(
                                             seatIdx = seatIdx,
                                             account = account,
                                             isHost = isHost,
-                                            occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                                            occupant = seatByIndex[seatIdx],
                                             seatReactionsByUid = seatReactionsByUid,
                                             giftTransactions = giftTransactions,
                                             isLocked = seatIdx in room.lockedSeats,
@@ -1874,6 +1876,8 @@ private fun YouTubeStageSeatGrid(
     }
     val totalRows = if (totalBoxes <= 6) 1 else 2
 
+    val seatByIndex = remember(seats) { seats.associateBy { it.seatIndex } }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -1893,7 +1897,7 @@ private fun YouTubeStageSeatGrid(
                 seatIdx = seatIdx,
                 account = account,
                 isHost = isHost,
-                occupant = seats.firstOrNull { it.seatIndex == seatIdx },
+                occupant = seatByIndex[seatIdx],
                 seatReactionsByUid = seatReactionsByUid,
                 giftTransactions = giftTransactions,
                 isLocked = seatIdx in room.lockedSeats,
@@ -2242,8 +2246,13 @@ private fun YouTubeStageGuestTile(
         else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
     }
     val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
-    val guestWantsCamera = occupant != null && !room.typeEnum.isVoiceOnly &&
-        if (isLocalGuest) localCameraEnabled else occupant.isCameraOn
+    val guestWantsCamera = occupant != null && LiveRoomStageCoordinator.shouldRenderRemoteOrLocalGuestCamera(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalGuest = isLocalGuest,
+        localCameraEnabled = localCameraEnabled,
+        seatCameraOn = occupant.isCameraOn,
+        hasActiveTrack = guestTrack != null
+    )
     val showLiveKitVideo = guestWantsCamera && guestTrack != null && (
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING
@@ -3099,8 +3108,13 @@ private fun StageMultiGuestSeatCard(
         else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
     }
     val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
-    val guestWantsCamera = occupant != null && !room.typeEnum.isVoiceOnly &&
-        if (isLocalGuest) localCameraEnabled else occupant.isCameraOn
+    val guestWantsCamera = occupant != null && LiveRoomStageCoordinator.shouldRenderRemoteOrLocalGuestCamera(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalGuest = isLocalGuest,
+        localCameraEnabled = localCameraEnabled,
+        seatCameraOn = occupant.isCameraOn,
+        hasActiveTrack = guestTrack != null
+    )
     val showLiveKitVideo = guestWantsCamera && guestTrack != null && (
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING

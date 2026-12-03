@@ -70,6 +70,7 @@ class LiveKitRoomController(
     private var lastReportedSpeakersFromEvent: Set<String> = emptySet()
     private val recentSpeakerTimestamps = HashMap<String, Long>()
     private var swapFallbackTracks: Map<String, VideoTrack> = emptyMap()
+    private val attemptTracker = LiveKitAttemptTracker()
 
     private val _status = MutableStateFlow(LiveKitStatus.IDLE)
     val status: StateFlow<LiveKitStatus> = _status.asStateFlow()
@@ -115,13 +116,14 @@ class LiveKitRoomController(
             }
         }
 
+        val attemptId = attemptTracker.beginAttempt()
         val isSameRoomRoleSwitch = currentRoomId == roomId &&
             room != null &&
             currentCanPublish != canPublish &&
             _status.value == LiveKitStatus.CONNECTED
 
         if (!isSameRoomRoleSwitch) {
-            disconnect()
+            disconnectInternal(cancelInFlight = false)
             currentRoomId = roomId
             currentHostUid = hostUid
             currentLocalUid = localUid
@@ -133,8 +135,10 @@ class LiveKitRoomController(
 
         if (!backendBridge.isConfigured) {
             if (isSameRoomRoleSwitch) disconnect()
-            _status.value = LiveKitStatus.FALLBACK_LOCAL
-            _statusMessage.value = "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
+            if (attemptTracker.isCurrent(attemptId)) {
+                _status.value = LiveKitStatus.FALLBACK_LOCAL
+                _statusMessage.value = "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
+            }
             return
         }
 
@@ -151,20 +155,25 @@ class LiveKitRoomController(
         }
 
         var tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+        if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
         if (tokenRes.isFailure) {
             val firstErr = tokenRes.exceptionOrNull()?.localizedMessage.orEmpty()
             if (firstErr.contains("does not exist", ignoreCase = true) ||
                 firstErr.contains("HTTP 404", ignoreCase = true)
             ) {
                 delay(1_000L)
+                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
                 tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
             }
         }
         if (tokenRes.isFailure) {
             if (isSameRoomRoleSwitch) disconnect()
-            val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
-            _status.value = LiveKitStatus.FALLBACK_LOCAL
-            _statusMessage.value = err
+            if (attemptTracker.isCurrent(attemptId)) {
+                val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
+                _status.value = LiveKitStatus.FALLBACK_LOCAL
+                _statusMessage.value = err
+            }
             return
         }
 
@@ -181,8 +190,10 @@ class LiveKitRoomController(
 
         if (token.isBlank() || wsUrl.isBlank()) {
             if (isSameRoomRoleSwitch) disconnect()
-            _status.value = LiveKitStatus.FALLBACK_LOCAL
-            _statusMessage.value = "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
+            if (attemptTracker.isCurrent(attemptId)) {
+                _status.value = LiveKitStatus.FALLBACK_LOCAL
+                _statusMessage.value = "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
+            }
             return
         }
 
@@ -254,11 +265,15 @@ class LiveKitRoomController(
                 options = roomOptions,
                 overrides = overrides
             )
+            if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+                runCatching { lkRoom.release() }
+                return
+            }
             room = lkRoom
 
             eventJob = scope.launch {
                 lkRoom.events.collect { event ->
-                    if (room !== lkRoom) return@collect
+                    if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom) return@collect
                     when (event) {
                         is RoomEvent.ParticipantConnected,
                         is RoomEvent.TrackSubscribed,
@@ -306,10 +321,19 @@ class LiveKitRoomController(
             }
 
             lkRoom.connect(url = wsUrl, token = token)
+            if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom || currentRoomId != roomId) {
+                runCatching { lkRoom.disconnect() }
+                runCatching { lkRoom.release() }
+                if (room === lkRoom) {
+                    room = null
+                }
+                return
+            }
             _status.value = LiveKitStatus.CONNECTED
             _statusMessage.value = null
-            syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
+            // Surface already-subscribed remote camera tracks immediately before local hardware capture setup
             refreshVideoTracks()
+            syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
             startSpeakerMonitor(lkRoom)
 
             if (previousRoomToRetire != null) {
@@ -531,6 +555,13 @@ class LiveKitRoomController(
     }
 
     fun disconnect() {
+        disconnectInternal(cancelInFlight = true)
+    }
+
+    private fun disconnectInternal(cancelInFlight: Boolean) {
+        if (cancelInFlight) {
+            attemptTracker.cancelAll()
+        }
         swapCleanupJob?.cancel()
         swapCleanupJob = null
         swapFallbackTracks = emptyMap()
@@ -614,8 +645,13 @@ class LiveKitRoomController(
             }
         }
 
-        if (_videoTracksByUid.value != tracks) {
-            _videoTracksByUid.value = tracks
+        val prioritizedTracks = LiveRoomStageCoordinator.prioritizeVideoTracks(
+            rawTracks = tracks,
+            hostUid = currentHostUid,
+            seats = emptyList()
+        )
+        if (_videoTracksByUid.value != prioritizedTracks) {
+            _videoTracksByUid.value = prioritizedTracks
         }
         if (_remoteMutedAudioUids.value != mutedAudio) {
             _remoteMutedAudioUids.value = mutedAudio

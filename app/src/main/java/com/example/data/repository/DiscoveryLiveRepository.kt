@@ -120,6 +120,97 @@ class DiscoveryLiveRepository(
     }
 
     private val youtubeSearchCache = ConcurrentHashMap<String, Pair<Long, List<YouTubeSearchResult>>>()
+    private val seatsCacheByRoom = ConcurrentHashMap<String, List<LiveRoomSeat>>()
+    private val seatsCacheUpdatedAtMs = ConcurrentHashMap<String, Long>()
+    private val seatsPrefetchInFlight = ConcurrentHashMap.newKeySet<String>()
+
+    fun getCachedSeats(roomId: String): List<LiveRoomSeat>? {
+        if (roomId.isBlank()) return null
+        return seatsCacheByRoom[roomId]
+    }
+
+    fun clearRoomSeatsCache(roomId: String) {
+        if (roomId.isBlank()) return
+        seatsCacheByRoom.remove(roomId)
+        seatsCacheUpdatedAtMs.remove(roomId)
+    }
+
+    private fun mapSeatDocument(d: DocumentSnapshot, fallbackRoomId: String): LiveRoomSeat {
+        return LiveRoomSeat(
+            id = d.id,
+            roomId = d.getString("roomId") ?: fallbackRoomId,
+            seatIndex = (d.get("seatIndex") as? Number)?.toInt() ?: 0,
+            uid = d.getString("uid") ?: "",
+            username = d.getString("username") ?: "",
+            displayName = d.getString("displayName") ?: "Guest",
+            avatarUrl = d.getString("avatarUrl") ?: "",
+            bigoId = d.getString("bigoId") ?: "",
+            familyRole = d.getString("familyRole") ?: "Member",
+            isCameraOn = d.getBoolean("isCameraOn") ?: false,
+            isMicOn = d.getBoolean("isMicOn") ?: true,
+            networkStatus = d.getString("networkStatus") ?: "stable",
+            joinedAt = d.getTimestamp("joinedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = d.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    fun prefetchSeatsForRooms(
+        roomIds: Collection<String>,
+        forceRefresh: Boolean = false
+    ) {
+        if (auth.currentUser == null) return
+        val nowMs = System.currentTimeMillis()
+        val targets = roomIds.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .filter { roomId ->
+                val lastAt = seatsCacheUpdatedAtMs[roomId] ?: 0L
+                forceRefresh || !seatsCacheByRoom.containsKey(roomId) || (nowMs - lastAt) >= SEAT_PREFETCH_TTL_MS
+            }
+            .take(6)
+            .toList()
+        if (targets.isEmpty()) return
+
+        targets.forEach { roomId ->
+            if (!seatsPrefetchInFlight.add(roomId)) return@forEach
+            backgroundScope.launch {
+                try {
+                    if (auth.currentUser == null) return@launch
+                    val seatsCol = firestore.collection("liveRooms").document(roomId).collection("seats")
+                    if (!seatsCacheByRoom.containsKey(roomId)) {
+                        val cacheSnap = runCatching {
+                            withTimeoutOrNull(600L) {
+                                seatsCol.get(Source.CACHE).await()
+                            }
+                        }.getOrNull()
+                        if (cacheSnap != null && !cacheSnap.isEmpty) {
+                            val cachedList = cacheSnap.documents
+                                .map { mapSeatDocument(it, roomId) }
+                                .sortedBy { it.seatIndex }
+                            seatsCacheByRoom.putIfAbsent(roomId, cachedList)
+                        }
+                    }
+                    val serverSnap = withTimeoutOrNull(3_000L) {
+                        seatsCol.get().await()
+                    }
+                    if (serverSnap != null) {
+                        val list = serverSnap.documents
+                            .map { mapSeatDocument(it, roomId) }
+                            .sortedBy { it.seatIndex }
+                        seatsCacheByRoom[roomId] = list
+                        seatsCacheUpdatedAtMs[roomId] = System.currentTimeMillis()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.d("HirayaLiveRepo", "Seat prefetch skipped for $roomId: ${e.localizedMessage}")
+                } finally {
+                    seatsPrefetchInFlight.remove(roomId)
+                }
+            }
+        }
+    }
 
     suspend fun fetchRoomOnceResult(roomId: String): Result<LiveRoom?> {
         if (roomId.isBlank()) return Result.success(null)
@@ -760,42 +851,89 @@ class DiscoveryLiveRepository(
         }
     }
 
+    suspend fun fetchSeatsOnceResult(roomId: String): Result<List<LiveRoomSeat>> {
+        if (roomId.isBlank()) return Result.success(emptyList())
+        if (auth.currentUser == null) {
+            return Result.success(seatsCacheByRoom[roomId].orEmpty())
+        }
+        return try {
+            val snap = withTimeoutOrNull(3_000L) {
+                firestore.collection("liveRooms").document(roomId).collection("seats").get().await()
+            }
+            if (snap != null) {
+                val list = snap.documents
+                    .map { mapSeatDocument(it, roomId) }
+                    .sortedBy { it.seatIndex }
+                seatsCacheByRoom[roomId] = list
+                seatsCacheUpdatedAtMs[roomId] = System.currentTimeMillis()
+                Result.success(list)
+            } else {
+                Result.success(seatsCacheByRoom[roomId].orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val cached = seatsCacheByRoom[roomId]
+            if (cached != null) Result.success(cached) else Result.failure(e)
+        }
+    }
+
     fun observeSeats(roomId: String): Flow<List<LiveRoomSeat>> = callbackFlow {
         if (roomId.isBlank()) {
             trySend(emptyList())
             close()
             return@callbackFlow
         }
-        val reg = firestore.collection("liveRooms").document(roomId).collection("seats")
-            .addSnapshotListener { snap, error ->
-                if (error != null) {
-                    trySend(emptyList())
-                    return@addSnapshotListener
+        var lastValidSeats: List<LiveRoomSeat>? = seatsCacheByRoom[roomId]
+        if (lastValidSeats != null) {
+            trySend(lastValidSeats)
+        }
+        val seatsCol = firestore.collection("liveRooms").document(roomId).collection("seats")
+        val cacheWarmJob = if (lastValidSeats == null) {
+            launch {
+                val cachedSnap = runCatching {
+                    withTimeoutOrNull(600L) { seatsCol.get(Source.CACHE).await() }
+                }.getOrNull()
+                if (cachedSnap != null && !cachedSnap.isEmpty && lastValidSeats == null) {
+                    val cachedList = cachedSnap.documents
+                        .map { mapSeatDocument(it, roomId) }
+                        .sortedBy { it.seatIndex }
+                    lastValidSeats = cachedList
+                    seatsCacheByRoom.putIfAbsent(roomId, cachedList)
+                    trySend(cachedList)
                 }
-                val list = snap?.documents?.map { d ->
-                    LiveRoomSeat(
-                        id = d.id,
-                        roomId = d.getString("roomId") ?: roomId,
-                        seatIndex = (d.get("seatIndex") as? Number)?.toInt() ?: 0,
-                        uid = d.getString("uid") ?: "",
-                        username = d.getString("username") ?: "",
-                        displayName = d.getString("displayName") ?: "Guest",
-                        avatarUrl = d.getString("avatarUrl") ?: "",
-                        bigoId = d.getString("bigoId") ?: "",
-                        familyRole = d.getString("familyRole") ?: "Member",
-                        isCameraOn = d.getBoolean("isCameraOn") ?: false,
-                        isMicOn = d.getBoolean("isMicOn") ?: true,
-                        networkStatus = d.getString("networkStatus") ?: "stable",
-                        joinedAt = d.getTimestamp("joinedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                        updatedAt = d.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    )
-                }?.sortedBy { it.seatIndex }.orEmpty()
-                trySend(list)
             }
-        awaitClose { reg.remove() }
+        } else {
+            null
+        }
+        val reg = seatsCol.addSnapshotListener { snap, error ->
+            if (error != null) {
+                FirestoreErrorHandler.handle(error, OperationType.LIST, "liveRooms/$roomId/seats")
+                if (lastValidSeats == null) {
+                    trySend(emptyList())
+                }
+                return@addSnapshotListener
+            }
+            val list = snap?.documents
+                ?.map { mapSeatDocument(it, roomId) }
+                ?.sortedBy { it.seatIndex }
+                .orEmpty()
+            if (snap?.metadata?.isFromCache == true && list.isEmpty() && lastValidSeats != null) {
+                return@addSnapshotListener
+            }
+            cacheWarmJob?.cancel()
+            lastValidSeats = list
+            seatsCacheByRoom[roomId] = list
+            seatsCacheUpdatedAtMs[roomId] = System.currentTimeMillis()
+            trySend(list)
+        }
+        awaitClose {
+            cacheWarmJob?.cancel()
+            reg.remove()
+        }
     }.catch { e ->
         if (FirestoreErrorHandler.shouldRethrowCancellation(e)) throw e
-        emit(emptyList())
+        emit(seatsCacheByRoom[roomId].orEmpty())
     }
 
     suspend fun joinSeat(
@@ -1742,5 +1880,6 @@ class DiscoveryLiveRepository(
 
     companion object {
         private const val DIAG_TAG = "HirayaLiveRepo"
+        private const val SEAT_PREFETCH_TTL_MS = 12_000L
     }
 }
