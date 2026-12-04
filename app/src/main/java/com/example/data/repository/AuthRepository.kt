@@ -14,10 +14,17 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.core.ActionPermissionResult
+import com.example.core.AuthGender
+import com.example.core.AuthValidation
 import com.example.core.FirestoreErrorHandler
 import com.example.core.FirestoreRestClient
 import com.example.core.FirestoreRestWrite
+import com.example.core.HirayaIdFormat
+import com.example.core.NetworkAppState
+import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
+import com.example.core.PendingSignupDraft
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.PrivacyPrefs
 import com.example.data.model.SocialLinks
@@ -32,6 +39,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -65,6 +73,7 @@ sealed interface AuthResult {
 sealed interface AccountStreamState {
     data object Loading : AccountStreamState
     data object Unauthenticated : AccountStreamState
+    data class NeedsEmailVerification(val firebaseUser: FirebaseUser) : AccountStreamState
     data class NeedsProfile(val firebaseUser: FirebaseUser) : AccountStreamState
     data class Ready(val account: UserAccount) : AccountStreamState
     data class Error(val message: String) : AccountStreamState
@@ -74,7 +83,9 @@ class AuthRepository(
     private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val restClient: FirestoreRestClient? = null
+    private val restClient: FirestoreRestClient? = null,
+    private val backendBridge: BackendBridgeClient? = null,
+    private val networkStateProvider: (() -> NetworkAppState)? = null
 ) {
     private val credentialManager by lazy { CredentialManager.create(context) }
     private val accountCachePrefs by lazy {
@@ -87,8 +98,70 @@ class AuthRepository(
         const val BOOTSTRAPPED_ADMIN_EMAIL = "markanthonydelmundo20@gmail.com"
         private const val KEY_CACHED_UID = "cached_uid"
         private const val KEY_CACHED_JSON = "cached_account_json"
+        private const val KEY_PENDING_SIGNUP_DRAFT = "pending_signup_draft"
+        private const val PASSWORD_PROVIDER_ID = "password"
+        private const val BACKEND_REGISTER_PROFILE_PATH = "/api/auth/register-profile"
+        const val REGISTRATION_UNAVAILABLE_MESSAGE =
+            "New account registration is temporarily unavailable while the HIRAYA registration server is being configured. Existing users can still sign in normally."
+        const val REGISTRATION_SERVER_ERROR_MESSAGE =
+            "Account registration could not be completed because the HIRAYA registration server is temporarily unavailable. Please try again shortly."
+        const val REGISTRATION_SYNC_PENDING_MESSAGE =
+            "Your registration request was received, but your profile is still syncing. Please wait a moment and try again."
         private val USERNAME_RE = Regex("^[a-z0-9_.]{3,32}$")
         private val BIGO_ID_RE = Regex("^[a-z0-9_.\\-]{2,64}$")
+    }
+
+    val isBackendRegistrationConfigured: Boolean
+        get() = backendBridge?.isConfigured == true
+
+    fun requiresEmailVerification(user: FirebaseUser): Boolean {
+        if (user.isEmailVerified) return false
+        val providers = user.providerData.map { it.providerId }
+        val hasPassword = providers.contains(PASSWORD_PROVIDER_ID)
+        val hasGoogle = providers.contains(GoogleAuthProvider.PROVIDER_ID)
+        return hasPassword && !hasGoogle
+    }
+
+    private fun unprofiledStateFor(user: FirebaseUser): AccountStreamState =
+        if (requiresEmailVerification(user)) {
+            AccountStreamState.NeedsEmailVerification(user)
+        } else {
+            AccountStreamState.NeedsProfile(user)
+        }
+
+    fun savePendingSignupDraft(draft: PendingSignupDraft) {
+        if (draft.uid.isBlank()) return
+        runCatching {
+            accountCachePrefs.edit()
+                .putString(KEY_PENDING_SIGNUP_DRAFT, draft.toJsonString())
+                .apply()
+        }
+    }
+
+    fun readPendingSignupDraft(uid: String): PendingSignupDraft? {
+        if (uid.isBlank()) return null
+        val raw = runCatching {
+            accountCachePrefs.getString(KEY_PENDING_SIGNUP_DRAFT, null)
+        }.getOrNull()
+        return PendingSignupDraft.fromJsonString(raw)?.takeIf { it.uid == uid }
+    }
+
+    fun clearPendingSignupDraft() {
+        runCatching {
+            accountCachePrefs.edit()
+                .remove(KEY_PENDING_SIGNUP_DRAFT)
+                .apply()
+        }
+    }
+
+    private fun checkNetworkOnlineError(): String? {
+        val provider = networkStateProvider ?: return null
+        return when (val perm = OnlineActionGuard.evaluateStandardAction(provider())) {
+            is ActionPermissionResult.Allowed -> null
+            is ActionPermissionResult.BlockedOffline -> perm.message
+            is ActionPermissionResult.BlockedReconnecting -> perm.message
+            is ActionPermissionResult.BlockedWeakConnection -> perm.message
+        }
     }
 
     fun observeAuthUser(): Flow<FirebaseUser?> = callbackFlow {
@@ -121,6 +194,12 @@ class AuthRepository(
         if (cachedAccount != null) {
             Log.i(DIAG_TAG, "[Stage 6-Cache] Instant cache hit for users/$uid -> emitting Ready(username=${cachedAccount.username})")
             trySend(AccountStreamState.Ready(cachedAccount))
+        } else {
+            val currentForPending = auth.currentUser?.takeIf { it.uid == uid }
+            if (currentForPending != null && requiresEmailVerification(currentForPending)) {
+                Log.i(DIAG_TAG, "[Stage 6] Password user uid=$uid awaiting email verification")
+                trySend(AccountStreamState.NeedsEmailVerification(currentForPending))
+            }
         }
         Log.i(
             DIAG_TAG,
@@ -192,7 +271,7 @@ class AuthRepository(
                                     }
                             } else {
                                 clearCachedAccount()
-                                trySend(AccountStreamState.NeedsProfile(currentUser))
+                                trySend(unprofiledStateFor(currentUser))
                             }
                         } else if (!loadedFromServer && cachedAccount == null) {
                             trySend(AccountStreamState.Error(restRes.exceptionOrNull()?.message ?: msg))
@@ -228,9 +307,10 @@ class AuthRepository(
                                     trySend(AccountStreamState.Ready(account))
                                 }
                             } else if (!loadedFromServer) {
-                                Log.i(DIAG_TAG, "[Stage 6-REST] users/$uid confirmed missing on server -> emitting NeedsProfile(uid=${latestUser.uid})")
+                                val next = unprofiledStateFor(latestUser)
+                                Log.i(DIAG_TAG, "[Stage 6-REST] users/$uid confirmed missing on server -> emitting ${next::class.simpleName}(uid=${latestUser.uid})")
                                 clearCachedAccount()
-                                trySend(AccountStreamState.NeedsProfile(latestUser))
+                                trySend(next)
                             }
                         }
                     }
@@ -242,9 +322,10 @@ class AuthRepository(
                 if (snap?.metadata?.isFromCache == true && cachedAccount != null) {
                     return@addSnapshotListener
                 }
-                Log.i(DIAG_TAG, "[Stage 6] users/$uid does not exist -> emitting NeedsProfile(uid=${currentUser.uid})")
+                val next = unprofiledStateFor(currentUser)
+                Log.i(DIAG_TAG, "[Stage 6] users/$uid does not exist -> emitting ${next::class.simpleName}(uid=${currentUser.uid})")
                 clearCachedAccount()
-                trySend(AccountStreamState.NeedsProfile(currentUser))
+                trySend(next)
                 return@addSnapshotListener
             }
             try {
@@ -507,17 +588,211 @@ class AuthRepository(
         }
     }
 
+    suspend fun signInWithEmail(email: String, password: String): AuthResult {
+        AuthValidation.validateEmail(email)?.let { return AuthResult.Error(it) }
+        AuthValidation.validateSignInPassword(password)?.let { return AuthResult.Error(it) }
+        checkNetworkOnlineError()?.let { return AuthResult.Error(it) }
+
+        val cleanEmail = email.trim()
+        return try {
+            Log.i(DIAG_TAG, "[Stage 1-Email] Starting Email/Password sign-in")
+            val result = auth.signInWithEmailAndPassword(cleanEmail, password).await()
+            val user = result.user ?: return AuthResult.Error("Sign-in returned no user.")
+            Log.i(DIAG_TAG, "[Stage 4-Email] Email/Password sign-in succeeded: uid=${user.uid}, verified=${user.isEmailVerified}")
+            AuthResult.Success(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.w(DIAG_TAG, "[Stage 4-Email] FirebaseAuthException during sign-in: code=${e.errorCode}")
+            AuthResult.Error(AuthValidation.mapFirebaseAuthError(e.errorCode, e.message, isSignUp = false))
+        } catch (e: Exception) {
+            Log.e(DIAG_TAG, "[Stage 4-Email] Exception during sign-in: ${e.javaClass.simpleName}", e)
+            AuthResult.Error(AuthValidation.mapFirebaseAuthError(null, e.message, isSignUp = false))
+        }
+    }
+
+    suspend fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String,
+        gender: AuthGender,
+        birthdateIso: String
+    ): AuthResult {
+        AuthValidation.validateEmail(email)?.let { return AuthResult.Error(it) }
+        AuthValidation.validateNewPassword(password)?.let { return AuthResult.Error(it) }
+        AuthValidation.validateDisplayName(displayName)?.let { return AuthResult.Error(it) }
+        val parsedBirthdate = AuthValidation.parseBirthdateIso(birthdateIso)
+        AuthValidation.validateBirthdate(parsedBirthdate)?.let { return AuthResult.Error(it) }
+        checkNetworkOnlineError()?.let { return AuthResult.Error(it) }
+        if (!isBackendRegistrationConfigured) {
+            Log.w(
+                DIAG_TAG,
+                "[Stage 1-SignUp] Registration blocked: trusted backend (HIRAYA_API_BASE_URL) is not configured."
+            )
+            return AuthResult.Error(REGISTRATION_UNAVAILABLE_MESSAGE)
+        }
+
+        val cleanEmail = email.trim()
+        val cleanName = displayName.trim().take(AuthValidation.MAX_DISPLAY_NAME_LENGTH)
+        val cleanBirthdateIso = AuthValidation.formatBirthdateIso(parsedBirthdate!!)
+        return try {
+            Log.i(DIAG_TAG, "[Stage 1-SignUp] Starting Email/Password registration")
+            val result = auth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val user = result.user ?: return AuthResult.Error("Account creation returned no user.")
+
+            // Save non-secret profile draft BEFORE verification so restart preserves user input (never password).
+            savePendingSignupDraft(
+                PendingSignupDraft(
+                    uid = user.uid,
+                    displayName = cleanName,
+                    gender = gender.storageValue,
+                    birthdateIso = cleanBirthdateIso
+                )
+            )
+
+            runCatching {
+                user.updateProfile(
+                    UserProfileChangeRequest.Builder()
+                        .setDisplayName(cleanName)
+                        .build()
+                ).await()
+            }.onFailure { err ->
+                Log.w(DIAG_TAG, "[Stage 4-SignUp] Non-fatal updateProfile warning: ${err.message}")
+            }
+
+            runCatching {
+                user.sendEmailVerification().await()
+            }.onSuccess {
+                Log.i(DIAG_TAG, "[Stage 4-SignUp] Verification email sent for uid=${user.uid}")
+            }.onFailure { err ->
+                Log.w(DIAG_TAG, "[Stage 4-SignUp] sendEmailVerification warning: ${err.message}")
+            }
+
+            AuthResult.Success(user)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Log.w(DIAG_TAG, "[Stage 4-SignUp] FirebaseAuthException during sign-up: code=${e.errorCode}")
+            AuthResult.Error(AuthValidation.mapFirebaseAuthError(e.errorCode, e.message, isSignUp = true))
+        } catch (e: Exception) {
+            Log.e(DIAG_TAG, "[Stage 4-SignUp] Exception during sign-up: ${e.javaClass.simpleName}", e)
+            AuthResult.Error(AuthValidation.mapFirebaseAuthError(null, e.message, isSignUp = true))
+        }
+    }
+
+    suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
+        AuthValidation.validateEmail(email)?.let {
+            return Result.failure(IllegalArgumentException(it))
+        }
+        checkNetworkOnlineError()?.let {
+            return Result.failure(IllegalStateException(it))
+        }
+        val cleanEmail = email.trim()
+        return try {
+            auth.sendPasswordResetEmail(cleanEmail).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            // Avoid leaking account existence on password reset requests.
+            if (e.errorCode.equals("ERROR_USER_NOT_FOUND", ignoreCase = true) ||
+                e.errorCode.equals("USER_NOT_FOUND", ignoreCase = true)
+            ) {
+                Result.success(Unit)
+            } else {
+                Result.failure(
+                    IllegalStateException(
+                        AuthValidation.mapFirebaseAuthError(e.errorCode, e.message, isSignUp = false),
+                        e
+                    )
+                )
+            }
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthValidation.mapFirebaseAuthError(null, e.message, isSignUp = false),
+                    e
+                )
+            )
+        }
+    }
+
+    suspend fun resendVerificationEmail(): Result<Unit> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Please sign in first."))
+        checkNetworkOnlineError()?.let {
+            return Result.failure(IllegalStateException(it))
+        }
+        return try {
+            runCatching { user.reload().await() }
+            if (auth.currentUser?.isEmailVerified == true) {
+                return Result.success(Unit)
+            }
+            user.sendEmailVerification().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Result.failure(
+                IllegalStateException(
+                    AuthValidation.mapFirebaseAuthError(e.errorCode, e.message, isSignUp = false),
+                    e
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthValidation.mapFirebaseAuthError(null, e.message, isSignUp = false),
+                    e
+                )
+            )
+        }
+    }
+
+    suspend fun reloadAndCheckEmailVerified(): Result<Boolean> {
+        val user = auth.currentUser
+            ?: return Result.failure(IllegalStateException("Please sign in first."))
+        checkNetworkOnlineError()?.let {
+            return Result.failure(IllegalStateException(it))
+        }
+        return try {
+            user.reload().await()
+            val refreshed = auth.currentUser
+            Result.success(refreshed?.isEmailVerified == true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: FirebaseAuthException) {
+            Result.failure(
+                IllegalStateException(
+                    AuthValidation.mapFirebaseAuthError(e.errorCode, e.message, isSignUp = false),
+                    e
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(
+                IllegalStateException(
+                    AuthValidation.mapFirebaseAuthError(null, e.message, isSignUp = false),
+                    e
+                )
+            )
+        }
+    }
+
     suspend fun completeProfile(
         displayName: String,
         rawUsername: String,
-        rawBigoId: String,
-        profilePictureDataUrl: String,
-        bio: String,
-        country: String,
-        city: String
+        rawBigoId: String = "",
+        profilePictureDataUrl: String = "",
+        bio: String = "Official HIRAYA community member.",
+        country: String = "Philippines",
+        city: String = "Metro Manila",
+        gender: String = "",
+        birthdateIso: String = "",
+        age: Int? = null,
+        allowAutoUsernameSuffix: Boolean = false
     ): Result<UserAccount> {
         val fbUser = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Sign in with Google first."))
+            ?: return Result.failure(IllegalStateException("Please sign in first."))
         val uid = fbUser.uid
         val email = (fbUser.email?.trim().takeIf { !it.isNullOrBlank() && it.length >= 3 }
             ?: "${uid.take(12)}@hiraya.app").take(160)
@@ -526,47 +801,65 @@ class AuthRepository(
         if (cleanDisplayName.length < 2) {
             return Result.failure(IllegalArgumentException("Display name must be at least 2 characters."))
         }
-        val cleanUsername = rawUsername.trim().take(32)
-        val usernameLower = cleanUsername.lowercase()
-        if (!USERNAME_RE.matches(usernameLower)) {
-            return Result.failure(
-                IllegalArgumentException("Username must be 3–32 chars using letters, numbers, '_' or '.'.")
-            )
+        if (requiresEmailVerification(fbUser)) {
+            return Result.failure(IllegalStateException("Please verify your email address before completing your profile."))
+        }
+        checkNetworkOnlineError()?.let {
+            return Result.failure(IllegalStateException(it))
         }
 
-        val hasExplicitBigoId = rawBigoId.trim().isNotBlank()
-        var cleanBigoId = rawBigoId.trim().ifBlank { "100${Random.nextInt(100000, 999999)}" }.take(64)
-        var bigoIdLower = cleanBigoId.lowercase()
-        if (!BIGO_ID_RE.matches(bigoIdLower)) {
-            return Result.failure(
-                IllegalArgumentException("User ID must be 2–64 chars using letters, numbers, '_', '-', or '.'.")
-            )
+        var cleanUsername = rawUsername.trim().take(32)
+        var usernameLower = cleanUsername.lowercase()
+        if (!USERNAME_RE.matches(usernameLower)) {
+            if (allowAutoUsernameSuffix) {
+                cleanUsername = AuthValidation.deriveUsernameBase(cleanDisplayName, email, uid)
+                usernameLower = cleanUsername.lowercase()
+            } else {
+                return Result.failure(
+                    IllegalArgumentException("Username must be 3–32 chars using letters, numbers, '_' or '.'.")
+                )
+            }
         }
+
+        // Client-chosen HIRAYA IDs / custom IDs are intentionally ignored.
+        // Permanent HRY-XXXXXXXX IDs are minted strictly on the trusted backend (POST /api/auth/register-profile).
+        val cleanGender = gender.trim().take(32)
+        val parsedBirthdate = if (birthdateIso.isNotBlank()) {
+            AuthValidation.parseBirthdateIso(birthdateIso)
+                ?: return Result.failure(IllegalArgumentException("Birthdate must use YYYY-MM-DD format."))
+        } else {
+            null
+        }
+        if (parsedBirthdate != null) {
+            AuthValidation.validateBirthdate(parsedBirthdate)?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+        }
+        val cleanBirthdateIso = parsedBirthdate?.let { AuthValidation.formatBirthdateIso(it) }.orEmpty()
+        val resolvedAge = (parsedBirthdate?.let { AuthValidation.calculateAge(it) } ?: age)
+            ?.takeIf { it in 0..AuthValidation.MAX_AGE_YEARS }
 
         val cleanAvatar = sanitizeImage(profilePictureDataUrl.ifBlank { fbUser.photoUrl?.toString().orEmpty() }, 65536)
         val cleanBio = bio.trim().take(500)
         val cleanCountry = country.trim().ifBlank { "Philippines" }.take(80)
         val cleanCity = city.trim().take(80)
-        val isBootstrapped = fbUser.isEmailVerified &&
-            email.equals(BOOTSTRAPPED_ADMIN_EMAIL, ignoreCase = true)
-        val assignedRole = if (isBootstrapped) "Owner" else "Member"
 
         var currentStepPath = "auth/idToken"
         var currentOp = OperationType.CREATE
         Log.i(
             DIAG_TAG,
-            "[Stage 7] Starting completeProfile: uid=$uid, username=$usernameLower, bigoId=$bigoIdLower, hasAvatar=${cleanAvatar.isNotBlank()}"
+            "[Stage 7] Starting completeProfile: uid=$uid, username=$usernameLower, hasAvatar=${cleanAvatar.isNotBlank()}, hasBirthdate=${cleanBirthdateIso.isNotBlank()}"
         )
         return try {
-            // Verify Google/Firebase ID token is active before touching Firestore
+            // Verify Firebase ID token is active before touching backend/Firestore
             val tokenResult = fbUser.getIdToken(true).await()
             val tokenLen = tokenResult.token?.length ?: 0
             Log.i(DIAG_TAG, "[Stage 7] Firebase ID token refreshed for uid=$uid: tokenPresent=${tokenLen > 0}, tokenLength=$tokenLen")
             if (tokenResult.token.isNullOrBlank()) {
-                return Result.failure(IllegalStateException("Google authentication token is missing. Please sign in again."))
+                return Result.failure(IllegalStateException("Authentication token is missing. Please sign in again."))
             }
 
-            // Ensure Firestore transport is online after returning from Google Sign-In UI
+            // Ensure Firestore transport is online
             runCatching { firestore.enableNetwork().await() }
                 .onSuccess { Log.d(DIAG_TAG, "[Stage 7] firestore.enableNetwork() succeeded before registration") }
                 .onFailure { Log.w(DIAG_TAG, "[Stage 7] enableNetwork() warning before registration: ${it.javaClass.name}: ${it.message}", it) }
@@ -581,209 +874,82 @@ class AuthRepository(
             }.getOrNull()
             if (existingServerUser != null && existingServerUser.exists()) {
                 Log.i(DIAG_TAG, "[Stage 7] Existing account found on server for users/$uid — restoring saved profile.")
-                return Result.success(mapUserDoc(uid, existingServerUser))
+                val existingAccount = mapUserDoc(uid, existingServerUser)
+                saveCachedAccount(existingAccount)
+                clearPendingSignupDraft()
+                return Result.success(existingAccount)
             }
             val existingRestUser = restClient?.getDocument("users/$uid")?.getOrNull()
             if (existingRestUser != null) {
                 Log.i(DIAG_TAG, "[Stage 7-REST] Existing account found on server for users/$uid — restoring saved profile.")
-                return Result.success(mapUserData(uid, existingRestUser))
+                val existingAccount = mapUserData(uid, existingRestUser)
+                saveCachedAccount(existingAccount)
+                clearPendingSignupDraft()
+                return Result.success(existingAccount)
             }
 
-            currentOp = OperationType.GET
-            currentStepPath = "usernames/$usernameLower"
-            val usernameSnap = fetchServerDocOrNullOnTransientOffline(
-                firestore.collection("usernames").document(usernameLower),
-                currentStepPath
-            )
-            if (usernameSnap != null && usernameSnap.exists()) {
-                val existingOwner = usernameSnap.getString("uid")
-                if (existingOwner != uid) {
-                    return Result.failure(IllegalStateException("That @username is already taken."))
-                }
-                // users/{uid} create rules require !exists(usernames/{usernameLower}) && existsAfter(...).
-                // Clear any orphaned reservation belonging to this UID before committing the atomic batch.
-                runCatching {
-                    firestore.collection("usernames").document(usernameLower).delete().await()
-                }.onFailure {
-                    Log.w(DIAG_TAG, "[Stage 7] Could not clear orphaned username reservation for $usernameLower", it)
-                }
-            }
-
-            var bigoSnap: DocumentSnapshot? = null
-            val maxBigoAttempts = if (hasExplicitBigoId) 1 else 5
-            for (attempt in 0 until maxBigoAttempts) {
-                currentStepPath = "bigoIds/$bigoIdLower"
-                bigoSnap = fetchServerDocOrNullOnTransientOffline(
-                    firestore.collection("bigoIds").document(bigoIdLower),
-                    currentStepPath
+            // Require trusted backend for HRY-XXXXXXXX minting & atomic profile creation.
+            // Never silently fall back to insecure client-side ID creation.
+            val bridge = backendBridge
+            if (bridge == null || !bridge.isConfigured) {
+                Log.w(
+                    DIAG_TAG,
+                    "[Stage 7-Backend] Profile creation blocked for uid=$uid: trusted backend (HIRAYA_API_BASE_URL) is not configured."
                 )
-                if (bigoSnap == null || !bigoSnap.exists()) break
-                if (hasExplicitBigoId) {
-                    return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
-                }
-                cleanBigoId = "100${Random.nextInt(100000, 999999)}"
-                bigoIdLower = cleanBigoId.lowercase()
+                return Result.failure(IllegalStateException(REGISTRATION_UNAVAILABLE_MESSAGE))
             }
-            if (bigoSnap != null && bigoSnap.exists()) {
-                return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
-            }
-
-            val ts = FieldValue.serverTimestamp()
-            val emptySocial = emptyMap<String, Any>()
-            val defaultNotif = NotificationPrefs().toMap()
-            val defaultPrivacy = PrivacyPrefs().toMap()
-
-            val userPayload = mapOf(
-                "uid" to uid,
-                "email" to email,
-                "username" to cleanUsername,
-                "usernameLower" to usernameLower,
-                "displayName" to cleanDisplayName,
-                "bigoId" to cleanBigoId,
-                "bigoIdLower" to bigoIdLower,
-                "profilePicture" to cleanAvatar,
-                "coverPhoto" to "",
-                "bio" to cleanBio,
-                "familyRole" to assignedRole,
-                "accountStatus" to "approved",
-                "isMuted" to false,
-                "socialLinks" to emptySocial,
-                "notificationPrefs" to defaultNotif,
-                "fcmTokens" to emptyList<String>(),
-                "blockedUids" to emptyList<String>(),
-                "vipLevel" to 0,
-                "userLevel" to 1,
-                "xp" to 0,
-                "isVerifiedBadge" to isBootstrapped,
-                "isCreatorBadge" to isBootstrapped,
-                "country" to cleanCountry,
-                "city" to cleanCity,
-                "familyName" to "HIRAYA",
-                "privacyPrefs" to defaultPrivacy,
-                "createdAt" to ts,
-                "updatedAt" to ts,
-                "lastActive" to ts
-            )
-
-            val directoryPayload = mapOf(
-                "uid" to uid,
-                "username" to cleanUsername,
-                "usernameLower" to usernameLower,
-                "displayName" to cleanDisplayName,
-                "bigoId" to cleanBigoId,
-                "bigoIdLower" to bigoIdLower,
-                "profilePicture" to cleanAvatar,
-                "coverPhoto" to "",
-                "bio" to cleanBio,
-                "familyRole" to assignedRole,
-                "accountStatus" to "approved",
-                "isMuted" to false,
-                "socialLinks" to emptySocial,
-                "isOnline" to true,
-                "vipLevel" to 0,
-                "userLevel" to 1,
-                "xp" to 0,
-                "isVerifiedBadge" to isBootstrapped,
-                "isCreatorBadge" to isBootstrapped,
-                "country" to cleanCountry,
-                "city" to cleanCity,
-                "familyName" to "HIRAYA",
-                "createdAt" to ts,
-                "updatedAt" to ts,
-                "lastActive" to ts
-            )
 
             currentOp = OperationType.CREATE
-            currentStepPath = "users/$uid"
-            val walletsPayload = mapOf(
-                "uid" to uid,
-                "diamondBalance" to 0,
-                "earningsDiamonds" to 0,
-                "totalRecharged" to 0,
-                "totalSpent" to 0
-            )
-            val usernamePayload = mapOf("uid" to uid, "username" to cleanUsername, "createdAt" to ts)
-            val bigoIdPayload = mapOf("uid" to uid, "bigoId" to cleanBigoId, "createdAt" to ts, "updatedAt" to ts)
-            val restWrites = listOf(
-                FirestoreRestWrite(
-                    documentPath = "usernames/$usernameLower",
-                    fields = usernamePayload,
-                    serverTimestampFields = listOf("createdAt"),
-                    requireExists = false
-                ),
-                FirestoreRestWrite(
-                    documentPath = "bigoIds/$bigoIdLower",
-                    fields = bigoIdPayload,
-                    serverTimestampFields = listOf("createdAt", "updatedAt"),
-                    requireExists = false
-                ),
-                FirestoreRestWrite(
-                    documentPath = "users/$uid",
-                    fields = userPayload,
-                    serverTimestampFields = listOf("createdAt", "updatedAt", "lastActive"),
-                    requireExists = false
-                ),
-                FirestoreRestWrite(
-                    documentPath = "memberDirectory/$uid",
-                    fields = directoryPayload,
-                    serverTimestampFields = listOf("createdAt", "updatedAt", "lastActive"),
-                    requireExists = false
-                ),
-                FirestoreRestWrite(
-                    documentPath = "wallets/$uid",
-                    fields = walletsPayload,
-                    requireExists = false
+            currentStepPath = BACKEND_REGISTER_PROFILE_PATH
+            val payload = JSONObject().apply {
+                put("displayName", cleanDisplayName)
+                put("username", cleanUsername)
+                put("allowAutoUsernameSuffix", allowAutoUsernameSuffix)
+                if (cleanGender.isNotBlank()) put("gender", cleanGender)
+                if (cleanBirthdateIso.isNotBlank()) put("birthdate", cleanBirthdateIso)
+                if (resolvedAge != null) put("age", resolvedAge)
+                put("bio", cleanBio)
+                put("country", cleanCountry)
+                put("city", cleanCity)
+                if (cleanAvatar.isNotBlank()) put("profilePicture", cleanAvatar)
+            }
+            val backendRes = bridge.postJson(BACKEND_REGISTER_PROFILE_PATH, payload)
+            if (backendRes.isFailure) {
+                val cause = backendRes.exceptionOrNull()
+                Log.w(
+                    DIAG_TAG,
+                    "[Stage 7-Backend] Trusted backend registration failed for uid=$uid: ${cause?.message}"
                 )
-            )
-            commitBatchWithRetry(uid, restWrites) {
-                firestore.batch().apply {
-                    set(firestore.collection("usernames").document(usernameLower), usernamePayload)
-                    set(firestore.collection("bigoIds").document(bigoIdLower), bigoIdPayload)
-                    set(firestore.collection("users").document(uid), userPayload)
-                    set(firestore.collection("memberDirectory").document(uid), directoryPayload)
-                    set(firestore.collection("wallets").document(uid), walletsPayload)
-                }
+                return Result.failure(
+                    IllegalStateException(REGISTRATION_SERVER_ERROR_MESSAGE, cause)
+                )
             }
 
-            Log.i(DIAG_TAG, "[Stage 7] Batch registration committed successfully for users/$uid")
-            val snap = runCatching {
-                withTimeoutOrNull(3_000L) {
+            val body = backendRes.getOrNull()
+            val mintedId = body?.optString("hirayaId", "")?.trim().orEmpty()
+            Log.i(
+                DIAG_TAG,
+                "[Stage 7-Backend] Trusted backend registered profile for uid=$uid, hirayaId=${mintedId.ifBlank { "server-assigned" }}"
+            )
+            val serverSnap = runCatching {
+                withTimeoutOrNull(4_000L) {
                     firestore.collection("users").document(uid).get(Source.SERVER).await()
                 }
-            }.getOrNull() ?: runCatching {
-                firestore.collection("users").document(uid).get(Source.CACHE).await()
             }.getOrNull()
-
-            if (snap != null && snap.exists()) {
-                Log.i(DIAG_TAG, "[Stage 7] Registration complete; verified users/$uid from Firestore (fromCache=${snap.metadata.isFromCache})")
-                Result.success(mapUserDoc(uid, snap))
-            } else {
-                Log.w(DIAG_TAG, "[Stage 7] Registration batch committed for users/$uid, returning in-memory UserAccount fallback")
-                Result.success(
-                    UserAccount(
-                        uid = uid,
-                        email = email,
-                        username = cleanUsername,
-                        usernameLower = usernameLower,
-                        displayName = cleanDisplayName,
-                        bigoId = cleanBigoId,
-                        bigoIdLower = bigoIdLower,
-                        profilePicture = cleanAvatar,
-                        bio = cleanBio,
-                        familyRole = assignedRole,
-                        accountStatus = "approved",
-                        isMuted = false,
-                        vipLevel = 0,
-                        userLevel = 1,
-                        xp = 0,
-                        isVerifiedBadge = isBootstrapped,
-                        isCreatorBadge = isBootstrapped,
-                        country = cleanCountry,
-                        city = cleanCity,
-                        familyName = "HIRAYA"
-                    )
-                )
+            if (serverSnap != null && serverSnap.exists()) {
+                val created = mapUserDoc(uid, serverSnap)
+                saveCachedAccount(created)
+                clearPendingSignupDraft()
+                return Result.success(created)
             }
+            val restSnap = restClient?.getDocument("users/$uid")?.getOrNull()
+            if (restSnap != null) {
+                val created = mapUserData(uid, restSnap)
+                saveCachedAccount(created)
+                clearPendingSignupDraft()
+                return Result.success(created)
+            }
+            Result.failure(IllegalStateException(REGISTRATION_SYNC_PENDING_MESSAGE))
         } catch (e: CancellationException) {
             Log.w(DIAG_TAG, "[Stage 7] completeProfile cancelled at step=$currentStepPath: ${e.message}", e)
             throw e
@@ -795,22 +961,6 @@ class AuthRepository(
                 "[Stage 7] completeProfile failed at op=${currentOp.value} path=$currentStepPath: class=${e.javaClass.name}, fsCode=${fs?.code?.name}, authCode=${authEx?.errorCode}, msg=${e.message}",
                 e
             )
-            if (fs?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
-                val takenUsername = runCatching {
-                    val s = firestore.collection("usernames").document(usernameLower).get(Source.SERVER).await()
-                    s.exists() && s.getString("uid") != uid
-                }.getOrDefault(false)
-                if (takenUsername) {
-                    return Result.failure(IllegalStateException("That @username is already taken."))
-                }
-                val takenBigoId = runCatching {
-                    val s = firestore.collection("bigoIds").document(bigoIdLower).get(Source.SERVER).await()
-                    s.exists() && s.getString("uid") != uid
-                }.getOrDefault(false)
-                if (takenBigoId) {
-                    return Result.failure(IllegalStateException("That HIRAYA ID is already registered."))
-                }
-            }
             val msg = FirestoreErrorHandler.handle(e, currentOp, currentStepPath)
             Result.failure(IllegalStateException(msg, e))
         }
@@ -995,6 +1145,7 @@ class AuthRepository(
     suspend fun signOut() {
         withContext(NonCancellable) {
             clearCachedAccount()
+            clearPendingSignupDraft()
             val uid = auth.currentUser?.uid
             if (!uid.isNullOrBlank()) {
                 updatePresence(uid, isOnline = false)
@@ -1027,6 +1178,7 @@ class AuthRepository(
                 displayName = json.optString("displayName", ""),
                 bigoId = json.optString("bigoId", ""),
                 bigoIdLower = json.optString("bigoIdLower", ""),
+                hirayaId = json.optString("hirayaId", ""),
                 profilePicture = json.optString("profilePicture", ""),
                 coverPhoto = json.optString("coverPhoto", ""),
                 bio = json.optString("bio", ""),
@@ -1054,6 +1206,7 @@ class AuthRepository(
                 city = json.optString("city", ""),
                 familyName = json.optString("familyName", ""),
                 gender = json.optString("gender", ""),
+                birthdate = json.optString("birthdate", ""),
                 age = if (json.has("age") && !json.isNull("age")) json.optInt("age") else null,
                 height = json.optString("height", ""),
                 weight = json.optString("weight", ""),
@@ -1079,6 +1232,7 @@ class AuthRepository(
                 put("displayName", account.displayName)
                 put("bigoId", account.bigoId)
                 put("bigoIdLower", account.bigoIdLower)
+                put("hirayaId", account.hirayaId)
                 put("profilePicture", avatarToCache)
                 put("coverPhoto", coverToCache)
                 put("bio", account.bio)
@@ -1102,6 +1256,7 @@ class AuthRepository(
                 put("city", account.city)
                 put("familyName", account.familyName)
                 put("gender", account.gender)
+                put("birthdate", account.birthdate)
                 if (account.age != null) put("age", account.age)
                 put("height", account.height)
                 put("weight", account.weight)
@@ -1155,6 +1310,7 @@ class AuthRepository(
             displayName = data["displayName"] as? String ?: "",
             bigoId = data["bigoId"] as? String ?: "",
             bigoIdLower = data["bigoIdLower"] as? String ?: "",
+            hirayaId = data["hirayaId"] as? String ?: "",
             profilePicture = data["profilePicture"] as? String ?: "",
             coverPhoto = data["coverPhoto"] as? String ?: "",
             bio = data["bio"] as? String ?: "",
@@ -1184,6 +1340,7 @@ class AuthRepository(
             city = data["city"] as? String ?: "",
             familyName = data["familyName"] as? String ?: "",
             gender = data["gender"] as? String ?: "",
+            birthdate = data["birthdate"] as? String ?: "",
             age = (data["age"] as? Number)?.toInt(),
             height = data["height"] as? String ?: "",
             weight = data["weight"] as? String ?: "",

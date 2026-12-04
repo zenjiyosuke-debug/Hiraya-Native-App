@@ -94,6 +94,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.core.LocalIsGuestPreviewSession
 import com.example.core.LocalNetworkAppState
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.TimeUtils
@@ -889,13 +890,19 @@ fun MediaFeedScreen(
                     )
                     IconButton(
                         onClick = {
-                            onAddComment(selectedPostIdForComments, commentText)
-                            commentText = ""
+                            if (isLocalGuestSession || networkState.canExecuteOnlineAction) {
+                                onAddComment(selectedPostIdForComments, commentText)
+                                commentText = ""
+                            } else {
+                                // Invoke callback so ViewModel displays offline feedback WITHOUT clearing draft text.
+                                onAddComment(selectedPostIdForComments, commentText)
+                            }
                         },
                         enabled = commentText.isNotBlank() && !account.isMuted,
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
+                            .testTag("media_send_comment_button")
                             .background(
                                 Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
                             )
@@ -1152,13 +1159,16 @@ private fun VideoReelPage(
     var playbackState by remember(post.id) { mutableIntStateOf(player.playbackState) }
     var hasRenderedFirstFrame by remember(post.id) { mutableStateOf(false) }
 
-    LaunchedEffect(isPlayingPage, userPaused) {
-        player.playWhenReady = isPlayingPage && !userPaused
+    val videoNetState = LocalNetworkAppState.current
+    val videoIsGuest = LocalIsGuestPreviewSession.current
+    val allowVideoStreaming = videoIsGuest || videoNetState.canExecuteOnlineAction
+    LaunchedEffect(isPlayingPage, userPaused, allowVideoStreaming) {
+        player.playWhenReady = isPlayingPage && !userPaused && allowVideoStreaming
     }
-    LaunchedEffect(player, isPlayingPage, userPaused) {
+    LaunchedEffect(player, isPlayingPage, userPaused, allowVideoStreaming) {
         positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
         durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
-        if (!isPlayingPage || userPaused) return@LaunchedEffect
+        if (!isPlayingPage || userPaused || !allowVideoStreaming) return@LaunchedEffect
         while (true) {
             delay(250L)
             positionMs = player.currentPosition.coerceAtLeast(0L).toInt()

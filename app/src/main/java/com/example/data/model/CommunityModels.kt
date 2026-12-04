@@ -89,6 +89,7 @@ data class UserAccount(
     val displayName: String = "",
     val bigoId: String = "",
     val bigoIdLower: String = "",
+    val hirayaId: String = "",
     val profilePicture: String = "",
     val coverPhoto: String = "",
     val bio: String = "",
@@ -111,6 +112,7 @@ data class UserAccount(
     val city: String = "",
     val familyName: String = "",
     val gender: String = "",
+    val birthdate: String = "",
     val age: Int? = null,
     val height: String = "",
     val weight: String = "",
@@ -122,6 +124,7 @@ data class UserAccount(
 ) {
     val roleEnum: CommunityRole get() = CommunityRole.fromString(familyRole)
     val statusEnum: AccountStatus get() = AccountStatus.fromString(accountStatus)
+    val resolvedHirayaId: String get() = hirayaId.ifBlank { bigoId }
 }
 
 @Keep
@@ -133,6 +136,7 @@ data class MemberDirectoryProfile(
     val displayName: String = "",
     val bigoId: String = "",
     val bigoIdLower: String = "",
+    val hirayaId: String = "",
     val profilePicture: String = "",
     val coverPhoto: String = "",
     val bio: String = "",
@@ -163,6 +167,7 @@ data class MemberDirectoryProfile(
     val lastActive: Timestamp? = null
 ) {
     val roleEnum: CommunityRole get() = CommunityRole.fromString(familyRole)
+    val resolvedHirayaId: String get() = hirayaId.ifBlank { bigoId }
 }
 
 @Keep

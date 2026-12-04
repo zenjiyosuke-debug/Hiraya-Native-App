@@ -7,6 +7,10 @@ import androidx.core.text.HtmlCompat
 import com.example.core.FirestoreErrorHandler
 import com.example.core.FirestoreRestClient
 import com.example.core.FirestoreRestWrite
+import com.example.core.MessageDeliveryCoordinator
+import com.example.core.NetworkAppState
+import com.example.core.OfflineNetworkException
+import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
 import com.example.core.SecretsConfig
 import com.example.core.StartupDiagnostics
@@ -69,8 +73,14 @@ class DiscoveryLiveRepository(
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val backendBridge: BackendBridgeClient,
-    private val restClient: FirestoreRestClient? = null
+    private val restClient: FirestoreRestClient? = null,
+    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() }
 ) {
+    private fun checkOnlineOrFailure(): OfflineNetworkException? {
+        val perm = OnlineActionGuard.evaluateStandardAction(networkStateProvider())
+        return if (perm.isAllowed) null
+        else OfflineNetworkException(perm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE)
+    }
     private val backgroundScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO +
             StartupDiagnostics.coroutineExceptionHandler("DiscoveryLiveRepository", context)
@@ -388,6 +398,7 @@ class DiscoveryLiveRepository(
         setupConfig: LiveRoomSetupConfig,
         knownFollowerUids: List<String> = emptyList()
     ): Result<LiveRoom> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val firebaseUser = auth.currentUser
         if (firebaseUser == null) {
             Log.e(DIAG_TAG, "[createLiveRoom] Aborted: FirebaseAuth.currentUser is null (accountUid=${account.uid})")
@@ -947,6 +958,7 @@ class DiscoveryLiveRepository(
         isCameraOn: Boolean,
         isMicOn: Boolean
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         if (account.uid == room.hostUid) {
             return Result.failure(IllegalArgumentException("Host already holds the main stage."))
         }
@@ -987,6 +999,7 @@ class DiscoveryLiveRepository(
         isCameraOn: Boolean,
         isMicOn: Boolean
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         if (account.uid == room.hostUid) {
             return Result.failure(IllegalArgumentException("Host already holds the main stage."))
         }
@@ -1227,8 +1240,10 @@ class DiscoveryLiveRepository(
         text: String,
         type: String = "chat",
         giftId: String = "",
-        giftIcon: String = ""
+        giftIcon: String = "",
+        clientMessageId: String? = null
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanText = text.trim().take(400)
         if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Message cannot be empty."))
@@ -1245,7 +1260,12 @@ class DiscoveryLiveRepository(
                 if (giftIcon.isNotBlank()) put("giftIcon", giftIcon)
                 put("createdAt", FieldValue.serverTimestamp())
             }
-            firestore.collection("liveRooms").document(roomId).collection("messages").add(payload).await()
+            val col = firestore.collection("liveRooms").document(roomId).collection("messages")
+            if (!clientMessageId.isNullOrBlank()) {
+                col.document(MessageDeliveryCoordinator.sanitizeId(clientMessageId)).set(payload).await()
+            } else {
+                col.add(payload).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1327,6 +1347,7 @@ class DiscoveryLiveRepository(
         emojiId: String,
         account: UserAccount
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         if (roomId.isBlank()) return Result.failure(IllegalArgumentException("Room unavailable."))
         if (seatIndex !in -1..11) return Result.failure(IllegalArgumentException("Invalid seat position."))
@@ -1360,6 +1381,7 @@ class DiscoveryLiveRepository(
     }
 
     suspend fun requestSeat(roomId: String, account: UserAccount, mode: String = "voice"): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         return try {
             firestore.collection("liveRooms").document(roomId)
@@ -1535,6 +1557,7 @@ class DiscoveryLiveRepository(
         opponentRoom: LiveRoom,
         durationSec: Int = 180
     ): Result<String> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val battleId = "pk_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(4)}"
         return try {
             firestore.collection("pkBattles").document(battleId).set(

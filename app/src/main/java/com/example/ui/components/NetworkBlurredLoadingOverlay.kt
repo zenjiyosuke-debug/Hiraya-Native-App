@@ -61,9 +61,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.GiftTransactionRecord
 import com.example.core.ManualRefreshState
 import com.example.core.NetworkAppState
 import com.example.core.NetworkConnectivityTier
+import com.example.core.NetworkPhase
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaPink
@@ -605,3 +607,173 @@ fun LiveRoomConnectionFailureOverlay(
         }
     }
 }
+
+/**
+ * Subtle, non-blocking top status pill used during progressive degradation:
+ * - [NetworkPhase.CONNECTION_LOST_GRACE_PERIOD]: informs user internet dropped while keeping
+ *   previously rendered content visible & scrollable (online actions remain paused).
+ * - [NetworkPhase.RECONNECTING]: displays compact progress while verifying real reachability.
+ * - [NetworkAppState.showBackOnlineBanner]: displays brief emerald confirmation on recovery.
+ * - [NetworkPhase.WEAK_CONNECTION]: optionally displays compact weak-signal cue (e.g. inside Live).
+ */
+@Composable
+fun NetworkGraceStatusBanner(
+    networkState: NetworkAppState,
+    modifier: Modifier = Modifier,
+    showWeakConnectionPill: Boolean = false,
+    testTag: String = "network_grace_banner"
+) {
+    val label: String? = when {
+        networkState.phase == NetworkPhase.CONNECTION_LOST_GRACE_PERIOD ->
+            stringResource(R.string.network_grace_connection_lost_pill)
+        networkState.phase == NetworkPhase.RECONNECTING ->
+            stringResource(R.string.network_reconnecting_pill)
+        networkState.showBackOnlineBanner && networkState.hasInternetAccess ->
+            stringResource(R.string.network_back_online_pill)
+        showWeakConnectionPill && networkState.phase == NetworkPhase.WEAK_CONNECTION ->
+            stringResource(R.string.network_weak_connection_pill)
+        else -> null
+    }
+    val accent: Color = when {
+        networkState.phase == NetworkPhase.CONNECTION_LOST_GRACE_PERIOD -> HirayaChampagneGold
+        networkState.phase == NetworkPhase.RECONNECTING -> Color(0xFF93C5FD)
+        networkState.showBackOnlineBanner && networkState.hasInternetAccess -> HirayaEmerald
+        else -> Color(0xFFFBBF24)
+    }
+
+    AnimatedVisibility(
+        visible = label != null,
+        enter = fadeIn(animationSpec = tween(160)),
+        exit = fadeOut(animationSpec = tween(180)),
+        modifier = modifier
+    ) {
+        if (label != null) {
+            Surface(
+                color = HirayaVoid.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+                modifier = Modifier.testTag(testTag)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when {
+                        networkState.phase == NetworkPhase.RECONNECTING -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.8.dp,
+                                color = accent
+                            )
+                        }
+                        networkState.showBackOnlineBanner && networkState.hasInternetAccess -> {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudDone,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        networkState.phase == NetworkPhase.CONNECTION_LOST_GRACE_PERIOD -> {
+                            Icon(
+                                imageVector = Icons.Rounded.SignalWifiOff,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = label,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Reconciliation alert banner rendered when a diamond gift transaction times out or loses
+ * connectivity mid-flight (`PENDING_UNKNOWN`), allowing explicit server status verification
+ * instead of unsafe duplicate submission.
+ */
+@Composable
+fun PendingGiftReconciliationBar(
+    record: GiftTransactionRecord,
+    canCheckNow: Boolean,
+    onCheckStatus: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = Color(0xEE2B1E12),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, HirayaChampagneGold.copy(alpha = 0.6f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("pending_gift_reconciliation_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = stringResource(R.string.gift_pending_reconcile_title),
+                tint = HirayaChampagneGold,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.gift_pending_reconcile_title),
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${record.giftIcon} ${record.giftName} x${record.quantity} (${record.totalDiamonds} 💎) · ${stringResource(R.string.gift_pending_reconcile_subtitle)}",
+                    color = HirayaTextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp
+                )
+            }
+            Surface(
+                color = if (canCheckNow) HirayaChampagneGold else HirayaSurfaceElevated,
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(enabled = canCheckNow) { onCheckStatus(record.idempotencyKey) }
+                    .testTag("gift_check_status_button")
+            ) {
+                Box(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = stringResource(R.string.gift_check_status_button),
+                        color = if (canCheckNow) HirayaVoid else HirayaTextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+

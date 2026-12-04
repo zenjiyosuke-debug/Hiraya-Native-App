@@ -145,7 +145,7 @@ test("Unauthenticated users cannot list memberDirectory, liveRooms, or write pos
   );
 });
 
-test("Kotlin completeProfile batch create + profile update + query parity", async () => {
+test("Server-provisioned profile + own profile update + query parity + admin moderation (client create blocked)", async () => {
   const aliceCtx = testEnv.authenticatedContext(ALICE_UID, {
     email: "alice@example.com",
     email_verified: true,
@@ -153,19 +153,20 @@ test("Kotlin completeProfile batch create + profile update + query parity", asyn
   const aliceDb = getDb(aliceCtx);
   const ts = serverTimestamp(aliceDb);
 
-  const batch = aliceDb.batch();
-  batch.set(aliceDb.collection("usernames").doc("alice_live"), {
+  // Direct client-side 5-doc profile creation MUST be denied (server-only via Admin SDK)
+  const blockedClientBatch = aliceDb.batch();
+  blockedClientBatch.set(aliceDb.collection("usernames").doc("alice_live"), {
     uid: ALICE_UID,
     username: "alice_live",
     createdAt: ts,
   });
-  batch.set(aliceDb.collection("bigoIds").doc("100888999"), {
+  blockedClientBatch.set(aliceDb.collection("bigoIds").doc("100888999"), {
     uid: ALICE_UID,
     bigoId: "100888999",
     createdAt: ts,
     updatedAt: ts,
   });
-  batch.set(aliceDb.collection("users").doc(ALICE_UID), {
+  blockedClientBatch.set(aliceDb.collection("users").doc(ALICE_UID), {
     uid: ALICE_UID,
     email: "alice@example.com",
     username: "alice_live",
@@ -196,7 +197,7 @@ test("Kotlin completeProfile batch create + profile update + query parity", asyn
     updatedAt: ts,
     lastActive: ts,
   });
-  batch.set(aliceDb.collection("memberDirectory").doc(ALICE_UID), {
+  blockedClientBatch.set(aliceDb.collection("memberDirectory").doc(ALICE_UID), {
     uid: ALICE_UID,
     username: "alice_live",
     usernameLower: "alice_live",
@@ -223,14 +224,98 @@ test("Kotlin completeProfile batch create + profile update + query parity", asyn
     updatedAt: ts,
     lastActive: ts,
   });
-  batch.set(aliceDb.collection("wallets").doc(ALICE_UID), {
+  blockedClientBatch.set(aliceDb.collection("wallets").doc(ALICE_UID), {
     uid: ALICE_UID,
     diamondBalance: 0,
     earningsDiamonds: 0,
     totalRecharged: 0,
     totalSpent: 0,
   });
-  await assertSucceeds(batch.commit());
+  await assertFails(blockedClientBatch.commit());
+
+  // Seed account via Admin SDK simulation (withSecurityRulesDisabled)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminSeedDb = getDb(ctx);
+    const seedTs = serverTimestamp(adminSeedDb);
+    const seedBatch = adminSeedDb.batch();
+    seedBatch.set(adminSeedDb.collection("usernames").doc("alice_live"), {
+      uid: ALICE_UID,
+      username: "alice_live",
+      createdAt: seedTs,
+    });
+    seedBatch.set(adminSeedDb.collection("bigoIds").doc("100888999"), {
+      uid: ALICE_UID,
+      bigoId: "100888999",
+      createdAt: seedTs,
+      updatedAt: seedTs,
+    });
+    seedBatch.set(adminSeedDb.collection("users").doc(ALICE_UID), {
+      uid: ALICE_UID,
+      email: "alice@example.com",
+      username: "alice_live",
+      usernameLower: "alice_live",
+      displayName: "Alice",
+      bigoId: "100888999",
+      bigoIdLower: "100888999",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "Hello HIRAYA",
+      familyRole: "Member",
+      accountStatus: "approved",
+      isMuted: false,
+      socialLinks: {},
+      notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+      fcmTokens: [],
+      blockedUids: [],
+      vipLevel: 0,
+      userLevel: 1,
+      xp: 0,
+      isVerifiedBadge: false,
+      isCreatorBadge: false,
+      country: "Philippines",
+      city: "Metro Manila",
+      familyName: "HIRAYA",
+      privacyPrefs: { showOnlineStatus: true, allowDmsFromEveryone: true, showGiftsReceived: true },
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      lastActive: seedTs,
+    });
+    seedBatch.set(adminSeedDb.collection("memberDirectory").doc(ALICE_UID), {
+      uid: ALICE_UID,
+      username: "alice_live",
+      usernameLower: "alice_live",
+      displayName: "Alice",
+      bigoId: "100888999",
+      bigoIdLower: "100888999",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "Hello HIRAYA",
+      familyRole: "Member",
+      accountStatus: "approved",
+      isMuted: false,
+      socialLinks: {},
+      isOnline: true,
+      vipLevel: 0,
+      userLevel: 1,
+      xp: 0,
+      isVerifiedBadge: false,
+      isCreatorBadge: false,
+      country: "Philippines",
+      city: "Metro Manila",
+      familyName: "HIRAYA",
+      createdAt: seedTs,
+      updatedAt: seedTs,
+      lastActive: seedTs,
+    });
+    seedBatch.set(adminSeedDb.collection("wallets").doc(ALICE_UID), {
+      uid: ALICE_UID,
+      diamondBalance: 0,
+      earningsDiamonds: 0,
+      totalRecharged: 0,
+      totalSpent: 0,
+    });
+    await seedBatch.commit();
+  });
 
   // Own profile batch update (users + memberDirectory) matches updateOwnProfile()
   const updateBatch = aliceDb.batch();
@@ -1831,3 +1916,645 @@ test("YouTube watch-party sync is strictly host-only and guest seat leave remove
   );
   assert.equal(afterLeaveSnap.size, 0);
 });
+
+test("HIRAYA identity security hardening: all 7 audit gaps denied, permanent IDs locked, PII isolated", async () => {
+  const unauthDb = getDb(testEnv.unauthenticatedContext());
+  const aliceCtx = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice.signup@example.com",
+    email_verified: true,
+  });
+  const bobCtx = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob.signup@example.com",
+    email_verified: true,
+  });
+  const unverifiedCtx = testEnv.authenticatedContext("unverified_user_003", {
+    email: "unverified@example.com",
+    email_verified: false,
+  });
+  const adminCtx = testEnv.authenticatedContext("admin_hiraya_001", {
+    email: "markanthonydelmundo20@gmail.com",
+    email_verified: true,
+  });
+
+  const aliceDb = getDb(aliceCtx);
+  const bobDb = getDb(bobCtx);
+  const unverifiedDb = getDb(unverifiedCtx);
+  const adminDb = getDb(adminCtx);
+
+  const hryId = "HRY-48291037";
+  const hryKey = hryId.toLowerCase();
+
+  // Helper to construct a full user payload
+  const buildUserDoc = (uid, email, username, bigoId, hirayaId, ts, extra = {}) => ({
+    uid,
+    email,
+    username,
+    usernameLower: username.toLowerCase(),
+    displayName: "Test Member",
+    bigoId,
+    bigoIdLower: bigoId.toLowerCase(),
+    ...(hirayaId ? { hirayaId } : {}),
+    profilePicture: "",
+    coverPhoto: "",
+    bio: "Official HIRAYA community member.",
+    familyRole: "Member",
+    accountStatus: "approved",
+    isMuted: false,
+    socialLinks: {},
+    notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+    fcmTokens: [],
+    blockedUids: [],
+    vipLevel: 0,
+    userLevel: 1,
+    xp: 0,
+    isVerifiedBadge: false,
+    isCreatorBadge: false,
+    country: "Philippines",
+    city: "Metro Manila",
+    familyName: "HIRAYA",
+    gender: "Female",
+    birthdate: "2000-05-14",
+    age: 26,
+    privacyPrefs: { showOnlineStatus: true, allowDmsFromEveryone: true, showGiftsReceived: true },
+    createdAt: ts,
+    updatedAt: ts,
+    lastActive: ts,
+    ...extra,
+  });
+
+  const buildDirDoc = (uid, username, bigoId, hirayaId, ts, extra = {}) => ({
+    uid,
+    username,
+    usernameLower: username.toLowerCase(),
+    displayName: "Test Member",
+    bigoId,
+    bigoIdLower: bigoId.toLowerCase(),
+    ...(hirayaId ? { hirayaId } : {}),
+    profilePicture: "",
+    coverPhoto: "",
+    bio: "Official HIRAYA community member.",
+    familyRole: "Member",
+    accountStatus: "approved",
+    isMuted: false,
+    socialLinks: {},
+    isOnline: true,
+    vipLevel: 0,
+    userLevel: 1,
+    xp: 0,
+    isVerifiedBadge: false,
+    isCreatorBadge: false,
+    country: "Philippines",
+    city: "Metro Manila",
+    familyName: "HIRAYA",
+    gender: "Female",
+    age: 26,
+    createdAt: ts,
+    updatedAt: ts,
+    lastActive: ts,
+    ...extra,
+  });
+
+  // Seed Alice via trusted backend simulation (Admin SDK)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const seedDb = getDb(ctx);
+    const seedTs = serverTimestamp(seedDb);
+    const seedBatch = seedDb.batch();
+    seedBatch.set(seedDb.collection("usernames").doc("alice_hiraya"), {
+      uid: ALICE_UID,
+      username: "alice_hiraya",
+      createdAt: seedTs,
+    });
+    seedBatch.set(seedDb.collection("bigoIds").doc(hryKey), {
+      uid: ALICE_UID,
+      bigoId: hryId,
+      createdAt: seedTs,
+      updatedAt: seedTs,
+    });
+    seedBatch.set(
+      seedDb.collection("users").doc(ALICE_UID),
+      buildUserDoc(ALICE_UID, "alice.signup@example.com", "alice_hiraya", hryId, hryId, seedTs, {
+        displayName: "Alice Santos",
+      })
+    );
+    seedBatch.set(
+      seedDb.collection("memberDirectory").doc(ALICE_UID),
+      buildDirDoc(ALICE_UID, "alice_hiraya", hryId, hryId, seedTs, {
+        displayName: "Alice Santos",
+      })
+    );
+    seedBatch.set(seedDb.collection("wallets").doc(ALICE_UID), {
+      uid: ALICE_UID,
+      diamondBalance: 0,
+      earningsDiamonds: 0,
+      totalRecharged: 0,
+      totalSpent: 0,
+    });
+    await seedBatch.commit();
+  });
+
+  // -----------------------------------------------------------------------
+  // GAP 2: Client-chosen vanity IDs (HRY-88888888) and custom IDs MUST FAIL
+  // -----------------------------------------------------------------------
+  const bobTs = serverTimestamp(bobDb);
+  const vanityBatch = bobDb.batch();
+  vanityBatch.set(bobDb.collection("usernames").doc("bob_vanity"), {
+    uid: BOB_UID,
+    username: "bob_vanity",
+    createdAt: bobTs,
+  });
+  vanityBatch.set(bobDb.collection("bigoIds").doc("hry-88888888"), {
+    uid: BOB_UID,
+    bigoId: "HRY-88888888",
+    createdAt: bobTs,
+    updatedAt: bobTs,
+  });
+  vanityBatch.set(
+    bobDb.collection("users").doc(BOB_UID),
+    buildUserDoc(BOB_UID, "bob.signup@example.com", "bob_vanity", "HRY-88888888", "HRY-88888888", bobTs)
+  );
+  vanityBatch.set(
+    bobDb.collection("memberDirectory").doc(BOB_UID),
+    buildDirDoc(BOB_UID, "bob_vanity", "HRY-88888888", "HRY-88888888", bobTs)
+  );
+  await assertFails(vanityBatch.commit());
+
+  // Custom non-HRY ID direct client signup MUST FAIL
+  const customBatch = bobDb.batch();
+  customBatch.set(bobDb.collection("usernames").doc("bob_custom"), {
+    uid: BOB_UID,
+    username: "bob_custom",
+    createdAt: bobTs,
+  });
+  customBatch.set(bobDb.collection("bigoIds").doc("custom_vip_id"), {
+    uid: BOB_UID,
+    bigoId: "custom_vip_id",
+    createdAt: bobTs,
+    updatedAt: bobTs,
+  });
+  customBatch.set(
+    bobDb.collection("users").doc(BOB_UID),
+    buildUserDoc(BOB_UID, "bob.signup@example.com", "bob_custom", "custom_vip_id", null, bobTs)
+  );
+  customBatch.set(
+    bobDb.collection("memberDirectory").doc(BOB_UID),
+    buildDirDoc(BOB_UID, "bob_custom", "custom_vip_id", null, bobTs)
+  );
+  await assertFails(customBatch.commit());
+
+  // Individual users/{uid} client create MUST FAIL (even if Admin or verified)
+  await assertFails(
+    bobDb.collection("users").doc(BOB_UID).set(
+      buildUserDoc(BOB_UID, "bob.signup@example.com", "bob_direct", "HRY-77123456", "HRY-77123456", bobTs)
+    )
+  );
+  await assertFails(
+    adminDb.collection("users").doc(BOB_UID).set(
+      buildUserDoc(BOB_UID, "bob.signup@example.com", "bob_admin", "HRY-77123456", "HRY-77123456", serverTimestamp(adminDb))
+    )
+  );
+
+  // -----------------------------------------------------------------------
+  // GAP 5: Unverified email/password user profile creation MUST FAIL
+  // -----------------------------------------------------------------------
+  const unvTs = serverTimestamp(unverifiedDb);
+  const unvBatch = unverifiedDb.batch();
+  unvBatch.set(unverifiedDb.collection("usernames").doc("unv_user"), {
+    uid: "unverified_user_003",
+    username: "unv_user",
+    createdAt: unvTs,
+  });
+  unvBatch.set(unverifiedDb.collection("bigoIds").doc("hry-55551234"), {
+    uid: "unverified_user_003",
+    bigoId: "HRY-55551234",
+    createdAt: unvTs,
+    updatedAt: unvTs,
+  });
+  unvBatch.set(
+    unverifiedDb.collection("users").doc("unverified_user_003"),
+    buildUserDoc("unverified_user_003", "unverified@example.com", "unv_user", "HRY-55551234", "HRY-55551234", unvTs)
+  );
+  unvBatch.set(
+    unverifiedDb.collection("memberDirectory").doc("unverified_user_003"),
+    buildDirDoc("unverified_user_003", "unv_user", "HRY-55551234", "HRY-55551234", unvTs)
+  );
+  await assertFails(unvBatch.commit());
+
+  // -----------------------------------------------------------------------
+  // GAP 1: Existing user squatting arbitrary HIRAYA IDs or usernames MUST FAIL
+  // -----------------------------------------------------------------------
+  const aliceTs = serverTimestamp(aliceDb);
+  await assertFails(
+    aliceDb.collection("bigoIds").doc("hry-00000001").set({
+      uid: ALICE_UID,
+      bigoId: "HRY-00000001",
+      createdAt: aliceTs,
+      updatedAt: aliceTs,
+    })
+  );
+  // Duplicate HIRAYA ID reservation by Bob MUST FAIL
+  await assertFails(
+    bobDb.collection("bigoIds").doc(hryKey).set({
+      uid: BOB_UID,
+      bigoId: hryId,
+      createdAt: bobTs,
+      updatedAt: bobTs,
+    })
+  );
+  // Bootstrapped admin client creating arbitrary bigoIds MUST FAIL (server-only Admin SDK)
+  await assertFails(
+    adminDb.collection("bigoIds").doc("hry-00000002").set({
+      uid: BOB_UID,
+      bigoId: "HRY-00000002",
+      createdAt: serverTimestamp(adminDb),
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+  // Existing user squatting an extra username without updating own users/{uid}.usernameLower MUST FAIL
+  await assertFails(
+    aliceDb.collection("usernames").doc("squatted_handle").set({
+      uid: ALICE_UID,
+      username: "squatted_handle",
+      createdAt: aliceTs,
+    })
+  );
+  // Unprofiled user reserving a username directly MUST FAIL
+  await assertFails(
+    bobDb.collection("usernames").doc("bob_squat").set({
+      uid: BOB_UID,
+      username: "bob_squat",
+      createdAt: bobTs,
+    })
+  );
+  // Existing user deleting their own active username lock without switching MUST FAIL
+  await assertFails(aliceDb.collection("usernames").doc("alice_hiraya").delete());
+
+  // -----------------------------------------------------------------------
+  // GAP 3: memberDirectory HIRAYA ID spoofing on create OR update MUST FAIL
+  // -----------------------------------------------------------------------
+  await assertFails(
+    bobDb.collection("memberDirectory").doc(BOB_UID).set(
+      buildDirDoc(BOB_UID, "bob_spoof", hryId, hryId, bobTs)
+    )
+  );
+  await assertFails(
+    aliceDb.collection("memberDirectory").doc(ALICE_UID).update({
+      hirayaId: "HRY-99999999",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("memberDirectory").doc(ALICE_UID).update({
+      bigoId: "HRY-99999999",
+      bigoIdLower: "hry-99999999",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  await assertFails(
+    adminDb.collection("memberDirectory").doc(ALICE_UID).update({
+      hirayaId: "HRY-99999999",
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+  await assertFails(
+    adminDb.collection("memberDirectory").doc(ALICE_UID).update({
+      bigoId: "HRY-99999999",
+      bigoIdLower: "hry-99999999",
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+
+  // -----------------------------------------------------------------------
+  // GAP 4: Unauthenticated probing of usernames and bigoIds MUST FAIL
+  // -----------------------------------------------------------------------
+  await assertFails(unauthDb.collection("usernames").doc("alice_hiraya").get());
+  await assertFails(unauthDb.collection("bigoIds").doc(hryKey).get());
+  await assertFails(unauthDb.collection("usernames").get());
+  await assertFails(unauthDb.collection("bigoIds").get());
+  // Authenticated single-doc get succeeds; list still denied
+  await assertSucceeds(aliceDb.collection("usernames").doc("alice_hiraya").get());
+  await assertSucceeds(aliceDb.collection("bigoIds").doc(hryKey).get());
+  await assertFails(aliceDb.collection("usernames").get());
+  await assertFails(aliceDb.collection("bigoIds").get());
+
+  // -----------------------------------------------------------------------
+  // GAP 7: Permanent identity fields & birthdate immutable for owner AND admin
+  // -----------------------------------------------------------------------
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      hirayaId: "HRY-99999999",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      bigoId: "HRY-99999999",
+      bigoIdLower: "hry-99999999",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      birthdate: "1995-01-01",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  // Admin also CANNOT modify hirayaId, bigoId, bigoIdLower, or birthdate (prevents divergence)
+  const adminDivergeBatch = adminDb.batch();
+  adminDivergeBatch.update(adminDb.collection("users").doc(ALICE_UID), {
+    bigoId: "HRY-11112222",
+    bigoIdLower: "hry-11112222",
+    updatedAt: serverTimestamp(adminDb),
+  });
+  adminDivergeBatch.update(adminDb.collection("memberDirectory").doc(ALICE_UID), {
+    bigoId: "HRY-11112222",
+    bigoIdLower: "hry-11112222",
+    updatedAt: serverTimestamp(adminDb),
+  });
+  await assertFails(adminDivergeBatch.commit());
+
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      hirayaId: "HRY-11112222",
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+  await assertFails(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      birthdate: "1995-01-01",
+      updatedAt: serverTimestamp(adminDb),
+    })
+  );
+
+  // Cross-user read of Alice's private users/{uid} (with birthdate/email) MUST FAIL
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
+
+  // Adding a password field on update MUST FAIL
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      password: "should_never_be_stored",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Storing birthdate inside public memberDirectory MUST FAIL (zero PII)
+  await assertFails(
+    aliceDb.collection("memberDirectory").doc(ALICE_UID).update({
+      birthdate: "2000-05-14",
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Positive check: Owner CAN still update displayName + gender normally (syncing memberDirectory)
+  const validEdit = aliceDb.batch();
+  validEdit.update(aliceDb.collection("users").doc(ALICE_UID), {
+    displayName: "Alice S.",
+    gender: "Prefer not to say",
+    updatedAt: serverTimestamp(aliceDb),
+    lastActive: serverTimestamp(aliceDb),
+  });
+  validEdit.update(aliceDb.collection("memberDirectory").doc(ALICE_UID), {
+    displayName: "Alice S.",
+    gender: "Prefer not to say",
+    updatedAt: serverTimestamp(aliceDb),
+    lastActive: serverTimestamp(aliceDb),
+  });
+  await assertSucceeds(validEdit.commit());
+
+  // Public memberDirectory read contains zero birthdate/email/password
+  const dirSnap = await assertSucceeds(aliceDb.collection("memberDirectory").doc(ALICE_UID).get());
+  const dirData = dirSnap.data();
+  assert.equal(dirData.hirayaId, hryId);
+  assert.equal(dirData.birthdate, undefined);
+  assert.equal(dirData.email, undefined);
+  assert.equal(dirData.password, undefined);
+
+  // -----------------------------------------------------------------------
+  // GAP 6: Permanent bigoIds reservation CANNOT be updated or deleted by anyone (including admin)
+  // -----------------------------------------------------------------------
+  await assertFails(
+    aliceDb.collection("bigoIds").doc(hryKey).update({
+      uid: BOB_UID,
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+  await assertFails(aliceDb.collection("bigoIds").doc(hryKey).delete());
+  await assertFails(bobDb.collection("bigoIds").doc(hryKey).delete());
+  await assertFails(adminDb.collection("bigoIds").doc(hryKey).delete());
+
+  // Even after admin deletes users/{uid}, bigoIds/{hryKey} stays locked permanently (no ID reuse)
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).delete());
+  await assertFails(adminDb.collection("bigoIds").doc(hryKey).delete());
+  await assertFails(
+    bobDb.collection("bigoIds").doc(hryKey).set({
+      uid: BOB_UID,
+      bigoId: hryId,
+      createdAt: serverTimestamp(bobDb),
+      updatedAt: serverTimestamp(bobDb),
+    })
+  );
+});
+
+test("Legacy pre-update accounts remain compatible after security hardening", async () => {
+  const LEGACY_UID = "legacy_member_001";
+  const legacyCtx = testEnv.authenticatedContext(LEGACY_UID, {
+    email: "legacy@example.com",
+    email_verified: true,
+  });
+  const adminCtx = testEnv.authenticatedContext("admin_hiraya_001", {
+    email: "markanthonydelmundo20@gmail.com",
+    email_verified: true,
+  });
+  const legacyDb = getDb(legacyCtx);
+  const adminDb = getDb(adminCtx);
+
+  // Seed legacy user WITHOUT hirayaId and WITHOUT birthdate
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = getDb(ctx);
+    const ts = serverTimestamp(db);
+    await db.collection("usernames").doc("legacy_one").set({
+      uid: LEGACY_UID,
+      username: "legacy_one",
+      createdAt: ts,
+    });
+    await db.collection("bigoIds").doc("legacy_bigo_99").set({
+      uid: LEGACY_UID,
+      bigoId: "legacy_bigo_99",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    await db.collection("users").doc(LEGACY_UID).set({
+      uid: LEGACY_UID,
+      email: "legacy@example.com",
+      username: "legacy_one",
+      usernameLower: "legacy_one",
+      displayName: "Legacy Creator",
+      bigoId: "legacy_bigo_99",
+      bigoIdLower: "legacy_bigo_99",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "OG member",
+      familyRole: "Member",
+      accountStatus: "approved",
+      isMuted: false,
+      socialLinks: {},
+      notificationPrefs: { groupChat: true, directMessages: true, announcements: true, pushEnabled: false },
+      fcmTokens: [],
+      blockedUids: [],
+      vipLevel: 1,
+      userLevel: 5,
+      xp: 250,
+      isVerifiedBadge: false,
+      isCreatorBadge: false,
+      country: "Philippines",
+      city: "Cebu",
+      familyName: "HIRAYA",
+      privacyPrefs: { showOnlineStatus: true, allowDmsFromEveryone: true, showGiftsReceived: true },
+      createdAt: ts,
+      updatedAt: ts,
+      lastActive: ts,
+    });
+    await db.collection("memberDirectory").doc(LEGACY_UID).set({
+      uid: LEGACY_UID,
+      username: "legacy_one",
+      usernameLower: "legacy_one",
+      displayName: "Legacy Creator",
+      bigoId: "legacy_bigo_99",
+      bigoIdLower: "legacy_bigo_99",
+      profilePicture: "",
+      coverPhoto: "",
+      bio: "OG member",
+      familyRole: "Member",
+      accountStatus: "approved",
+      isMuted: false,
+      socialLinks: {},
+      isOnline: true,
+      vipLevel: 1,
+      userLevel: 5,
+      xp: 250,
+      isVerifiedBadge: false,
+      isCreatorBadge: false,
+      country: "Philippines",
+      city: "Cebu",
+      familyName: "HIRAYA",
+      createdAt: ts,
+      updatedAt: ts,
+      lastActive: ts,
+    });
+  });
+
+  // 1. Owner reads own legacy profile
+  const ownSnap = await assertSucceeds(legacyDb.collection("users").doc(LEGACY_UID).get());
+  assert.equal(ownSnap.data().bigoId, "legacy_bigo_99");
+  assert.equal(ownSnap.data().hirayaId, undefined);
+
+  // 2. Owner executes full profile edit batch (synced to memberDirectory)
+  const ts1 = serverTimestamp(legacyDb);
+  const fullEdit = legacyDb.batch();
+  fullEdit.update(legacyDb.collection("users").doc(LEGACY_UID), {
+    displayName: "Legacy Creator PH",
+    bio: "Still live on HIRAYA!",
+    country: "Philippines",
+    city: "Davao",
+    socialLinks: { instagram: "legacy_ph", tiktok: "legacy_tt" },
+    notificationPrefs: { groupChat: true, directMessages: false, announcements: true, pushEnabled: true },
+    privacyPrefs: { showOnlineStatus: false, allowDmsFromEveryone: true, showGiftsReceived: true },
+    updatedAt: ts1,
+    lastActive: ts1,
+  });
+  fullEdit.update(legacyDb.collection("memberDirectory").doc(LEGACY_UID), {
+    displayName: "Legacy Creator PH",
+    bio: "Still live on HIRAYA!",
+    country: "Philippines",
+    city: "Davao",
+    socialLinks: { instagram: "legacy_ph", tiktok: "legacy_tt" },
+    updatedAt: ts1,
+    lastActive: ts1,
+  });
+  await assertSucceeds(fullEdit.commit());
+
+  // 3. Owner syncs fcmTokens on users/{uid}
+  const ts2 = serverTimestamp(legacyDb);
+  await assertSucceeds(
+    legacyDb.collection("users").doc(LEGACY_UID).update({
+      fcmTokens: ["fcm_token_sample_1234567890"],
+      updatedAt: ts2,
+    })
+  );
+
+  // 4. Owner updates online presence on memberDirectory/{uid}
+  const ts3 = serverTimestamp(legacyDb);
+  await assertSucceeds(
+    legacyDb.collection("memberDirectory").doc(LEGACY_UID).update({
+      isOnline: false,
+      lastActive: ts3,
+      updatedAt: ts3,
+    })
+  );
+
+  // 5. Owner performs atomic @username change (delete old lock, reserve new lock, update users + memberDirectory)
+  const ts4 = serverTimestamp(legacyDb);
+  const renameBatch = legacyDb.batch();
+  renameBatch.delete(legacyDb.collection("usernames").doc("legacy_one"));
+  renameBatch.set(legacyDb.collection("usernames").doc("legacy_renamed"), {
+    uid: LEGACY_UID,
+    username: "legacy_renamed",
+    createdAt: ts4,
+  });
+  renameBatch.update(legacyDb.collection("users").doc(LEGACY_UID), {
+    username: "legacy_renamed",
+    usernameLower: "legacy_renamed",
+    updatedAt: ts4,
+    lastActive: ts4,
+  });
+  renameBatch.update(legacyDb.collection("memberDirectory").doc(LEGACY_UID), {
+    username: "legacy_renamed",
+    usernameLower: "legacy_renamed",
+    updatedAt: ts4,
+    lastActive: ts4,
+  });
+  await assertSucceeds(renameBatch.commit());
+
+  // 6. Bootstrapped admin moderates legacy account normally (AdminRepository.adminUpdateMember fields)
+  const adminTs = serverTimestamp(adminDb);
+  const modBatch = adminDb.batch();
+  modBatch.update(adminDb.collection("users").doc(LEGACY_UID), {
+    accountStatus: "approved",
+    familyRole: "Manager",
+    isMuted: false,
+    isVerifiedBadge: true,
+    isCreatorBadge: true,
+    updatedAt: adminTs,
+  });
+  modBatch.update(adminDb.collection("memberDirectory").doc(LEGACY_UID), {
+    accountStatus: "approved",
+    familyRole: "Manager",
+    isMuted: false,
+    isVerifiedBadge: true,
+    isCreatorBadge: true,
+    updatedAt: adminTs,
+  });
+  await assertSucceeds(modBatch.commit());
+
+  // 7. Legacy owner CANNOT backfill arbitrary hirayaId, add birthdate, change bigoId, or delete bigoIds lock
+  await assertFails(
+    legacyDb.collection("users").doc(LEGACY_UID).update({
+      hirayaId: "HRY-77777777",
+      updatedAt: serverTimestamp(legacyDb),
+    })
+  );
+  await assertFails(
+    legacyDb.collection("users").doc(LEGACY_UID).update({
+      birthdate: "1998-03-10",
+      updatedAt: serverTimestamp(legacyDb),
+    })
+  );
+  await assertFails(
+    legacyDb.collection("users").doc(LEGACY_UID).update({
+      bigoId: "new_legacy_id",
+      bigoIdLower: "new_legacy_id",
+      updatedAt: serverTimestamp(legacyDb),
+    })
+  );
+  await assertFails(legacyDb.collection("bigoIds").doc("legacy_bigo_99").delete());
+});
+

@@ -399,6 +399,8 @@ fun LiveStageScreen(
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onRequestSeat: (String, String) -> Unit,
     onSendChat: (String, String) -> Unit,
+    onSendChatConfirmed: ((roomId: String, text: String, onSent: () -> Unit) -> Unit)? = null,
+    onBlockedOfflineAction: ((String?) -> Unit)? = null,
     seatReactions: List<LiveSeatReaction> = emptyList(),
     onSendSeatEmoji: (SeatAnimatedEmojiPreset) -> Unit = {},
     onSendGift: (receiverUid: String, VirtualGiftItem, Int, String, String) -> Unit,
@@ -561,6 +563,7 @@ fun LiveStageScreen(
     val networkState = LocalNetworkAppState.current
     val signalInfo = networkState.signalInfo
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
+    val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
     val floatingHearts = remember(room.id) { mutableStateListOf<FloatingHeartBurst>() }
     var nextHeartBurstId by remember { mutableLongStateOf(1L) }
     var heartComboTaps by remember(room.id) { mutableIntStateOf(0) }
@@ -619,7 +622,9 @@ fun LiveStageScreen(
     }
 
     val spawnHeartAt: (Float, Float) -> Unit = { nx, ny ->
-        if (!isHost) {
+        if (!canExecuteOnline) {
+            onBlockedOfflineAction?.invoke(null)
+        } else if (!isHost) {
             val palette = listOf(
                 HirayaPkPink,
                 HirayaMagenta,
@@ -1039,14 +1044,14 @@ fun LiveStageScreen(
         }
     }
 
-    // Reconnect LiveKit ONLY after an explicit manual Refresh increments reloadGeneration
-    // (never fire uncontrolled background reconnect loops immediately on network restoration).
-    var lastHandledReloadGen by remember(room.id) { mutableLongStateOf(networkState.reloadGeneration) }
-    LaunchedEffect(room.id, networkState.reloadGeneration, hideOnlineContent, isLocalGuestSession) {
-        if (isLocalGuestSession || hideOnlineContent) return@LaunchedEffect
-        val currentGen = networkState.reloadGeneration
-        if (currentGen > lastHandledReloadGen) {
-            lastHandledReloadGen = currentGen
+    // Reconnect LiveKit once per verified network recovery (automatic grace-period/offline
+    // restoration via reconnectionGeneration OR manual Refresh via reloadGeneration).
+    val recoveryToken = networkState.reloadGeneration + networkState.reconnectionGeneration
+    var lastHandledRecoveryToken by remember(room.id) { mutableLongStateOf(recoveryToken) }
+    LaunchedEffect(room.id, recoveryToken, canExecuteOnline, hideOnlineContent, isLocalGuestSession) {
+        if (isLocalGuestSession || hideOnlineContent || !canExecuteOnline) return@LaunchedEffect
+        if (recoveryToken > lastHandledRecoveryToken) {
+            lastHandledRecoveryToken = recoveryToken
             if (liveKitStatus != LiveKitStatus.CONNECTED || !isConnectedToCurrentRoom) {
                 onRetryLiveKit(
                     room,
@@ -2256,18 +2261,34 @@ fun LiveStageScreen(
                         onChatInputChange = { chatInput = it },
                         onExpandComposer = { isComposerExpanded = it },
                         onSendChat = {
-                            if (chatInput.isNotBlank()) {
-                                onSendChat(room.id, chatInput)
-                                chatInput = ""
+                            val draft = chatInput
+                            if (draft.isNotBlank()) {
+                                if (!canExecuteOnline) {
+                                    // Preserve unsent draft while offline / reconnecting
+                                    onBlockedOfflineAction?.invoke(null)
+                                } else if (onSendChatConfirmed != null) {
+                                    onSendChatConfirmed(room.id, draft) {
+                                        if (chatInput == draft) chatInput = ""
+                                    }
+                                } else {
+                                    onSendChat(room.id, draft)
+                                    chatInput = ""
+                                }
                             }
                         },
                         onToggleMic = toggleMicAction,
                         onToggleCamera = toggleCameraAction,
                         onFlipCamera = flipCameraAction,
-                        onOpenStickers = { showStickersSheet = true },
+                        onOpenStickers = {
+                            if (canExecuteOnline) showStickersSheet = true
+                            else onBlockedOfflineAction?.invoke(null)
+                        },
                         onOpenMenu = { showMenuSheet = true },
                         onOpenSeatsOrRequests = { showRequestsSheet = true },
-                        onJoinSeatRequest = { openJoinModePromptOrRequest(null) },
+                        onJoinSeatRequest = {
+                            if (canExecuteOnline) openJoinModePromptOrRequest(null)
+                            else onBlockedOfflineAction?.invoke(null)
+                        },
                         onOpenGift = {
                             giftTargetUid = if (isHost) {
                                 seats.firstOrNull { it.uid != account.uid }?.uid ?: room.hostUid
@@ -2544,6 +2565,9 @@ fun LiveStageScreen(
             onSendFreeHeatGift = { item ->
                 showGiftSheet = false
                 onSendFreeHeatGift(room, item)
+            },
+            onBlockedGiftAction = { msg ->
+                onBlockedOfflineAction?.invoke(msg)
             }
         )
     }

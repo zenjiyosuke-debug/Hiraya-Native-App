@@ -127,14 +127,15 @@ fun ChatsScreen(
 ) {
     val networkState = LocalNetworkAppState.current
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
+    val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
     // Default to unified CHATS / Direct Messages hub (mode = 1) matching web walkthrough
     var mode by remember { mutableIntStateOf(1) }
     LaunchedEffect(selectedConversationId) {
         if (!selectedConversationId.isNullOrBlank()) mode = 1
     }
 
-    val onlineCount = remember(members, hideOnlineContent) {
-        if (hideOnlineContent) 0 else members.count { it.isOnline }.coerceAtLeast(1)
+    val onlineCount = remember(members, canExecuteOnline) {
+        if (!canExecuteOnline) 0 else members.count { it.isOnline }.coerceAtLeast(1)
     }
     val unreadDmCount = remember(conversations, account.uid, hideOnlineContent) {
         if (hideOnlineContent) 0 else conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
@@ -209,20 +210,22 @@ fun ChatsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Group,
                                     contentDescription = null,
-                                    tint = if (hideOnlineContent) HirayaTextMuted else HirayaEmerald,
+                                    tint = if (!canExecuteOnline) HirayaTextMuted else HirayaEmerald,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = if (hideOnlineContent) {
-                                        if (networkState.isRestoredAwaitingRefresh) "Back online · Tap refresh" else "Offline"
-                                    } else {
-                                        "$onlineCount online now"
+                                    text = when {
+                                        !canExecuteOnline && networkState.isReconnecting -> "Reconnecting…"
+                                        !canExecuteOnline && networkState.isInGracePeriod -> "Connection lost"
+                                        hideOnlineContent -> if (networkState.isRestoredAwaitingRefresh) "Back online · Tap refresh" else "Offline"
+                                        else -> "$onlineCount online now"
                                     },
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = if (hideOnlineContent) HirayaTextMuted else HirayaEmerald,
+                                        color = if (!canExecuteOnline) HirayaTextMuted else HirayaEmerald,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 10.sp
-                                    )
+                                    ),
+                                    modifier = Modifier.testTag("chats_presence_label")
                                 )
                             }
                         }

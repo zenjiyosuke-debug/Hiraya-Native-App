@@ -67,7 +67,8 @@ fun PartyRoomsScreen(
     discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
     isLoadingRooms: Boolean = false,
     isLocalGuestSession: Boolean = false,
-    onRefreshNetwork: () -> Unit = {}
+    onRefreshNetwork: () -> Unit = {},
+    onBlockedOfflineAction: () -> Unit = {}
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Multi-Guest, 2=Voice
 
@@ -101,8 +102,15 @@ fun PartyRoomsScreen(
     val networkState = LocalNetworkAppState.current
     val signalInfo = networkState.signalInfo
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
+    val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
+    val guardedEnterRoom: (LiveRoom) -> Unit = { room ->
+        if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+    }
+    val guardedStartPartyRoom: (LiveRoomType) -> Unit = { type ->
+        if (canExecuteOnline) onStartPartyRoom(type) else onBlockedOfflineAction()
+    }
     val showBlurredLoading = rememberDebouncedBlurredLoading(
-        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent,
+        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent && canExecuteOnline,
         hasLocalContentReady = liveRooms.isNotEmpty(),
         signalInfo = signalInfo,
         isLocalOrOfflinePreview = isLocalGuestSession,
@@ -216,7 +224,7 @@ fun PartyRoomsScreen(
                                     showEventBadges = true,
                                     isTrending = rec?.isTrending == true,
                                     reasonTag = rec?.reasonTag.orEmpty(),
-                                    onClick = { onEnterRoom(room) },
+                                    onClick = { guardedEnterRoom(room) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -253,7 +261,7 @@ fun PartyRoomsScreen(
                                         .background(
                                             Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
                                         )
-                                        .clickable { onStartPartyRoom(LiveRoomType.MULTI_GUEST) }
+                                        .clickable { guardedStartPartyRoom(LiveRoomType.MULTI_GUEST) }
                                         .heightIn(min = 40.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                         .testTag("party_start_multiguest_button"),
@@ -292,7 +300,7 @@ fun PartyRoomsScreen(
                         VoiceRoomCard(
                             room = room,
                             accentIndex = idx,
-                            onClick = { onEnterRoom(room) }
+                            onClick = { guardedEnterRoom(room) }
                         )
                     }
                 } else {
@@ -325,7 +333,7 @@ fun PartyRoomsScreen(
                                                 listOf(Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706))
                                             )
                                         )
-                                        .clickable { onStartPartyRoom(LiveRoomType.VOICE) }
+                                        .clickable { guardedStartPartyRoom(LiveRoomType.VOICE) }
                                         .heightIn(min = 40.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
                                         .testTag("party_start_voice_button"),

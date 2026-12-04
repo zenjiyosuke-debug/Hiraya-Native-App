@@ -316,7 +316,7 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
-                                if (!hideOnlineContent) {
+                                if (isLocalGuestSession || networkState.canExecuteOnlineAction) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.BottomEnd)

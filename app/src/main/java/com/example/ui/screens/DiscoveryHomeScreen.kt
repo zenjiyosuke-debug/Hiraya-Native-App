@@ -149,7 +149,8 @@ fun DiscoveryHomeScreen(
     discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
     isLoadingRooms: Boolean = false,
     isLocalGuestSession: Boolean = false,
-    onRefreshNetwork: () -> Unit = {}
+    onRefreshNetwork: () -> Unit = {},
+    onBlockedOfflineAction: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val tabs = DiscoveryTab.entries
@@ -235,8 +236,18 @@ fun DiscoveryHomeScreen(
     val networkState = LocalNetworkAppState.current
     val signalInfo = networkState.signalInfo
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
+    val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
+    val guardedEnterRoom: (LiveRoom) -> Unit = { room ->
+        if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+    }
+    val guardedOpenLiveSetup: () -> Unit = {
+        if (canExecuteOnline) onOpenLiveSetup() else onBlockedOfflineAction()
+    }
+    val guardedOpenEvents: () -> Unit = {
+        if (canExecuteOnline) onOpenEvents() else onBlockedOfflineAction()
+    }
     val showBlurredLoading = rememberDebouncedBlurredLoading(
-        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent,
+        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent && canExecuteOnline,
         hasLocalContentReady = liveRooms.isNotEmpty(),
         signalInfo = signalInfo,
         isLocalOrOfflinePreview = isLocalGuestSession,
@@ -325,7 +336,9 @@ fun DiscoveryHomeScreen(
             } else {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (!canExecuteOnline) Modifier.testTag("discover_frozen_snapshot") else Modifier)
             ) { page ->
                 val tabForPage = tabs[page]
                 val pageTopModifier = if (!showInlineTabs && tabForPage != DiscoveryTab.FEATURED) {
@@ -342,8 +355,8 @@ fun DiscoveryHomeScreen(
                             },
                             memberByUid = memberByUid,
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
-                            onEnterRoom = onEnterRoom,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
 
                         DiscoveryTab.POPULAR -> PopularDiscoveryPage(
@@ -353,9 +366,9 @@ fun DiscoveryHomeScreen(
                             activeCategory = activeCategory,
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onSelectCategory = onSelectCategory,
-                            onEnterRoom = onEnterRoom,
-                            onOpenEvents = onOpenEvents,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenEvents = guardedOpenEvents,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
 
                         DiscoveryTab.FEATURED -> FeaturedSwipePage(
@@ -364,8 +377,8 @@ fun DiscoveryHomeScreen(
                             topOverlayPadding = if (showInlineTabs) 10.dp else nonFeaturedTopPadding.coerceAtLeast(48.dp),
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onSelectCategory = onSelectCategory,
-                            onEnterRoom = onEnterRoom,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
 
                         DiscoveryTab.PK -> PkDiscoveryPage(
@@ -374,8 +387,8 @@ fun DiscoveryHomeScreen(
                             },
                             memberByUid = memberByUid,
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
-                            onEnterRoom = onEnterRoom,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
 
                         DiscoveryTab.EXPLORE -> ExploreDiscoveryPage(
@@ -388,8 +401,8 @@ fun DiscoveryHomeScreen(
                             memberByUid = memberByUid,
                             onSelectCountry = onSelectCountry,
                             onDetectGps = { applyCountry, silent -> onDetectGpsLocation(applyCountry, silent) },
-                            onEnterRoom = onEnterRoom,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
 
                         DiscoveryTab.NEARBY -> NearbyDiscoveryPage(
@@ -401,8 +414,8 @@ fun DiscoveryHomeScreen(
                             memberByUid = memberByUid,
                             onSelectCity = onSelectCity,
                             onDetectGps = { silent -> onDetectGpsLocation(false, silent) },
-                            onEnterRoom = onEnterRoom,
-                            onOpenLiveSetup = onOpenLiveSetup
+                            onEnterRoom = guardedEnterRoom,
+                            onOpenLiveSetup = guardedOpenLiveSetup
                         )
                     }
                 }
@@ -430,7 +443,7 @@ fun DiscoveryHomeScreen(
                             listOf(Color(0xFF2B2724), Color(0xFF131215))
                         )
                     )
-                    .clickable(onClick = onOpenLiveSetup)
+                    .clickable(onClick = guardedOpenLiveSetup)
                     .semantics { contentDescription = "Go Live" }
                     .testTag("go_live_fab"),
                 contentAlignment = Alignment.Center

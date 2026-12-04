@@ -204,45 +204,36 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
-    function isValidBigoIdDoc(data, key) {
-      return data.keys().hasAll(['uid', 'bigoId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'bigoId', 'createdAt', 'updatedAt'])
-        && isValidId(data.uid)
-        && data.bigoId is string
-        && data.bigoId.size() >= 2
-        && data.bigoId.size() <= 64
-        && data.bigoId.lower() == key
-        && data.updatedAt == request.time;
-    }
-
     match /usernames/{usernameKey} {
-      allow get: if isValidUsernameKey(usernameKey);
+      // Require authentication to prevent unauthenticated username existence/UID probing.
+      allow get: if isSignedIn() && isValidUsernameKey(usernameKey);
       allow list: if false;
+      // Initial signup username creation is performed by the trusted backend (Admin SDK).
+      // Existing users (or admins) may only reserve a new handle atomically while updating their own users/{uid}.
       allow create: if isSignedIn()
         && isValidUsernameKey(usernameKey)
         && isValidUsernameDoc(incoming(), usernameKey)
         && (incoming().uid == request.auth.uid || isAdmin())
-        && existsAfter(/databases/$(database)/documents/users/$(incoming().uid));
+        && exists(/databases/$(database)/documents/users/$(incoming().uid))
+        && getAfter(/databases/$(database)/documents/users/$(incoming().uid)).data.usernameLower == usernameKey;
       allow update: if false;
       allow delete: if isSignedIn()
         && isValidUsernameKey(usernameKey)
-        && (existing().uid == request.auth.uid || isAdmin());
+        && (existing().uid == request.auth.uid || isAdmin())
+        && (
+          !existsAfter(/databases/$(database)/documents/users/$(existing().uid))
+          || getAfter(/databases/$(database)/documents/users/$(existing().uid)).data.usernameLower != usernameKey
+        );
     }
 
     match /bigoIds/{bigoIdKey} {
-      allow get: if isValidBigoIdKey(bigoIdKey);
+      // Require authentication to prevent unauthenticated HIRAYA ID existence/UID probing.
+      allow get: if isSignedIn() && isValidBigoIdKey(bigoIdKey);
       allow list: if false;
-      allow create: if isSignedIn()
-        && isValidBigoIdKey(bigoIdKey)
-        && isValidBigoIdDoc(incoming(), bigoIdKey)
-        && incoming().createdAt == request.time
-        && (incoming().uid == request.auth.uid || isAdmin())
-        && existsAfter(/databases/$(database)/documents/users/$(incoming().uid));
-      allow update: if isAdmin()
-        && isValidBigoIdKey(bigoIdKey)
-        && isValidBigoIdDoc(incoming(), bigoIdKey)
-        && incoming().createdAt == existing().createdAt;
-      allow delete: if isAdmin() && isValidBigoIdKey(bigoIdKey);
+      // Permanent HIRAYA ID reservations are strictly server-minted (Admin SDK) and immutable forever.
+      // Denying client create/update/delete prevents arbitrary ID squatting, vanity/custom ID claims,
+      // overwriting another user's ID, and accidental release/reuse after account deletion (even by admins).
+      allow create, update, delete: if false;
     }
 
     // -------------------------------------------------------------------------
@@ -275,59 +266,53 @@ service cloud.firestore {
         && (!('showGiftsReceived' in prefs) || prefs.showGiftsReceived is bool);
     }
 
-    function isValidUserPayload(data, userId) {
-      return data.keys().hasAll([
-          'uid', 'email', 'username', 'usernameLower', 'displayName',
-          'bigoId', 'bigoIdLower', 'profilePicture', 'coverPhoto', 'bio',
-          'familyRole', 'accountStatus', 'isMuted', 'socialLinks',
-          'notificationPrefs', 'fcmTokens', 'blockedUids',
-          'createdAt', 'updatedAt', 'lastActive'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'email', 'username', 'usernameLower', 'displayName',
-          'bigoId', 'bigoIdLower', 'profilePicture', 'coverPhoto', 'bio',
-          'familyRole', 'accountStatus', 'isMuted', 'socialLinks',
-          'notificationPrefs', 'fcmTokens', 'blockedUids',
-          'vipLevel', 'userLevel', 'xp', 'isVerifiedBadge', 'isCreatorBadge',
-          'country', 'city', 'familyName', 'gender', 'age', 'height', 'weight', 'hobbies',
-          'privacyPrefs',
-          'createdAt', 'updatedAt', 'lastActive'
-        ])
-        && data.uid == userId
-        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
-        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
-        && isValidUsernameKey(data.usernameLower)
-        && data.username.lower() == data.usernameLower
-        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
-        && data.bigoId is string && data.bigoId.size() >= 2 && data.bigoId.size() <= 64
-        && isValidBigoIdKey(data.bigoIdLower)
-        && data.bigoId.lower() == data.bigoIdLower
-        && isValidImageString(data.profilePicture, 65536)
-        && isValidImageString(data.coverPhoto, 204800)
-        && data.bio is string && data.bio.size() <= 500
-        && isValidRole(data.familyRole)
-        && isValidStatus(data.accountStatus)
-        && data.isMuted is bool
-        && isValidSocialLinks(data.socialLinks)
-        && isValidNotificationPrefs(data.notificationPrefs)
-        && (!('vipLevel' in data) || (data.vipLevel is int && data.vipLevel >= 0 && data.vipLevel <= 99))
-        && (!('userLevel' in data) || (data.userLevel is int && data.userLevel >= 1 && data.userLevel <= 999))
-        && (!('xp' in data) || (data.xp is int && data.xp >= 0 && data.xp <= 100000000))
-        && (!('isVerifiedBadge' in data) || data.isVerifiedBadge is bool)
-        && (!('isCreatorBadge' in data) || data.isCreatorBadge is bool)
-        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
-        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
-        && (!('familyName' in data) || (data.familyName is string && data.familyName.size() <= 40))
-        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 32))
-        && (!('age' in data) || (data.age is int && data.age >= 0 && data.age <= 120))
-        && (!('height' in data) || (data.height is string && data.height.size() <= 32))
-        && (!('weight' in data) || (data.weight is string && data.weight.size() <= 32))
-        && (!('hobbies' in data) || (data.hobbies is list && data.hobbies.size() <= 12 && (data.hobbies.size() == 0 || (data.hobbies[0] is string && data.hobbies[0].size() <= 40))))
-        && (!('privacyPrefs' in data) || isValidPrivacyPrefs(data.privacyPrefs))
-        && data.fcmTokens is list && data.fcmTokens.size() <= 5
-        && (data.fcmTokens.size() == 0 || (data.fcmTokens[0] is string && data.fcmTokens[0].size() <= 512))
-        && data.blockedUids is list && data.blockedUids.size() <= 50
-        && (data.blockedUids.size() == 0 || isValidId(data.blockedUids[0]));
+    function isValidOwnerChangedFields(d, k) {
+      return (!('username' in k) && !('usernameLower' in k) || (d.username is string && d.username.size() >= 3 && d.username.size() <= 32 && isValidUsernameKey(d.usernameLower) && d.username.lower() == d.usernameLower))
+        && (!('displayName' in k) || (d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 60))
+        && (!('profilePicture' in k) || isValidImageString(d.profilePicture, 65536))
+        && (!('coverPhoto' in k) || isValidImageString(d.coverPhoto, 204800))
+        && (!('bio' in k) || (d.bio is string && d.bio.size() <= 500))
+        && (!('socialLinks' in k) || isValidSocialLinks(d.socialLinks))
+        && (!('notificationPrefs' in k) || isValidNotificationPrefs(d.notificationPrefs))
+        && (!('country' in k) || (d.country is string && d.country.size() <= 80))
+        && (!('city' in k) || (d.city is string && d.city.size() <= 80))
+        && (!('familyName' in k) || (d.familyName is string && d.familyName.size() <= 40))
+        && (!('gender' in k) || (d.gender is string && d.gender.size() <= 32))
+        && (!('age' in k) || (d.age is int && d.age >= 0 && d.age <= 120))
+        && (!('height' in k) || (d.height is string && d.height.size() <= 32))
+        && (!('weight' in k) || (d.weight is string && d.weight.size() <= 32))
+        && (!('hobbies' in k) || (d.hobbies is list && d.hobbies.size() <= 12 && (d.hobbies.size() == 0 || (d.hobbies[0] is string && d.hobbies[0].size() <= 40))))
+        && (!('privacyPrefs' in k) || isValidPrivacyPrefs(d.privacyPrefs))
+        && (!('fcmTokens' in k) || (d.fcmTokens is list && d.fcmTokens.size() <= 5 && (d.fcmTokens.size() == 0 || (d.fcmTokens[0] is string && d.fcmTokens[0].size() <= 512))))
+        && (!('blockedUids' in k) || (d.blockedUids is list && d.blockedUids.size() <= 50 && (d.blockedUids.size() == 0 || isValidId(d.blockedUids[0]))));
+    }
+
+    function isValidAdminChangedFields(d, k) {
+      return (!('familyRole' in k) || isValidRole(d.familyRole))
+        && (!('accountStatus' in k) || isValidStatus(d.accountStatus))
+        && (!('isMuted' in k) || d.isMuted is bool)
+        && (!('vipLevel' in k) || (d.vipLevel is int && d.vipLevel >= 0 && d.vipLevel <= 99))
+        && (!('userLevel' in k) || (d.userLevel is int && d.userLevel >= 1 && d.userLevel <= 999))
+        && (!('xp' in k) || (d.xp is int && d.xp >= 0 && d.xp <= 100000000))
+        && (!('isVerifiedBadge' in k) || d.isVerifiedBadge is bool)
+        && (!('isCreatorBadge' in k) || d.isCreatorBadge is bool)
+        && (!('username' in k) && !('usernameLower' in k) || (d.username is string && d.username.size() >= 3 && d.username.size() <= 32 && isValidUsernameKey(d.usernameLower) && d.username.lower() == d.usernameLower))
+        && (!('displayName' in k) || (d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 60))
+        && (!('bio' in k) || (d.bio is string && d.bio.size() <= 500));
+    }
+
+    function isValidMissionXpClaim(userId) {
+      let walletPath = /databases/$(database)/documents/wallets/$(userId);
+      let walletData = getAfter(walletPath).data;
+      let txId = walletData.lastTxId;
+      let missionPath = /databases/$(database)/documents/userMissions/$(txId);
+      let missionData = getAfter(missionPath).data;
+      return existsAfter(walletPath)
+        && ('lastTxId' in walletData)
+        && !exists(missionPath)
+        && existsAfter(missionPath)
+        && missionData.uid == userId
+        && missionData.claimed == true;
     }
 
     function matchesDirectoryAfter(data, userId) {
@@ -335,92 +320,91 @@ service cloud.firestore {
       return dir.displayName == data.displayName
         && dir.usernameLower == data.usernameLower
         && dir.bigoId == data.bigoId
+        && dir.bigoIdLower == data.bigoIdLower
+        && (!('hirayaId' in data) || dir.get('hirayaId', '') == data.hirayaId)
         && dir.familyRole == data.familyRole
         && dir.accountStatus == data.accountStatus
         && dir.isMuted == data.isMuted;
     }
 
+    function hasImmutableUserIdentity(d, e, k, userId) {
+      return isValidId(userId)
+        && d.uid == e.uid
+        && d.email == e.email
+        && d.createdAt == e.createdAt
+        && d.updatedAt == request.time
+        // Permanent identity & private birthdate are strictly immutable for all clients (including admins).
+        && !('hirayaId' in k)
+        && !('bigoId' in k)
+        && !('bigoIdLower' in k)
+        && !('birthdate' in k)
+        // Prevent bigoId/bigoIdLower from ever diverging from hirayaId (legacy accounts without hirayaId remain valid).
+        && (!('hirayaId' in d) || (d.bigoId == d.hirayaId && d.bigoIdLower == d.hirayaId.lower()));
+    }
+
+    function isValidOwnerProfileUpdate(d, e, userId) {
+      let k = d.diff(e).affectedKeys();
+      return k.hasOnly([
+          'username', 'usernameLower', 'displayName', 'profilePicture',
+          'coverPhoto', 'bio', 'socialLinks', 'notificationPrefs',
+          'fcmTokens', 'blockedUids', 'country', 'city', 'familyName',
+          'gender', 'age', 'height', 'weight', 'hobbies', 'privacyPrefs',
+          'updatedAt', 'lastActive'
+        ])
+        && hasImmutableUserIdentity(d, e, k, userId)
+        && (
+          d.usernameLower == e.usernameLower
+          || (
+            !exists(/databases/$(database)/documents/usernames/$(d.usernameLower))
+            && existsAfter(/databases/$(database)/documents/usernames/$(d.usernameLower))
+          )
+        )
+        && isValidOwnerChangedFields(d, k)
+        && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId))
+        && matchesDirectoryAfter(d, userId);
+    }
+
+    function isValidOwnerMissionXpUpdate(d, e, userId) {
+      let k = d.diff(e).affectedKeys();
+      return k.hasOnly(['xp', 'userLevel', 'updatedAt', 'lastActive'])
+        && hasImmutableUserIdentity(d, e, k, userId)
+        && isApprovedMember()
+        && (!('xp' in k) || (d.xp is int && d.xp >= e.get('xp', 0) && d.xp <= e.get('xp', 0) + 500 && d.xp <= 100000000))
+        && (!('userLevel' in k) || (d.userLevel is int && d.userLevel >= e.get('userLevel', 1) && d.userLevel <= e.get('userLevel', 1) + 5 && d.userLevel <= 999))
+        && isValidMissionXpClaim(userId)
+        && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId))
+        && matchesDirectoryAfter(d, userId);
+    }
+
+    function isValidAdminProfileUpdate(d, e, userId) {
+      let k = d.diff(e).affectedKeys();
+      return k.hasOnly([
+          'username', 'usernameLower', 'displayName',
+          'profilePicture', 'coverPhoto', 'bio', 'familyRole', 'accountStatus',
+          'isMuted', 'socialLinks', 'notificationPrefs', 'fcmTokens',
+          'blockedUids', 'vipLevel', 'userLevel', 'xp', 'isVerifiedBadge',
+          'isCreatorBadge', 'country', 'city', 'familyName', 'gender', 'age',
+          'height', 'weight', 'hobbies', 'privacyPrefs', 'updatedAt', 'lastActive'
+        ])
+        && hasImmutableUserIdentity(d, e, k, userId)
+        && isValidAdminChangedFields(d, k)
+        && (!('profilePicture' in k) || isValidImageString(d.profilePicture, 65536))
+        && (!('coverPhoto' in k) || isValidImageString(d.coverPhoto, 204800))
+        && (!('socialLinks' in k) || isValidSocialLinks(d.socialLinks))
+        && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId))
+        && matchesDirectoryAfter(d, userId);
+    }
+
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(userId)
-        && isOwner(userId)
-        && isValidUserPayload(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().lastActive == request.time
-        && incoming().isMuted == false
-        && incoming().accountStatus == 'approved'
-        && (
-          isBootstrappedAdmin()
-          || incoming().familyRole == 'Member'
-        )
-        && !exists(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
-        && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
-        && !exists(/databases/$(database)/documents/bigoIds/$(incoming().bigoIdLower))
-        && existsAfter(/databases/$(database)/documents/bigoIds/$(incoming().bigoIdLower))
-        && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId));
-      allow update: if isValidId(userId)
-        && isSignedIn()
-        && incoming().uid == existing().uid
-        && incoming().email == existing().email
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && (
-          (
-            isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'username', 'usernameLower', 'displayName', 'profilePicture',
-              'coverPhoto', 'bio', 'socialLinks', 'notificationPrefs',
-              'fcmTokens', 'blockedUids', 'country', 'city', 'familyName',
-              'gender', 'age', 'height', 'weight', 'hobbies', 'privacyPrefs',
-              'updatedAt', 'lastActive'
-            ])
-            && (
-              incoming().usernameLower == existing().usernameLower
-              || (
-                !exists(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
-                && existsAfter(/databases/$(database)/documents/usernames/$(incoming().usernameLower))
-              )
-            )
-          )
-          || (
-            isOwner(userId)
-            && isApprovedMember()
-            && incoming().diff(existing()).affectedKeys().hasOnly(['xp', 'userLevel', 'updatedAt', 'lastActive'])
-            && incoming().get('xp', 0) >= existing().get('xp', 0)
-            && incoming().get('xp', 0) <= existing().get('xp', 0) + 500
-            && incoming().get('userLevel', 1) >= existing().get('userLevel', 1)
-            && incoming().get('userLevel', 1) <= existing().get('userLevel', 1) + 5
-            && existsAfter(/databases/$(database)/documents/wallets/$(userId))
-            && ('lastTxId' in getAfter(/databases/$(database)/documents/wallets/$(userId)).data)
-            && !exists(/databases/$(database)/documents/userMissions/$(getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId))
-            && existsAfter(/databases/$(database)/documents/userMissions/$(getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId))
-            && getAfter(/databases/$(database)/documents/userMissions/$(getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId)).data.uid == userId
-            && getAfter(/databases/$(database)/documents/userMissions/$(getAfter(/databases/$(database)/documents/wallets/$(userId)).data.lastTxId)).data.claimed == true
-          )
-          || (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'username', 'usernameLower', 'displayName', 'bigoId', 'bigoIdLower',
-              'profilePicture', 'coverPhoto', 'bio', 'familyRole', 'accountStatus',
-              'isMuted', 'socialLinks', 'notificationPrefs', 'fcmTokens',
-              'blockedUids', 'vipLevel', 'userLevel', 'xp', 'isVerifiedBadge',
-              'isCreatorBadge', 'country', 'city', 'familyName', 'gender', 'age',
-              'height', 'weight', 'hobbies', 'privacyPrefs', 'updatedAt', 'lastActive'
-            ])
-            && (
-              incoming().bigoIdLower == existing().bigoIdLower
-              || (
-                !exists(/databases/$(database)/documents/bigoIds/$(incoming().bigoIdLower))
-                && existsAfter(/databases/$(database)/documents/bigoIds/$(incoming().bigoIdLower))
-              )
-            )
-          )
-        )
-        && isValidUserPayload(incoming(), userId)
-        && existsAfter(/databases/$(database)/documents/memberDirectory/$(userId))
-        && matchesDirectoryAfter(incoming(), userId);
+      // Server-only profile creation via trusted backend POST /api/auth/register-profile (Admin SDK),
+      // which enforces email_verified == true and atomically mints a permanent unique HRY-XXXXXXXX ID.
+      // Denying client create blocks vanity/custom ID selection and unverified-email registration bypasses.
+      allow create: if false;
+      allow update: if isOwner(userId) && isValidOwnerProfileUpdate(request.resource.data, resource.data, userId);
+      allow update: if isOwner(userId) && isValidOwnerMissionXpUpdate(request.resource.data, resource.data, userId);
+      allow update: if isAdmin() && isValidAdminProfileUpdate(request.resource.data, resource.data, userId);
       allow delete: if isValidId(userId) && isAdmin();
 
       match /inventory/{itemId} {
@@ -481,77 +465,48 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Public/Community Member Directory (Zero PII)
     // -------------------------------------------------------------------------
-    function isValidDirectoryPayload(data, userId) {
-      return data.keys().hasAll([
-          'uid', 'username', 'usernameLower', 'displayName',
-          'bigoId', 'bigoIdLower', 'profilePicture', 'coverPhoto', 'bio',
-          'familyRole', 'accountStatus', 'isMuted', 'socialLinks', 'isOnline',
-          'createdAt', 'updatedAt', 'lastActive'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'username', 'usernameLower', 'displayName',
-          'bigoId', 'bigoIdLower', 'profilePicture', 'coverPhoto', 'bio',
-          'familyRole', 'accountStatus', 'isMuted', 'socialLinks', 'isOnline',
-          'vipLevel', 'userLevel', 'xp', 'isVerifiedBadge', 'isCreatorBadge',
-          'country', 'city', 'familyName', 'gender', 'age', 'height', 'weight', 'hobbies',
-          'createdAt', 'updatedAt', 'lastActive'
-        ])
-        && data.uid == userId
-        && data.username is string && data.username.size() >= 3 && data.username.size() <= 32
-        && isValidUsernameKey(data.usernameLower)
-        && data.username.lower() == data.usernameLower
-        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60
-        && data.bigoId is string && data.bigoId.size() >= 2 && data.bigoId.size() <= 64
-        && isValidBigoIdKey(data.bigoIdLower)
-        && data.bigoId.lower() == data.bigoIdLower
-        && isValidImageString(data.profilePicture, 65536)
-        && isValidImageString(data.coverPhoto, 204800)
-        && data.bio is string && data.bio.size() <= 500
-        && isValidRole(data.familyRole)
-        && isValidStatus(data.accountStatus)
-        && data.isMuted is bool
-        && isValidSocialLinks(data.socialLinks)
-        && (!('vipLevel' in data) || (data.vipLevel is int && data.vipLevel >= 0 && data.vipLevel <= 99))
-        && (!('userLevel' in data) || (data.userLevel is int && data.userLevel >= 1 && data.userLevel <= 999))
-        && (!('xp' in data) || (data.xp is int && data.xp >= 0 && data.xp <= 100000000))
-        && (!('isVerifiedBadge' in data) || data.isVerifiedBadge is bool)
-        && (!('isCreatorBadge' in data) || data.isCreatorBadge is bool)
-        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
-        && (!('city' in data) || (data.city is string && data.city.size() <= 80))
-        && (!('familyName' in data) || (data.familyName is string && data.familyName.size() <= 40))
-        && (!('gender' in data) || (data.gender is string && data.gender.size() <= 32))
-        && (!('age' in data) || (data.age is int && data.age >= 0 && data.age <= 120))
-        && (!('height' in data) || (data.height is string && data.height.size() <= 32))
-        && (!('weight' in data) || (data.weight is string && data.weight.size() <= 32))
-        && (!('hobbies' in data) || (data.hobbies is list && data.hobbies.size() <= 12 && (data.hobbies.size() == 0 || (data.hobbies[0] is string && data.hobbies[0].size() <= 40))))
-        && data.isOnline is bool;
+    function isValidChangedDirectoryFields(d, k) {
+      return (!('username' in k) && !('usernameLower' in k) || (d.username is string && d.username.size() >= 3 && d.username.size() <= 32 && isValidUsernameKey(d.usernameLower) && d.username.lower() == d.usernameLower))
+        && (!('displayName' in k) || (d.displayName is string && d.displayName.size() >= 2 && d.displayName.size() <= 60))
+        && (!('profilePicture' in k) || isValidImageString(d.profilePicture, 65536))
+        && (!('coverPhoto' in k) || isValidImageString(d.coverPhoto, 204800))
+        && (!('bio' in k) || (d.bio is string && d.bio.size() <= 500))
+        && (!('familyRole' in k) || isValidRole(d.familyRole))
+        && (!('accountStatus' in k) || isValidStatus(d.accountStatus))
+        && (!('isMuted' in k) || d.isMuted is bool)
+        && (!('isOnline' in k) || d.isOnline is bool)
+        && (!('socialLinks' in k) || isValidSocialLinks(d.socialLinks))
+        && (!('vipLevel' in k) || (d.vipLevel is int && d.vipLevel >= 0 && d.vipLevel <= 99))
+        && (!('userLevel' in k) || (d.userLevel is int && d.userLevel >= 1 && d.userLevel <= 999))
+        && (!('xp' in k) || (d.xp is int && d.xp >= 0 && d.xp <= 100000000))
+        && (!('isVerifiedBadge' in k) || d.isVerifiedBadge is bool)
+        && (!('isCreatorBadge' in k) || d.isCreatorBadge is bool)
+        && (!('country' in k) || (d.country is string && d.country.size() <= 80))
+        && (!('city' in k) || (d.city is string && d.city.size() <= 80))
+        && (!('familyName' in k) || (d.familyName is string && d.familyName.size() <= 40))
+        && (!('gender' in k) || (d.gender is string && d.gender.size() <= 32))
+        && (!('age' in k) || (d.age is int && d.age >= 0 && d.age <= 120))
+        && (!('height' in k) || (d.height is string && d.height.size() <= 32))
+        && (!('weight' in k) || (d.weight is string && d.weight.size() <= 32))
+        && (!('hobbies' in k) || (d.hobbies is list && d.hobbies.size() <= 12 && (d.hobbies.size() == 0 || (d.hobbies[0] is string && d.hobbies[0].size() <= 40))));
     }
 
-    match /memberDirectory/{userId} {
-      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isApprovedMember() || isAdmin());
-      allow list: if isSignedIn() && (resource.data.accountStatus == 'approved' || isBootstrappedAdmin());
-      allow create: if isValidId(userId)
-        && isOwner(userId)
-        && isValidDirectoryPayload(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && incoming().lastActive == request.time
-        && existsAfter(/databases/$(database)/documents/users/$(userId))
-        && getAfter(/databases/$(database)/documents/users/$(userId)).data.familyRole == incoming().familyRole
-        && getAfter(/databases/$(database)/documents/users/$(userId)).data.accountStatus == incoming().accountStatus;
-      allow update: if isValidId(userId)
+    function isValidDirectoryUpdate(d, e, userId) {
+      let k = d.diff(e).affectedKeys();
+      return isValidId(userId)
         && isSignedIn()
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && d.uid == e.uid
+        && d.createdAt == e.createdAt
+        && d.updatedAt == request.time
+        // Permanent public identity fields cannot be modified or spoofed by owners or admins.
+        && !('hirayaId' in k)
+        && !('bigoId' in k)
+        && !('bigoIdLower' in k)
+        && (!('hirayaId' in d) || (d.bigoId == d.hirayaId && d.bigoIdLower == d.hirayaId.lower()))
         && (
           (
             isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastActive', 'updatedAt'])
-          )
-          || (
-            isOwner(userId)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
+            && k.hasOnly([
               'username', 'usernameLower', 'displayName', 'profilePicture',
               'coverPhoto', 'bio', 'socialLinks', 'isOnline', 'country', 'city',
               'familyName', 'gender', 'age', 'height', 'weight', 'hobbies',
@@ -560,10 +515,27 @@ service cloud.firestore {
           )
           || (
             isAdmin()
+            && k.hasOnly([
+              'username', 'usernameLower', 'displayName', 'profilePicture',
+              'coverPhoto', 'bio', 'familyRole', 'accountStatus', 'isMuted',
+              'socialLinks', 'isOnline', 'vipLevel', 'userLevel', 'xp',
+              'isVerifiedBadge', 'isCreatorBadge', 'country', 'city',
+              'familyName', 'gender', 'age', 'height', 'weight', 'hobbies',
+              'updatedAt', 'lastActive'
+            ])
             && existsAfter(/databases/$(database)/documents/users/$(userId))
           )
         )
-        && isValidDirectoryPayload(incoming(), userId);
+        && isValidChangedDirectoryFields(d, k);
+    }
+
+    match /memberDirectory/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (isOwner(userId) || isApprovedMember() || isAdmin());
+      allow list: if isSignedIn() && (resource.data.accountStatus == 'approved' || isBootstrappedAdmin());
+      // Server-only directory creation via trusted backend POST /api/auth/register-profile (Admin SDK)
+      // to prevent memberDirectory HIRAYA ID spoofing during account creation.
+      allow create: if false;
+      allow update: if isValidDirectoryUpdate(request.resource.data, resource.data, userId);
       allow delete: if isValidId(userId) && isAdmin();
     }
 

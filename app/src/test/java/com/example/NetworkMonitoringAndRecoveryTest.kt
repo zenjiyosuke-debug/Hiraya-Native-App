@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.ActionPermissionResult
 import com.example.core.AdaptiveImageLoadingPolicy
 import com.example.core.InternetAccessibilityProbe
 import com.example.core.LiveKitConnectionGuard
@@ -11,7 +12,9 @@ import com.example.core.NetworkAppState
 import com.example.core.NetworkConnectivityMonitor
 import com.example.core.NetworkConnectivityTier
 import com.example.core.NetworkKind
+import com.example.core.NetworkPhase
 import com.example.core.NetworkSignalInfo
+import com.example.core.OnlineActionGuard
 import com.example.core.RawNetworkSnapshot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -31,9 +36,15 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Unit tests covering centralized real-time network monitoring, internet accessibility separation,
- * weak-connection adaptive image policy, slow Live Room joining rules, single-flight manual
- * Refresh behavior, and LiveKit duplicate-connection guards.
+ * Automated unit test suite covering HIRAYA's progressive 5-state network intelligence system:
+ * - NETWORK: grace period on sudden loss, duplicate onLost non-extension, temporary interruption
+ *   recovery, sustained failure -> FULLY_OFFLINE, captive portal, Wi-Fi without internet,
+ *   seamless Wi-Fi <-> cellular validated handoff, failed recovery probe fallback, cold-start offline.
+ * - INTERACTION BLOCKING: OnlineActionGuard separation across standard vs gift actions.
+ * - RECOVERY: manual Refresh while offline, single-flight concurrent Refresh, Refresh after recovery,
+ *   LiveKitConnectionGuard duplicate-attempt prevention.
+ * - WEAK CONNECTION: AdaptiveImageLoadingPolicy downscale, extended timeouts, frozen image
+ *   retention during grace period, immediate new-fetch blocking & presence hiding, slow Live join.
  */
 class NetworkMonitoringAndRecoveryTest {
 
@@ -49,6 +60,20 @@ class NetworkMonitoringAndRecoveryTest {
             detailLabel = "4/4 bars"
         ),
         downstreamKbps = 50_000
+    )
+
+    private fun strongCellularSnapshot() = RawNetworkSnapshot(
+        hasTransport = true,
+        hasValidatedCapability = true,
+        hasCaptivePortal = false,
+        signalInfo = NetworkSignalInfo(
+            kind = NetworkKind.CELLULAR,
+            networkLabel = "5G",
+            bars = 4,
+            statusLabel = "Excellent",
+            detailLabel = "4/4 bars"
+        ),
+        downstreamKbps = 45_000
     )
 
     private fun weakCellularSnapshot() = RawNetworkSnapshot(
@@ -107,39 +132,304 @@ class NetworkMonitoringAndRecoveryTest {
         downstreamKbps = 10_000
     )
 
+    // --- NETWORK ---
+
     @Test
-    fun internetLost_noTransport_immediatelyHidesOnlineContent() {
+    fun suddenInternetLoss_entersGracePeriodPreservingSnapshotAndBlockingNewActions() {
         val current = AtomicReference(strongWifiSnapshot())
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val clock = AtomicLong(1_000L)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val monitor = NetworkConnectivityMonitor(
                 snapshotProvider = { current.get() },
                 internetProbe = InternetAccessibilityProbe { false },
                 scope = scope,
+                clockMs = { clock.get() },
+                offlineGracePeriodMs = 10_000L,
                 feedbackClearDelayMs = 60_000L
             )
-            assertFalse(monitor.currentState.isOffline)
-            assertFalse(monitor.currentState.isContentHiddenForOffline)
+            assertEquals(NetworkPhase.CONNECTED, monitor.currentState.phase)
+            assertTrue(monitor.currentState.canLoadNewRemoteContent)
+            assertTrue(monitor.currentState.canExecuteOnlineAction)
+            assertTrue(monitor.currentState.canSendGift)
 
+            // Sudden drop -> CONNECTION_LOST_GRACE_PERIOD (NOT immediate FULLY_OFFLINE)
+            clock.set(5_000L)
             val lost = offlineNoTransportSnapshot()
             current.set(lost)
             monitor.onSystemSnapshotChanged(lost)
 
-            val state = monitor.currentState
-            assertEquals(NetworkConnectivityTier.OFFLINE_NO_TRANSPORT, state.tier)
-            assertTrue(state.isOffline)
-            assertFalse(state.hasTransport)
-            assertFalse(state.hasInternetAccess)
-            assertTrue(state.wasDisconnected)
-            assertTrue(state.requiresManualRefreshAfterRestore)
-            assertTrue(state.isContentHiddenForOffline)
+            val grace = monitor.currentState
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, grace.phase)
+            assertEquals(NetworkConnectivityTier.OFFLINE_NO_TRANSPORT, grace.tier)
+            assertTrue(grace.isInGracePeriod)
+            assertFalse(grace.isFullyOffline)
+            assertTrue(grace.isOffline)
+            assertTrue(grace.shouldPreserveFrozenSnapshot)
+            assertFalse(grace.isContentHiddenForOffline)
+            assertFalse(grace.canLoadNewRemoteContent)
+            assertFalse(grace.canPaginate)
+            assertFalse(grace.canExecuteOnlineAction)
+            assertFalse(grace.canSendGift)
+            assertEquals(5_000L, grace.gracePeriodStartedAtMs)
+            assertEquals(10_000L, grace.gracePeriodRemainingMs(5_000L))
         } finally {
             scope.cancel()
         }
     }
 
     @Test
-    fun transportAvailableWithoutInternet_distinguishedViaProbeAndCaptivePortal() {
+    fun duplicateOnLostCallbacks_doNotExtendGracePeriodTimer() {
+        val current = AtomicReference(strongWifiSnapshot())
+        val clock = AtomicLong(1_000L)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { false },
+                scope = scope,
+                clockMs = { clock.get() },
+                offlineGracePeriodMs = 10_000L
+            )
+
+            clock.set(2_000L)
+            val lost = offlineNoTransportSnapshot()
+            current.set(lost)
+            monitor.onSystemSnapshotChanged(lost)
+            val firstStart = monitor.currentState.gracePeriodStartedAtMs
+            assertEquals(2_000L, firstStart)
+
+            // Duplicate onLost 4 seconds later -> original start timestamp preserved
+            clock.set(6_000L)
+            monitor.onSystemSnapshotChanged(lost)
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, monitor.currentState.phase)
+            assertEquals(2_000L, monitor.currentState.gracePeriodStartedAtMs)
+            assertEquals(6_000L, monitor.currentState.gracePeriodRemainingMs(6_000L))
+
+            // Once elapsed >= offlineGracePeriodMs, next snapshot immediately enters FULLY_OFFLINE
+            clock.set(12_000L)
+            monitor.onSystemSnapshotChanged(lost)
+            assertEquals(NetworkPhase.FULLY_OFFLINE, monitor.currentState.phase)
+            assertTrue(monitor.currentState.isContentHiddenForOffline)
+            assertNull(monitor.currentState.gracePeriodStartedAtMs)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun sustainedDisconnection_transitionsAutomaticallyToFullyOfflineAfterGraceWindow() = runBlocking {
+        val current = AtomicReference(strongWifiSnapshot())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { false },
+                scope = scope,
+                offlineGracePeriodMs = 80L,
+                feedbackClearDelayMs = 60_000L
+            )
+
+            val lost = offlineNoTransportSnapshot()
+            current.set(lost)
+            monitor.onSystemSnapshotChanged(lost)
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, monitor.currentState.phase)
+            assertFalse(monitor.currentState.isContentHiddenForOffline)
+
+            // Wait past the configured 80ms grace window
+            delay(200L)
+
+            val offline = monitor.currentState
+            assertEquals(NetworkPhase.FULLY_OFFLINE, offline.phase)
+            assertTrue(offline.isFullyOffline)
+            assertTrue(offline.isContentHiddenForOffline)
+            assertFalse(offline.shouldPreserveFrozenSnapshot)
+            assertFalse(offline.canExecuteOnlineAction)
+            assertFalse(offline.canLoadNewRemoteContent)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun temporaryInterruptionRecoveringWithinGraceWindow_preservesSnapshotAndShowsBackOnline() {
+        val current = AtomicReference(strongWifiSnapshot())
+        val clock = AtomicLong(1_000L)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { true },
+                scope = scope,
+                clockMs = { clock.get() },
+                offlineGracePeriodMs = 10_000L,
+                backOnlineBannerDurationMs = 60_000L
+            )
+
+            // Drop into grace period
+            clock.set(2_000L)
+            current.set(offlineNoTransportSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, monitor.currentState.phase)
+
+            // Recover validated connection 3 seconds later (inside 10s grace window)
+            clock.set(5_000L)
+            current.set(strongWifiSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+
+            val recovered = monitor.currentState
+            assertEquals(NetworkPhase.CONNECTED, recovered.phase)
+            assertTrue(recovered.hasInternetAccess)
+            assertTrue(recovered.canExecuteOnlineAction)
+            assertTrue(recovered.canSendGift)
+            assertTrue(recovered.showBackOnlineBanner)
+            // Recovering from grace period preserves frozen snapshot (reloadGeneration stays 0)
+            assertEquals(0L, recovered.reloadGeneration)
+            assertEquals(1L, recovered.reconnectionGeneration)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun recoveryVerificationWithProbe_transitionsThroughReconnectingBeforeConnected() = runBlocking {
+        val current = AtomicReference(strongWifiSnapshot())
+        val probeGate = CompletableDeferred<Boolean>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { probeGate.await() },
+                scope = scope,
+                offlineGracePeriodMs = 10_000L,
+                requireProbeOnRecovery = true,
+                backOnlineBannerDurationMs = 60_000L
+            )
+
+            // Lose internet
+            current.set(offlineNoTransportSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, monitor.currentState.phase)
+
+            // Transport comes back -> RECONNECTING while probe is suspended
+            current.set(strongWifiSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+
+            val reconnecting = monitor.currentState
+            assertEquals(NetworkPhase.RECONNECTING, reconnecting.phase)
+            assertTrue(reconnecting.isReconnecting)
+            assertFalse(reconnecting.hasInternetAccess)
+            assertFalse(reconnecting.canExecuteOnlineAction)
+            assertFalse(reconnecting.canSendGift)
+            assertTrue(reconnecting.shouldPreserveFrozenSnapshot)
+            assertTrue(monitor.checkStandardActionPermission() is ActionPermissionResult.BlockedReconnecting)
+
+            // Complete probe successfully -> CONNECTED
+            probeGate.complete(true)
+            delay(60L)
+            assertEquals(NetworkPhase.CONNECTED, monitor.currentState.phase)
+            assertTrue(monitor.currentState.hasInternetAccess)
+            assertTrue(monitor.currentState.showBackOnlineBanner)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun failedRecoveryProbe_resumesRemainingGracePeriodInsteadOfFalseOnline() = runBlocking {
+        val current = AtomicReference(strongWifiSnapshot())
+        val clock = AtomicLong(1_000L)
+        val probeGate = CompletableDeferred<Boolean>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { probeGate.await() },
+                scope = scope,
+                clockMs = { clock.get() },
+                offlineGracePeriodMs = 10_000L,
+                requireProbeOnRecovery = true
+            )
+
+            // Drop at t=2000
+            clock.set(2_000L)
+            current.set(offlineNoTransportSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+            assertEquals(2_000L, monitor.currentState.gracePeriodStartedAtMs)
+
+            // Unvalidated Wi-Fi appears at t=4000 -> RECONNECTING
+            clock.set(4_000L)
+            current.set(wifiWithoutInternetSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+            assertEquals(NetworkPhase.RECONNECTING, monitor.currentState.phase)
+
+            // Probe fails at t=5000 -> back to CONNECTION_LOST_GRACE_PERIOD preserving original t=2000 start
+            clock.set(5_000L)
+            probeGate.complete(false)
+            delay(60L)
+
+            val afterFail = monitor.currentState
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, afterFail.phase)
+            assertEquals(NetworkConnectivityTier.OFFLINE_NO_INTERNET, afterFail.tier)
+            assertFalse(afterFail.hasInternetAccess)
+            assertEquals(2_000L, afterFail.gracePeriodStartedAtMs)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun coldStartOffline_entersFullyOfflineDirectlyWithoutEmptyGraceDelay() {
+        val current = AtomicReference(offlineNoTransportSnapshot())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { false },
+                scope = scope,
+                offlineGracePeriodMs = 10_000L
+            )
+            val state = monitor.currentState
+            assertEquals(NetworkPhase.FULLY_OFFLINE, state.phase)
+            assertTrue(state.isFullyOffline)
+            assertTrue(state.isContentHiddenForOffline)
+            assertFalse(state.canExecuteOnlineAction)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun seamlessWifiToCellularValidatedHandoff_staysConnectedWithoutOfflineFlicker() {
+        val current = AtomicReference(strongWifiSnapshot())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val monitor = NetworkConnectivityMonitor(
+                snapshotProvider = { current.get() },
+                internetProbe = InternetAccessibilityProbe { true },
+                scope = scope,
+                offlineGracePeriodMs = 10_000L
+            )
+            assertEquals(NetworkKind.WIFI, monitor.currentState.activeTransportKind)
+
+            current.set(strongCellularSnapshot())
+            monitor.onSystemSnapshotChanged(current.get())
+
+            val state = monitor.currentState
+            assertEquals(NetworkPhase.CONNECTED, state.phase)
+            assertEquals(NetworkKind.CELLULAR, state.activeTransportKind)
+            assertFalse(state.wasDisconnected)
+            assertFalse(state.isInGracePeriod)
+            assertFalse(state.isFullyOffline)
+            assertEquals(0L, state.reloadGeneration)
+            assertEquals(0L, state.reconnectionGeneration)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun transportWithoutInternetAndCaptivePortal_distinguishedAndDebounced() {
         val current = AtomicReference(strongWifiSnapshot())
         val probeCalls = AtomicInteger(0)
         val clock = AtomicLong(10_000L)
@@ -153,68 +443,69 @@ class NetworkMonitoringAndRecoveryTest {
                 },
                 scope = scope,
                 clockMs = { clock.get() },
-                minProbeCooldownMs = 2_500L,
-                feedbackClearDelayMs = 60_000L
+                offlineGracePeriodMs = 10_000L,
+                minProbeCooldownMs = 2_500L
             )
 
-            // Unvalidated Wi-Fi where HTTP probe fails -> OFFLINE_NO_INTERNET (not treated as online)
+            // Unvalidated Wi-Fi where probe fails -> grace period with OFFLINE_NO_INTERNET
             val unvalidated = wifiWithoutInternetSnapshot()
             current.set(unvalidated)
             monitor.onSystemSnapshotChanged(unvalidated)
 
             assertEquals(1, probeCalls.get())
+            assertEquals(NetworkPhase.CONNECTION_LOST_GRACE_PERIOD, monitor.currentState.phase)
             assertEquals(NetworkConnectivityTier.OFFLINE_NO_INTERNET, monitor.currentState.tier)
             assertTrue(monitor.currentState.hasTransport)
             assertFalse(monitor.currentState.hasInternetAccess)
-            assertTrue(monitor.currentState.isContentHiddenForOffline)
+            assertFalse(monitor.currentState.canExecuteOnlineAction)
 
-            // Rapid duplicate callback within cooldown window must NOT trigger excessive polling probes
-            clock.addAndGet(500L)
-            monitor.onSystemSnapshotChanged(unvalidated)
-            assertEquals(1, probeCalls.get())
-
-            // Captive portal immediately transitions to OFFLINE_NO_INTERNET without extra probe
+            // Captive portal immediately flags hasCaptivePortal without extra HTTP probe
             val captive = captivePortalSnapshot()
             current.set(captive)
             monitor.onSystemSnapshotChanged(captive)
+            assertTrue(monitor.currentState.hasCaptivePortal)
             assertEquals(NetworkConnectivityTier.OFFLINE_NO_INTERNET, monitor.currentState.tier)
-            assertTrue(monitor.currentState.isOffline)
+            val perm = monitor.checkStandardActionPermission()
+            assertTrue(perm is ActionPermissionResult.BlockedOffline)
+            assertEquals(OnlineActionGuard.DEFAULT_CAPTIVE_PORTAL_MESSAGE, perm.blockedMessageOrNull())
             assertEquals(1, probeCalls.get())
+
+            // Expire grace window -> FULLY_OFFLINE with captive portal preserved
+            monitor.forceExpireGracePeriodForTesting()
+            assertEquals(NetworkPhase.FULLY_OFFLINE, monitor.currentState.phase)
+            assertTrue(monitor.currentState.isContentHiddenForOffline)
         } finally {
             scope.cancel()
         }
     }
 
+    // --- RECOVERY ---
+
     @Test
-    fun internetRestoredInsideApp_updatesStateWithoutUncontrolledAutoReload() {
-        val current = AtomicReference(strongWifiSnapshot())
+    fun automaticRecoveryFromFullyOffline_incrementsReloadGenerationOnce() {
+        val current = AtomicReference(offlineNoTransportSnapshot())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val monitor = NetworkConnectivityMonitor(
                 snapshotProvider = { current.get() },
                 internetProbe = InternetAccessibilityProbe { true },
                 scope = scope,
-                feedbackClearDelayMs = 60_000L
+                offlineGracePeriodMs = 10_000L,
+                backOnlineBannerDurationMs = 60_000L
             )
-
-            // Drop connection
-            current.set(offlineNoTransportSnapshot())
-            monitor.onSystemSnapshotChanged(current.get())
-            assertTrue(monitor.currentState.isOffline)
+            assertEquals(NetworkPhase.FULLY_OFFLINE, monitor.currentState.phase)
             assertEquals(0L, monitor.currentState.reloadGeneration)
 
-            // Restore connection automatically
             current.set(strongWifiSnapshot())
             monitor.onSystemSnapshotChanged(current.get())
 
-            val restored = monitor.currentState
-            assertFalse(restored.isOffline)
-            assertTrue(restored.hasInternetAccess)
-            assertEquals(NetworkConnectivityTier.ONLINE_STRONG, restored.tier)
-            // Must remain gated for controlled manual Refresh instead of firing unlimited auto reloads
-            assertTrue(restored.requiresManualRefreshAfterRestore)
-            assertTrue(restored.isRestoredAwaitingRefresh)
-            assertEquals(0L, restored.reloadGeneration)
+            val recovered = monitor.currentState
+            assertEquals(NetworkPhase.CONNECTED, recovered.phase)
+            assertTrue(recovered.hasInternetAccess)
+            assertFalse(recovered.isContentHiddenForOffline)
+            assertTrue(recovered.showBackOnlineBanner)
+            assertEquals(1L, recovered.reloadGeneration)
+            assertEquals(1L, recovered.reconnectionGeneration)
         } finally {
             scope.cancel()
         }
@@ -247,9 +538,9 @@ class NetworkMonitoringAndRecoveryTest {
             assertEquals(0, probeCount.get())
             assertEquals(0L, monitor.currentState.reloadGeneration)
             assertTrue(monitor.currentState.refreshState is ManualRefreshState.FailedOffline)
-            assertTrue(monitor.currentState.isContentHiddenForOffline)
+            assertEquals(NetworkPhase.FULLY_OFFLINE, monitor.currentState.phase)
 
-            // Also verify transport-present-but-no-internet case verifies probe and stays offline
+            // Transport-present without internet verifies probe and remains offline
             current.set(wifiWithoutInternetSnapshot())
             val outcomeNoInternet = monitor.performManualRefresh {
                 reloadCount.incrementAndGet()
@@ -267,7 +558,7 @@ class NetworkMonitoringAndRecoveryTest {
 
     @Test
     fun refreshAfterReconnection_verifiesInternetAndReloadsOnce() = runBlocking {
-        val current = AtomicReference(strongWifiSnapshot())
+        val current = AtomicReference(offlineNoTransportSnapshot())
         val reloadCount = AtomicInteger(0)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -275,17 +566,13 @@ class NetworkMonitoringAndRecoveryTest {
                 snapshotProvider = { current.get() },
                 internetProbe = InternetAccessibilityProbe { true },
                 scope = scope,
-                feedbackClearDelayMs = 60_000L
+                feedbackClearDelayMs = 60_000L,
+                backOnlineBannerDurationMs = 60_000L
             )
+            assertEquals(NetworkPhase.FULLY_OFFLINE, monitor.currentState.phase)
 
-            // Lose internet then restore
-            current.set(offlineNoTransportSnapshot())
-            monitor.onSystemSnapshotChanged(current.get())
+            // Snapshot turns online before OS callback arrives, user taps Refresh
             current.set(strongWifiSnapshot())
-            monitor.onSystemSnapshotChanged(current.get())
-            assertTrue(monitor.currentState.isRestoredAwaitingRefresh)
-
-            // User taps Refresh
             val outcome = monitor.performManualRefresh {
                 reloadCount.incrementAndGet()
                 Result.success(Unit)
@@ -294,8 +581,9 @@ class NetworkMonitoringAndRecoveryTest {
             assertEquals(ManualRefreshOutcome.RELOADED, outcome)
             assertEquals(1, reloadCount.get())
             assertEquals(1L, monitor.currentState.reloadGeneration)
-            assertFalse(monitor.currentState.requiresManualRefreshAfterRestore)
+            assertEquals(NetworkPhase.CONNECTED, monitor.currentState.phase)
             assertFalse(monitor.currentState.isContentHiddenForOffline)
+            assertTrue(monitor.currentState.showBackOnlineBanner)
             assertTrue(monitor.currentState.refreshState is ManualRefreshState.Succeeded)
         } finally {
             scope.cancel()
@@ -304,7 +592,7 @@ class NetworkMonitoringAndRecoveryTest {
 
     @Test
     fun repeatedConcurrentRefreshTaps_executeSingleFlightOnly() = runBlocking {
-        val current = AtomicReference(strongWifiSnapshot())
+        val current = AtomicReference(offlineNoTransportSnapshot())
         val probeGate = CompletableDeferred<Boolean>()
         val probeCalls = AtomicInteger(0)
         val reloadCalls = AtomicInteger(0)
@@ -320,10 +608,7 @@ class NetworkMonitoringAndRecoveryTest {
                 feedbackClearDelayMs = 60_000L
             )
 
-            current.set(offlineNoTransportSnapshot())
-            monitor.onSystemSnapshotChanged(current.get())
             current.set(strongWifiSnapshot())
-            monitor.onSystemSnapshotChanged(current.get())
 
             val jobs = (1..10).map {
                 async(Dispatchers.Default) {
@@ -334,7 +619,6 @@ class NetworkMonitoringAndRecoveryTest {
                 }
             }
 
-            // Wait until the first probe enters
             while (probeCalls.get() == 0) {
                 delay(5L)
             }
@@ -352,8 +636,10 @@ class NetworkMonitoringAndRecoveryTest {
         }
     }
 
+    // --- WEAK CONNECTION & ADAPTIVE IMAGE POLICY ---
+
     @Test
-    fun weakInternet_staysOnlineWithAdaptiveImageLoadingPolicy() {
+    fun weakInternet_staysOnlineAllowsStandardActionsBlocksGiftsAndAdaptsImagePolicy() {
         val current = AtomicReference(weakCellularSnapshot())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
@@ -363,14 +649,30 @@ class NetworkMonitoringAndRecoveryTest {
                 scope = scope
             )
             val weakState = monitor.currentState
+            assertEquals(NetworkPhase.WEAK_CONNECTION, weakState.phase)
             assertEquals(NetworkConnectivityTier.ONLINE_WEAK, weakState.tier)
             assertFalse(weakState.isOffline)
             assertTrue(weakState.isWeakOrSlow)
             assertFalse(weakState.isContentHiddenForOffline)
-            assertFalse(AdaptiveImageLoadingPolicy.shouldHideRemoteImage(weakState, isGuestPreview = false))
-            assertFalse(AdaptiveImageLoadingPolicy.shouldHideOnlineIndicator(weakState, isGuestPreview = false))
+            assertTrue(weakState.canExecuteOnlineAction)
+            assertTrue(weakState.canLoadNewRemoteContent)
+            // High-risk gift sending MUST be blocked on weak connections
+            assertFalse(weakState.canSendGift)
+            val giftPerm = monitor.checkGiftActionPermission()
+            assertTrue(giftPerm is ActionPermissionResult.BlockedWeakConnection)
+            assertEquals(
+                "Weak connection. Please check your internet and try again.",
+                giftPerm.blockedMessageOrNull()
+            )
+            assertTrue(monitor.checkStandardActionPermission().isAllowed)
 
-            val strongState = NetworkAppState(tier = NetworkConnectivityTier.ONLINE_STRONG)
+            // Image loading policy assertions
+            assertFalse(AdaptiveImageLoadingPolicy.shouldHideRemoteImage(weakState, isGuestPreview = false))
+            assertTrue(AdaptiveImageLoadingPolicy.shouldAllowNewRemoteFetch(weakState, isGuestPreview = false))
+            assertFalse(AdaptiveImageLoadingPolicy.shouldHideOnlineIndicator(weakState, isGuestPreview = false))
+            assertEquals(1, AdaptiveImageLoadingPolicy.MAX_RETRY_ATTEMPTS)
+
+            val strongState = NetworkAppState(phase = NetworkPhase.CONNECTED, tier = NetworkConnectivityTier.ONLINE_STRONG)
             assertTrue(
                 AdaptiveImageLoadingPolicy.effectiveDecodePx(720, weakState) <
                     AdaptiveImageLoadingPolicy.effectiveDecodePx(720, strongState)
@@ -380,9 +682,26 @@ class NetworkMonitoringAndRecoveryTest {
                     AdaptiveImageLoadingPolicy.readTimeoutSeconds(strongState)
             )
             assertTrue(
+                AdaptiveImageLoadingPolicy.connectTimeoutSeconds(weakState) >
+                    AdaptiveImageLoadingPolicy.connectTimeoutSeconds(strongState)
+            )
+            assertTrue(
                 AdaptiveImageLoadingPolicy.skeletonTimeoutMs(weakState) >
                     AdaptiveImageLoadingPolicy.skeletonTimeoutMs(strongState)
             )
+
+            // Grace period keeps already-loaded images rendered while blocking new fetches & online dots
+            val graceState = weakState.copy(
+                phase = NetworkPhase.CONNECTION_LOST_GRACE_PERIOD,
+                tier = NetworkConnectivityTier.OFFLINE_NO_TRANSPORT,
+                hasTransport = false,
+                hasInternetAccess = false
+            )
+            assertTrue(AdaptiveImageLoadingPolicy.shouldKeepAlreadyRenderedImage(graceState, isGuestPreview = false))
+            assertFalse(AdaptiveImageLoadingPolicy.shouldHideRemoteImage(graceState, isGuestPreview = false))
+            assertFalse(AdaptiveImageLoadingPolicy.shouldAllowNewRemoteFetch(graceState, isGuestPreview = false))
+            assertTrue(AdaptiveImageLoadingPolicy.shouldHideOnlineIndicator(graceState, isGuestPreview = false))
+            assertNotNull(OnlineActionGuard.evaluateStandardAction(graceState).blockedMessageOrNull())
         } finally {
             scope.cancel()
         }
@@ -393,7 +712,6 @@ class NetworkMonitoringAndRecoveryTest {
         val strongSignal = strongWifiSnapshot().signalInfo
         val weakSignal = weakCellularSnapshot().signalInfo
 
-        // Fast network within grace window -> smooth entry with no loading overlay
         assertFalse(
             LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
                 isHost = false,
@@ -409,7 +727,6 @@ class NetworkMonitoringAndRecoveryTest {
             )
         )
 
-        // Fast network stalled past grace window -> show joining cover
         assertTrue(
             LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
                 isHost = false,
@@ -425,7 +742,6 @@ class NetworkMonitoringAndRecoveryTest {
             )
         )
 
-        // Weak network -> immediate joining cover (0 ms grace) until connected with frame
         assertEquals(0L, weakSignal.loadingOverlayGraceMs)
         assertTrue(
             LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
@@ -442,7 +758,6 @@ class NetworkMonitoringAndRecoveryTest {
             )
         )
 
-        // Once first camera frame arrives -> dismiss immediately
         assertFalse(
             LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
                 isHost = false,
@@ -465,18 +780,12 @@ class NetworkMonitoringAndRecoveryTest {
 
         assertTrue(guard.tryAcquire("room_1", canPublish = false))
         assertTrue(guard.isConnectingTo("room_1"))
-
-        // Duplicate concurrent attempt for same room & role is rejected
         assertFalse(guard.tryAcquire("room_1", canPublish = false))
-
-        // Role switch (viewer -> publisher) is permitted
         assertTrue(guard.tryAcquire("room_1", canPublish = true))
 
-        // Releasing a different room must not unlock current room
         guard.release("room_other")
         assertTrue(guard.isConnectingTo("room_1"))
 
-        // Releasing room_1 unlocks retry cleanly
         guard.release("room_1")
         assertFalse(guard.isConnectingTo("room_1"))
         assertTrue(guard.tryAcquire("room_1", canPublish = false))

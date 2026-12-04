@@ -1,9 +1,16 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.core.ActionPermissionResult
 import com.example.core.FirestoreErrorHandler
+import com.example.core.GiftReconciliationResult
+import com.example.core.GiftTransactionCoordinator
+import com.example.core.NetworkAppState
+import com.example.core.OfflineNetworkException
+import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
 import com.example.core.TimeUtils
+import com.example.core.WeakNetworkException
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiamondPackage
 import com.example.data.model.GiftTransaction
@@ -21,6 +28,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -42,7 +50,8 @@ class EconomyRepository(
     context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val backendBridge: BackendBridgeClient
+    private val backendBridge: BackendBridgeClient,
+    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() }
 ) {
     private val prefs = context.getSharedPreferences("hiraya_mission_progress", Context.MODE_PRIVATE)
 
@@ -409,19 +418,37 @@ class EconomyRepository(
         gift: VirtualGiftItem,
         quantity: Int = 1,
         roomId: String = "",
-        pkBattleId: String = ""
+        pkBattleId: String = "",
+        idempotencyKey: String? = null
     ): Result<GiftSendResult> {
+        // Repository-boundary network safety gate (prevents mid-action race conditions).
+        when (val perm = OnlineActionGuard.evaluateGiftAction(networkStateProvider())) {
+            is ActionPermissionResult.BlockedWeakConnection ->
+                return Result.failure(WeakNetworkException(perm.message))
+            is ActionPermissionResult.BlockedOffline ->
+                return Result.failure(OfflineNetworkException(perm.message))
+            is ActionPermissionResult.BlockedReconnecting ->
+                return Result.failure(OfflineNetworkException(perm.message))
+            ActionPermissionResult.Allowed -> Unit
+        }
+
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         if (uid == receiverUid) {
             return Result.failure(IllegalArgumentException("You cannot send a gift to yourself."))
         }
         val safeQty = quantity.coerceIn(1, 999)
+        val safeTxId = GiftTransactionCoordinator.sanitizeFirestoreId(
+            idempotencyKey?.takeIf { it.isNotBlank() }
+                ?: GiftTransactionCoordinator.generateFirestoreSafeGiftTxId()
+        )
         val payload = JSONObject().apply {
             put("receiverUid", receiverUid)
             put("giftId", gift.id)
             put("quantity", safeQty)
             put("roomId", roomId)
             put("pkBattleId", pkBattleId)
+            put("idempotencyKey", safeTxId)
+            put("clientTxId", safeTxId)
         }
         if (backendBridge.isConfigured) {
             val remote = backendBridge.postJson("/api/economy/send-gift", payload)
@@ -431,6 +458,7 @@ class EconomyRepository(
                 val txId = json.optString("txId")
                     .ifBlank { json.optString("transactionId") }
                     .ifBlank { txObj?.optString("id").orEmpty() }
+                    .ifBlank { safeTxId }
                 val fallbackCost = gift.diamonds * safeQty
                 val fallbackShare = gift.creatorShare * safeQty
                 val diamondCost = when {
@@ -467,8 +495,55 @@ class EconomyRepository(
             receiverUid = receiverUid,
             gift = gift,
             quantity = safeQty,
-            roomId = roomId
+            roomId = roomId,
+            deterministicTxId = safeTxId
         )
+    }
+
+    /**
+     * Authoritatively checks Firestore server state for a [idempotencyKey] that ended in
+     * `PENDING_UNKNOWN` (e.g., timeout / sudden network loss mid-transaction).
+     * Never writes or retries the transfer.
+     */
+    suspend fun reconcileGiftTransaction(idempotencyKey: String): GiftReconciliationResult {
+        val perm = OnlineActionGuard.evaluateStandardAction(networkStateProvider())
+        if (!perm.isAllowed) {
+            return GiftReconciliationResult.StillUncertain(
+                perm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE
+            )
+        }
+        val safeKey = GiftTransactionCoordinator.sanitizeFirestoreId(idempotencyKey)
+        return try {
+            val snap = firestore.collection("giftTransactions")
+                .document(safeKey)
+                .get(Source.SERVER)
+                .await()
+            if (snap.exists()) {
+                val status = snap.getString("status").orEmpty()
+                if (status.equals("completed", ignoreCase = true) || status.isBlank()) {
+                    val giftName = snap.getString("giftName").orEmpty().ifBlank { "Gift" }
+                    val giftIcon = snap.getString("giftIcon").orEmpty()
+                    GiftReconciliationResult.ConfirmedSuccess(
+                        serverTxId = snap.id,
+                        message = "$giftIcon Confirmed: $giftName was already delivered."
+                    )
+                } else {
+                    GiftReconciliationResult.ConfirmedNotApplied(
+                        "Previous transaction status was '$status'. You may try again."
+                    )
+                }
+            } else {
+                GiftReconciliationResult.ConfirmedNotApplied(
+                    "No server charge found for the interrupted gift. You may send again."
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            GiftReconciliationResult.StillUncertain(
+                FirestoreErrorHandler.handle(e, OperationType.GET, "giftTransactions/$safeKey")
+            )
+        }
     }
 
     private suspend fun sendVirtualGiftViaFirestoreTransaction(
@@ -476,7 +551,8 @@ class EconomyRepository(
         receiverUid: String,
         gift: VirtualGiftItem,
         quantity: Int,
-        roomId: String
+        roomId: String,
+        deterministicTxId: String
     ): Result<GiftSendResult> {
         val totalCost = (gift.diamonds * quantity).coerceAtLeast(1)
         val totalShare = (gift.creatorShare * quantity).coerceIn(0, totalCost)
@@ -511,7 +587,7 @@ class EconomyRepository(
                 .ifBlank { "Creator" }
                 .take(60)
 
-            val txId = "gift_${System.currentTimeMillis()}_${UUID.randomUUID().toString().replace("-", "").take(6)}"
+            val txId = deterministicTxId
             val nowIso = TimeUtils.nowIso()
 
             suspend fun runAtomicTransfer(createReceiverWallet: Boolean) {
@@ -526,6 +602,12 @@ class EconomyRepository(
                 val roomMsgRef = roomRef?.collection("messages")?.document("gmsg_$txId")
 
                 firestore.runTransaction { tx ->
+                    // Server-side idempotency check: if this deterministic txId already exists,
+                    // abort mutations without deducting diamonds a second time.
+                    val existingGiftSnap = tx.get(giftTxRef)
+                    if (existingGiftSnap.exists()) {
+                        return@runTransaction
+                    }
                     val senderWalletSnap = tx.get(senderWalletRef)
                     val roomSnap = if (roomRef != null) tx.get(roomRef) else null
 
@@ -698,6 +780,10 @@ class EconomyRepository(
     ).map { it.message }
 
     suspend fun claimMissionReward(mission: MissionItem): Result<String> {
+        val perm = OnlineActionGuard.evaluateStandardAction(networkStateProvider())
+        if (!perm.isAllowed) {
+            return Result.failure(OfflineNetworkException(perm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE))
+        }
         val payload = JSONObject().apply { put("missionId", mission.id) }
         return backendBridge.postJson("/api/economy/claim-mission", payload).map {
             "+${mission.rewardDiamonds} Diamonds & +${mission.rewardXp} XP claimed!"

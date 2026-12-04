@@ -47,8 +47,8 @@ class HirayaApplication : Application(), ImageLoaderFactory {
             .retryOnConnectionFailure(false)
             .addInterceptor { chain ->
                 val netState = container.networkMonitor.currentState
-                if (netState.isOffline) {
-                    throw java.io.IOException("Offline: remote image request blocked")
+                if (!netState.canLoadNewRemoteContent) {
+                    throw java.io.IOException("Offline or reconnecting: new remote image request blocked")
                 }
                 val connectSec = com.example.core.AdaptiveImageLoadingPolicy
                     .connectTimeoutSeconds(netState).toInt()
@@ -70,7 +70,7 @@ class HirayaApplication : Application(), ImageLoaderFactory {
                         response.close()
                     } catch (io: java.io.IOException) {
                         lastError = io
-                        if (attempt >= maxAttempts - 1 || container.networkMonitor.currentState.isOffline) {
+                        if (attempt >= maxAttempts - 1 || !container.networkMonitor.currentState.canLoadNewRemoteContent) {
                             throw io
                         }
                     }

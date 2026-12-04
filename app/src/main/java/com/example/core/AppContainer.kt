@@ -100,13 +100,26 @@ class AppContainer(context: Context) {
         context = appContext,
         auth = auth,
         firestore = firestore,
-        restClient = firestoreRestClient
+        restClient = firestoreRestClient,
+        backendBridge = backendBridge,
+        networkStateProvider = { networkMonitor.currentState }
     )
+    val giftTransactionCoordinator: GiftTransactionCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        GiftTransactionCoordinator(
+            networkStateProvider = { networkMonitor.currentState }
+        )
+    }
+
+    val messageDeliveryCoordinator: MessageDeliveryCoordinator by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        MessageDeliveryCoordinator()
+    }
+
     val communityRepository: CommunityRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         CommunityRepository(
             auth = auth,
             firestore = firestore,
-            restClient = firestoreRestClient
+            restClient = firestoreRestClient,
+            networkStateProvider = { networkMonitor.currentState }
         )
     }
     val discoveryLiveRepository: DiscoveryLiveRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -115,7 +128,8 @@ class AppContainer(context: Context) {
             auth = auth,
             firestore = firestore,
             backendBridge = backendBridge,
-            restClient = firestoreRestClient
+            restClient = firestoreRestClient,
+            networkStateProvider = { networkMonitor.currentState }
         )
     }
     val economyRepository: EconomyRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
@@ -123,7 +137,8 @@ class AppContainer(context: Context) {
             context = appContext,
             auth = auth,
             firestore = firestore,
-            backendBridge = backendBridge
+            backendBridge = backendBridge,
+            networkStateProvider = { networkMonitor.currentState }
         )
     }
     val globalRankingRepository: GlobalRankingRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

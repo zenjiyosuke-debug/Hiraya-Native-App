@@ -7,8 +7,15 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.core.ActionPermissionResult
 import com.example.core.AppContainer
+import com.example.core.AuthGender
+import com.example.core.AuthValidation
 import com.example.core.DevicePerformance
+import com.example.core.GiftExecutionOutcome
+import com.example.core.GiftTransactionCoordinator
+import com.example.core.GiftTransactionRecord
+import com.example.core.GiftTransactionStatus
 import com.example.core.ImageUtils
 import com.example.core.LiveKitRoomController
 import com.example.core.LiveRoomStageCoordinator
@@ -16,8 +23,14 @@ import com.example.core.LocationDetectionException
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
 import com.example.core.ManualRefreshOutcome
+import com.example.core.MessageChannelType
+import com.example.core.MessageDeliveryCoordinator
 import com.example.core.NetworkAppState
 import com.example.core.NetworkConnectivityMonitor
+import com.example.core.NetworkPhase
+import com.example.core.OnlineActionGuard
+import com.example.core.OutgoingMessageRecord
+import com.example.core.PendingSignupDraft
 import com.example.core.PermissionUtils
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
@@ -145,16 +158,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val adminRepo get() = container.adminRepository
     private val mediaUploadRepo get() = container.mediaUploadRepository
     private val roomDailyTaskRepo get() = container.roomDailyTaskRepository
+    private enum class StreamGateMode {
+        LIVE_SUBSCRIBED,
+        FROZEN_SNAPSHOT,
+        CLEARED_FULL_OFFLINE
+    }
+
+    private data class NetworkStreamGate(
+        val mode: StreamGateMode,
+        val reloadGeneration: Long
+    )
+
     val liveKitController: LiveKitRoomController get() = container.liveKitController
     val networkMonitor: NetworkConnectivityMonitor get() = container.networkMonitor
     val networkState: StateFlow<NetworkAppState> = container.networkMonitor.state
+    val giftTransactionCoordinator: GiftTransactionCoordinator get() = container.giftTransactionCoordinator
+    val latestGiftTransaction: StateFlow<GiftTransactionRecord?> = container.giftTransactionCoordinator.latestTransaction
+    val pendingUnknownGiftTransactions: StateFlow<List<GiftTransactionRecord>> =
+        container.giftTransactionCoordinator.pendingUnknownTransactions
+    val messageDeliveryCoordinator: MessageDeliveryCoordinator get() = container.messageDeliveryCoordinator
+    val outgoingMessageRecords: StateFlow<List<OutgoingMessageRecord>> =
+        container.messageDeliveryCoordinator.recordsFlow
+
     private val networkGateFlow = networkState
-        .map { it.isContentHiddenForOffline to it.reloadGeneration }
+        .map { state ->
+            val mode = when (state.phase) {
+                NetworkPhase.CONNECTED,
+                NetworkPhase.WEAK_CONNECTION -> StreamGateMode.LIVE_SUBSCRIBED
+                NetworkPhase.CONNECTION_LOST_GRACE_PERIOD,
+                NetworkPhase.RECONNECTING -> StreamGateMode.FROZEN_SNAPSHOT
+                NetworkPhase.FULLY_OFFLINE -> StreamGateMode.CLEARED_FULL_OFFLINE
+            }
+            NetworkStreamGate(mode = mode, reloadGeneration = state.reloadGeneration)
+        }
         .distinctUntilChanged()
 
+    private fun requireOnlineForAction(acc: UserAccount? = currentAccount.value): Boolean {
+        if (isGuestAccount(acc)) return true
+        val perm = OnlineActionGuard.evaluateStandardAction(networkState.value, isGuestPreview = false)
+        return when (perm) {
+            ActionPermissionResult.Allowed -> true
+            is ActionPermissionResult.BlockedOffline,
+            is ActionPermissionResult.BlockedReconnecting,
+            is ActionPermissionResult.BlockedWeakConnection -> {
+                showBanner(perm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE, isError = true)
+                false
+            }
+        }
+    }
+
+    fun notifyBlockedOfflineAction(customMessage: String? = null) {
+        val acc = currentAccount.value
+        if (isGuestAccount(acc)) return
+        val perm = OnlineActionGuard.evaluateStandardAction(networkState.value, isGuestPreview = false)
+        val msg = customMessage?.takeIf { it.isNotBlank() }
+            ?: perm.blockedMessageOrNull()
+            ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE
+        showBanner(msg, isError = true)
+    }
+
+    fun reconcilePendingGiftTransaction(idempotencyKey: String) {
+        val acc = currentAccount.value
+        if (isGuestAccount(acc)) return
+        if (!requireOnlineForAction(acc)) return
+        viewModelScope.launch {
+            val updated = giftTransactionCoordinator.reconcilePendingTransaction(idempotencyKey) { key ->
+                economyRepo.reconcileGiftTransaction(key)
+            } ?: return@launch
+            when (updated.status) {
+                GiftTransactionStatus.CONFIRMED_SUCCESS -> showBanner(updated.message, isError = false)
+                GiftTransactionStatus.CONFIRMED_FAILURE -> showBanner(updated.message, isError = false)
+                GiftTransactionStatus.PENDING_UNKNOWN -> showBanner(updated.message, isError = true)
+                GiftTransactionStatus.SUBMITTING -> Unit
+            }
+        }
+    }
+
+    fun dismissLatestGiftTransaction() {
+        giftTransactionCoordinator.dismissLatestBanner()
+    }
+
+    fun dismissOutgoingMessage(clientMessageId: String) {
+        messageDeliveryCoordinator.dismiss(clientMessageId)
+    }
+
     private var silentSignInJob: Job? = null
+    private var resendCooldownJob: Job? = null
+    private val autoFinalizedDraftUids = mutableSetOf<String>()
+    private val _accountRefreshTick = MutableStateFlow(0)
+
     private val _isSigningIn = MutableStateFlow(false)
     val isSigningIn: StateFlow<Boolean> = _isSigningIn.asStateFlow()
+
+    private val _isSigningUp = MutableStateFlow(false)
+    val isSigningUp: StateFlow<Boolean> = _isSigningUp.asStateFlow()
+
+    private val _isResettingPassword = MutableStateFlow(false)
+    val isResettingPassword: StateFlow<Boolean> = _isResettingPassword.asStateFlow()
+
+    private val _isCheckingVerification = MutableStateFlow(false)
+    val isCheckingVerification: StateFlow<Boolean> = _isCheckingVerification.asStateFlow()
+
+    private val _resendCooldownSeconds = MutableStateFlow(0)
+    val resendCooldownSeconds: StateFlow<Int> = _resendCooldownSeconds.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
@@ -317,8 +423,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val accountState: StateFlow<AccountStreamState> = combine(
         authRepo.observeAuthUser(),
-        _debugGuestAccount
-    ) { user, debugGuest -> user to debugGuest }
+        _debugGuestAccount,
+        _accountRefreshTick
+    ) { user, debugGuest, _ -> user to debugGuest }
         .flatMapLatest { (user, debugGuest) ->
             when {
                 user != null -> {
@@ -344,14 +451,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Unauthenticated (AuthScreen)")
                     StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "Unauthenticated")
                 }
+                is AccountStreamState.NeedsEmailVerification -> {
+                    lastObservedReadyUid = null
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsEmailVerification(uid=${state.firebaseUser.uid})")
+                    StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "NeedsEmailVerification")
+                }
                 is AccountStreamState.NeedsProfile -> {
                     lastObservedReadyUid = null
-                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=${state.firebaseUser.uid})")
+                    val uid = state.firebaseUser.uid
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=$uid)")
                     StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "NeedsProfile")
+                    val draft = authRepo.readPendingSignupDraft(uid)
+                    if (draft != null && !_isBusy.value && autoFinalizedDraftUids.add(uid)) {
+                        autoFinalizePendingDraft(state.firebaseUser.email.orEmpty(), draft)
+                    }
                 }
                 is AccountStreamState.Ready -> {
                     val isNewReadySession = lastObservedReadyUid != state.account.uid
                     lastObservedReadyUid = state.account.uid
+                    autoFinalizedDraftUids.remove(state.account.uid)
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Ready(uid=${state.account.uid}, username=${state.account.username})")
                     StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "Ready")
                     if (isNewReadySession && _statusIsError.value) {
@@ -377,11 +495,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observeNetworkOfflineLiveKitDisconnect() {
         viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.networkOfflineDisconnect", getApplication())) {
             networkState
-                .map { it.isOffline }
+                .map { it.isFullyOffline }
                 .distinctUntilChanged()
-                .collect { offline ->
+                .collect { fullyOffline ->
                     val acc = currentAccount.value
-                    if (offline && !isGuestAccount(acc) && container.isLiveKitInitialized()) {
+                    // Preserve LiveKit during the short CONNECTION_LOST_GRACE_PERIOD so transient
+                    // packet loss or Wi-Fi <-> cellular handoffs recover without tearing down the room.
+                    // Disconnect cleanly only once sustained disconnection transitions to FULLY_OFFLINE.
+                    if (fullyOffline && !isGuestAccount(acc) && container.isLiveKitInitialized()) {
                         liveKitController.disconnectForOffline()
                     }
                 }
@@ -392,7 +513,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.seatPrefetchWarmup", getApplication())) {
             combine(readyAccountFlow, liveRooms) { acc, rooms -> acc to rooms }
                 .collect { (acc, rooms) ->
-                    if (acc == null || isGuestAccount(acc) || networkState.value.isContentHiddenForOffline) return@collect
+                    if (acc == null || isGuestAccount(acc) || !networkState.value.canLoadNewRemoteContent) return@collect
                     val roomIds = LiveRoomStageCoordinator.selectRoomsForSeatPrefetch(rooms, maxRooms = 6)
                     if (roomIds.isNotEmpty()) {
                         liveRepo.prefetchSeatsForRooms(roomIds)
@@ -674,7 +795,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> {
                     _hasLoadedLiveRooms.value = false
@@ -684,12 +804,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _hasLoadedLiveRooms.value = true
                     _guestRooms
                 }
-                isOfflineHidden -> {
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> {
+                    // Stop new online updates immediately while keeping the previously rendered list frozen.
+                    emptyFlow()
+                }
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> {
                     _hasLoadedLiveRooms.value = false
                     flowOf(emptyList())
                 }
                 else -> {
-                    _hasLoadedLiveRooms.value = false
                     liveRepo.observeActiveLiveRooms().onEach { _hasLoadedLiveRooms.value = true }
                 }
             }
@@ -701,11 +824,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestMembers
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeApprovedMembers()
             }
         }
@@ -715,11 +838,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestFollows
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeFollows()
             }
         }
@@ -739,7 +862,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> {
                     _hasLoadedMediaPosts.value = false
@@ -749,12 +871,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _hasLoadedMediaPosts.value = true
                     _guestMediaPosts
                 }
-                isOfflineHidden -> {
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> {
                     _hasLoadedMediaPosts.value = false
                     flowOf(emptyList())
                 }
                 else -> {
-                    _hasLoadedMediaPosts.value = false
                     communityRepo.observeMediaPosts().onEach { _hasLoadedMediaPosts.value = true }
                 }
             }
@@ -767,11 +889,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         networkGateFlow
     ) { acc, postId, gate -> Triple(acc, postId, gate) }
         .flatMapLatest { (acc, postId, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 postId.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestPostComments.map { it[postId].orEmpty() }
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeMediaComments(postId)
             }
         }
@@ -781,11 +903,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestGroupMessages
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeGroupMessages()
             }
         }
@@ -795,11 +917,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestConversations
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeConversations(acc.uid)
             }
         }
@@ -809,14 +931,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _selectedConversationId.flatMapLatest { convId ->
                     if (convId.isNullOrBlank()) flowOf(emptyList())
                     else _guestDirectMessages.map { it[convId].orEmpty() }
                 }
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> _selectedConversationId.flatMapLatest { convId ->
                     if (convId.isNullOrBlank()) flowOf(emptyList())
                     else communityRepo.observeDirectMessages(convId, acc.uid)
@@ -829,11 +951,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestAnnouncements
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeAnnouncements()
             }
         }
@@ -843,11 +965,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         acc to gate
     }
         .flatMapLatest { (acc, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestNotifications
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> communityRepo.observeNotifications(acc.uid)
             }
         }
@@ -973,11 +1095,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Triple(acc, id, gate)
     }
         .flatMapLatest { (acc, id, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(null)
                 isGuestAccount(acc) -> _guestRooms.map { rooms -> rooms.firstOrNull { it.id == id } }
-                isOfflineHidden -> flowOf(null)
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(null)
                 else -> combine(
                     liveRepo.observeRoom(id),
                     _optimisticRoom,
@@ -1023,20 +1145,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val acc = currentAccount.value
         return when {
             isGuestAccount(acc) -> _guestSeatsByRoom.value[roomId]
-            networkState.value.isContentHiddenForOffline -> emptyList()
+            networkState.value.isFullyOffline -> emptyList()
             else -> liveRepo.getCachedSeats(roomId)
         }
     }
+
+    private var lastObservedViewersRoomId: String? = null
+    private var lastObservedMessagesRoomId: String? = null
 
     val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
         Triple(acc, id, gate)
     }
         .flatMapLatest { (acc, id, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestSeatsByRoom.map { it[id].orEmpty() }
-                isOfflineHidden -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
                 else -> {
                     val cached = liveRepo.getCachedSeats(id).orEmpty()
                     liveRepo.observeSeats(id)
@@ -1056,12 +1181,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Triple(acc, id, gate)
     }
         .flatMapLatest { (acc, id, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
-                id.isNullOrBlank() -> flowOf(emptyList())
+                id.isNullOrBlank() -> {
+                    lastObservedViewersRoomId = null
+                    flowOf(emptyList())
+                }
                 isGuestAccount(acc) -> flowOf(DebugGuestPreviewData.sampleViewersFor(id))
-                isOfflineHidden -> flowOf(emptyList())
-                else -> liveRepo.observeViewers(id).onStart { emit(emptyList()) }
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
+                else -> {
+                    val roomChanged = lastObservedViewersRoomId != id
+                    lastObservedViewersRoomId = id
+                    val stream = liveRepo.observeViewers(id)
+                    if (roomChanged) stream.onStart { emit(emptyList()) } else stream
+                }
             }
         }
         .distinctUntilChanged()
@@ -1071,12 +1204,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Triple(acc, id, gate)
     }
         .flatMapLatest { (acc, id, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
-                id.isNullOrBlank() -> flowOf(emptyList())
+                id.isNullOrBlank() -> {
+                    lastObservedMessagesRoomId = null
+                    flowOf(emptyList())
+                }
                 isGuestAccount(acc) -> _guestRoomMessagesByRoom.map { it[id].orEmpty() }
-                isOfflineHidden -> flowOf(emptyList())
-                else -> liveRepo.observeRoomMessages(id).onStart { emit(emptyList()) }
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
+                else -> {
+                    val roomChanged = lastObservedMessagesRoomId != id
+                    lastObservedMessagesRoomId = id
+                    val stream = liveRepo.observeRoomMessages(id)
+                    if (roomChanged) stream.onStart { emit(emptyList()) } else stream
+                }
             }
         }
         .distinctUntilChanged()
@@ -1086,10 +1227,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         Triple(acc, id, gate)
     }
         .flatMapLatest { (acc, id, gate) ->
-            val (isOfflineHidden, _) = gate
             when {
-                id.isNullOrBlank() || isGuestAccount(acc) || isOfflineHidden -> flowOf(emptyList())
-                else -> liveRepo.observeSeatRequests(id).onStart { emit(emptyList()) }
+                id.isNullOrBlank() || isGuestAccount(acc) -> flowOf(emptyList())
+                gate.mode == StreamGateMode.FROZEN_SNAPSHOT -> emptyFlow()
+                gate.mode == StreamGateMode.CLEARED_FULL_OFFLINE -> flowOf(emptyList())
+                else -> liveRepo.observeSeatRequests(id)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -1523,6 +1665,220 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun signInWithEmail(email: String, password: String) {
+        if (_isSigningIn.value) return
+        silentSignInJob?.cancel()
+        silentSignInJob = null
+        viewModelScope.launch {
+            _isSigningIn.value = true
+            clearBanner()
+            try {
+                when (val res = authRepo.signInWithEmail(email, password)) {
+                    is AuthResult.Success -> {
+                        if (authRepo.requiresEmailVerification(res.user)) {
+                            showBanner("Please verify your email address to activate your account.", isError = false)
+                        } else {
+                            clearBanner()
+                        }
+                    }
+                    is AuthResult.Error -> showBanner(res.message, isError = true)
+                    is AuthResult.Cancelled -> showBanner("Sign-in cancelled.", isError = true)
+                }
+            } finally {
+                _isSigningIn.value = false
+            }
+        }
+    }
+
+    fun signUpWithEmail(
+        email: String,
+        password: String,
+        displayName: String,
+        gender: AuthGender,
+        birthdateIso: String
+    ) {
+        if (_isSigningUp.value) return
+        silentSignInJob?.cancel()
+        silentSignInJob = null
+        viewModelScope.launch {
+            _isSigningUp.value = true
+            clearBanner()
+            try {
+                when (val res = authRepo.signUpWithEmail(
+                    email = email,
+                    password = password,
+                    displayName = displayName,
+                    gender = gender,
+                    birthdateIso = birthdateIso
+                )) {
+                    is AuthResult.Success -> {
+                        startResendCooldown(60)
+                        showBanner(
+                            "Verification link sent to ${res.user.email ?: email.trim()}. Please verify your email to finish setup.",
+                            isError = false
+                        )
+                    }
+                    is AuthResult.Error -> showBanner(res.message, isError = true)
+                    is AuthResult.Cancelled -> showBanner("Registration cancelled.", isError = true)
+                }
+            } finally {
+                _isSigningUp.value = false
+            }
+        }
+    }
+
+    fun sendPasswordReset(email: String, onResult: (Result<Unit>) -> Unit = {}) {
+        if (_isResettingPassword.value) return
+        viewModelScope.launch {
+            _isResettingPassword.value = true
+            try {
+                val res = authRepo.sendPasswordResetEmail(email)
+                res.onSuccess {
+                    showBanner(
+                        "If an account exists for that email, a password reset link has been sent.",
+                        isError = false
+                    )
+                }.onFailure { err ->
+                    showBanner(err.message ?: "Unable to send password reset email.", isError = true)
+                }
+                onResult(res)
+            } finally {
+                _isResettingPassword.value = false
+            }
+        }
+    }
+
+    fun resendVerificationEmail() {
+        if (_resendCooldownSeconds.value > 0 || _isCheckingVerification.value) return
+        viewModelScope.launch {
+            _isCheckingVerification.value = true
+            try {
+                authRepo.resendVerificationEmail()
+                    .onSuccess {
+                        if (container.auth.currentUser?.isEmailVerified == true) {
+                            _accountRefreshTick.value += 1
+                            showBanner("Email verified! Creating your HIRAYA profile…", isError = false)
+                        } else {
+                            startResendCooldown(60)
+                            showBanner("Verification email resent. Check your inbox and spam folder.", isError = false)
+                        }
+                    }
+                    .onFailure { err ->
+                        showBanner(err.message ?: "Unable to resend verification email.", isError = true)
+                    }
+            } finally {
+                _isCheckingVerification.value = false
+            }
+        }
+    }
+
+    fun checkEmailVerificationAndContinue() {
+        if (_isCheckingVerification.value) return
+        viewModelScope.launch {
+            _isCheckingVerification.value = true
+            try {
+                authRepo.reloadAndCheckEmailVerified()
+                    .onSuccess { verified ->
+                        if (verified) {
+                            val currentUser = container.auth.currentUser
+                            val draft = currentUser?.uid?.let { authRepo.readPendingSignupDraft(it) }
+                            if (currentUser != null && draft != null) {
+                                autoFinalizedDraftUids.add(currentUser.uid)
+                                val derivedUsername = AuthValidation.deriveUsernameBase(
+                                    displayName = draft.displayName,
+                                    email = currentUser.email.orEmpty(),
+                                    uid = currentUser.uid
+                                )
+                                val computedAge = AuthValidation.calculateAgeFromIso(draft.birthdateIso)
+                                authRepo.completeProfile(
+                                    displayName = draft.displayName,
+                                    rawUsername = derivedUsername,
+                                    gender = draft.gender,
+                                    birthdateIso = draft.birthdateIso,
+                                    age = computedAge,
+                                    allowAutoUsernameSuffix = true
+                                ).onSuccess { created ->
+                                    showBanner(
+                                        "Welcome to HIRAYA, ${created.displayName}! ID: ${created.resolvedHirayaId}",
+                                        isError = false
+                                    )
+                                    _accountRefreshTick.value += 1
+                                }.onFailure { err ->
+                                    showBanner(
+                                        err.message ?: "Email verified! Complete your profile details below.",
+                                        isError = true
+                                    )
+                                    _accountRefreshTick.value += 1
+                                }
+                            } else {
+                                clearBanner()
+                                _accountRefreshTick.value += 1
+                            }
+                        } else {
+                            showBanner(
+                                "Your email isn't verified yet. Open the link in your inbox, then tap again.",
+                                isError = true
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        showBanner(err.message ?: "Unable to check verification status.", isError = true)
+                    }
+            } finally {
+                _isCheckingVerification.value = false
+            }
+        }
+    }
+
+    private fun autoFinalizePendingDraft(email: String, draft: PendingSignupDraft) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val derivedUsername = AuthValidation.deriveUsernameBase(
+                    displayName = draft.displayName,
+                    email = email,
+                    uid = draft.uid
+                )
+                val computedAge = AuthValidation.calculateAgeFromIso(draft.birthdateIso)
+                authRepo.completeProfile(
+                    displayName = draft.displayName,
+                    rawUsername = derivedUsername,
+                    gender = draft.gender,
+                    birthdateIso = draft.birthdateIso,
+                    age = computedAge,
+                    allowAutoUsernameSuffix = true
+                ).onSuccess { created ->
+                    showBanner(
+                        "Welcome to HIRAYA, ${created.displayName}! ID: ${created.resolvedHirayaId}",
+                        isError = false
+                    )
+                }.onFailure { err ->
+                    Log.w(AuthRepository.DIAG_TAG, "[Stage 7-Auto] Auto-finalize deferred to CompleteProfileScreen: ${err.message}")
+                    showBanner(
+                        err.message ?: AuthRepository.REGISTRATION_UNAVAILABLE_MESSAGE,
+                        isError = true
+                    )
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    private fun startResendCooldown(seconds: Int) {
+        resendCooldownJob?.cancel()
+        resendCooldownJob = viewModelScope.launch {
+            for (remaining in seconds downTo 1) {
+                _resendCooldownSeconds.value = remaining
+                delay(1_000L)
+            }
+            _resendCooldownSeconds.value = 0
+        }
+    }
+
+    fun readPendingSignupDraft(uid: String): PendingSignupDraft? =
+        authRepo.readPendingSignupDraft(uid)
+
     fun completeProfile(
         displayName: String,
         username: String,
@@ -1530,7 +1886,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         avatarUri: Uri?,
         bio: String,
         country: String,
-        city: String
+        city: String,
+        gender: String = "",
+        birthdateIso: String = "",
+        age: Int? = null
     ) {
         viewModelScope.launch {
             Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile started (username=$username, hasAvatar=${avatarUri != null})")
@@ -1559,9 +1918,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     profilePictureDataUrl = avatarDataUrl,
                     bio = bio,
                     country = country,
-                    city = city
+                    city = city,
+                    gender = gender,
+                    birthdateIso = birthdateIso,
+                    age = age
                 ).onSuccess {
-                    Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile succeeded: uid=${it.uid}, username=${it.username}")
+                    Log.i(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile succeeded: uid=${it.uid}, username=${it.username}, id=${it.resolvedHirayaId}")
                     showBanner("Welcome to HIRAYA, ${it.displayName}!", isError = false)
                 }.onFailure { err ->
                     Log.e(AuthRepository.DIAG_TAG, "[Stage 7] MainViewModel.completeProfile failed: class=${err.javaClass.name}, msg=${err.message}", err)
@@ -1766,6 +2128,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun enterRoom(roomId: String): Boolean {
         val acc = currentAccount.value ?: return false
+        if (!requireOnlineForAction(acc)) return false
         val activeHostedRoom = liveRooms.value.firstOrNull { it.isActive && it.hostUid == acc.uid }
             ?: activeRoom.value?.takeIf { it.isActive && it.hostUid == acc.uid }
             ?: _optimisticRoom.value?.takeIf { it.isActive && it.hostUid == acc.uid }
@@ -1980,7 +2343,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         useFrontCamera: Boolean = true
     ) {
         val acc = currentAccount.value ?: return
-        if (!isGuestAccount(acc) && networkState.value.isContentHiddenForOffline) return
+        if (!isGuestAccount(acc) && !networkState.value.canExecuteOnlineAction) return
         viewModelScope.launch {
             liveKitController.connectToRoom(
                 roomId = room.id,
@@ -2003,8 +2366,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         useFrontCamera: Boolean = true
     ) {
         val acc = currentAccount.value ?: return
-        if (!isGuestAccount(acc) && networkState.value.isOffline) {
-            showBanner("No internet connection. Please reconnect and try again.", isError = true)
+        if (!isGuestAccount(acc) && !networkState.value.canExecuteOnlineAction) {
+            notifyBlockedOfflineAction()
             return
         }
         if (liveKitController.isConnectingToRoom(room.id)) return
@@ -2050,6 +2413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onRoomCreated: (String) -> Unit
     ) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         if (_isStartingLive.value) return
         viewModelScope.launch {
             if (!isGuestAccount(acc)) {
@@ -2206,6 +2570,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun searchYouTubeVideos(query: String) {
+        if (!requireOnlineForAction()) {
+            _youtubeError.value = OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE
+            return
+        }
         viewModelScope.launch {
             _isSearchingYoutube.value = true
             _youtubeError.value = null
@@ -2225,6 +2593,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startRoomYouTubeVideo(roomId: String, video: YouTubeSearchResult) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         val room = activeRoom.value?.takeIf { it.id == roomId }
             ?: liveRooms.value.firstOrNull { it.id == roomId }
         if (room != null && room.hostUid != acc.uid) {
@@ -2334,6 +2703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun joinSeat(room: LiveRoom, seatIndex: Int, withCamera: Boolean) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         if (room.isInvitationMode && acc.uid != room.hostUid && acc.uid !in room.adminIds) {
             requestSeat(room.id, if (room.typeEnum.isVoiceOnly) "voice" else "video")
             return
@@ -2387,6 +2757,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isMicOn: Boolean
     ) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         if (acc.uid == room.hostUid || fromSeatIndex == toSeatIndex) return
         if (toSeatIndex in room.lockedSeats) {
             showBanner("Seat ${toSeatIndex + 1} is locked.", isError = true)
@@ -2635,6 +3006,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Seat request sent (Debug Guest preview)!", isError = false)
             return
         }
+        if (!requireOnlineForAction(acc)) return
         viewModelScope.launch {
             liveRepo.requestSeat(roomId, acc, mode)
                 .onSuccess { showBanner("Seat request sent! Waiting for Host or Admin approval.", isError = false) }
@@ -2643,6 +3015,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendRoomChat(roomId: String, text: String) {
+        sendRoomChatWithCallback(roomId = roomId, text = text)
+    }
+
+    fun sendRoomChatWithCallback(
+        roomId: String,
+        text: String,
+        clientMessageId: String? = null,
+        onSent: () -> Unit = {}
+    ) {
         val acc = currentAccount.value ?: return
         val trimmed = text.trim()
         if (trimmed.isBlank()) return
@@ -2661,16 +3042,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestRoomMessagesByRoom.update { map ->
                 map + (roomId to (map[roomId].orEmpty() + msg))
             }
+            onSent()
             return
         }
+        if (!requireOnlineForAction(acc)) return
+        val tracking = messageDeliveryCoordinator.beginSend(
+            channelType = MessageChannelType.LIVE_ROOM,
+            targetId = roomId,
+            text = trimmed,
+            existingClientMessageId = clientMessageId
+        ) ?: return
         viewModelScope.launch {
-            liveRepo.sendRoomMessage(roomId, acc, trimmed)
-                .onFailure { showBanner(it.message ?: "Could not send message.", isError = true) }
+            liveRepo.sendRoomMessage(roomId, acc, trimmed, clientMessageId = tracking.clientMessageId)
+                .onSuccess {
+                    messageDeliveryCoordinator.markSent(tracking.clientMessageId)
+                    onSent()
+                }
+                .onFailure { err ->
+                    val reason = err.message ?: "Could not send message."
+                    messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                    showBanner(reason, isError = true)
+                }
         }
     }
 
     fun sendSeatReaction(room: LiveRoom, emojiId: String) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         val preset = resolveSeatEmojiPreset(emojiId) ?: return
         if (room.maxSeats <= 0) {
             showBanner("Seat emojis appear on stage seat boxes in Multi-Guest & Voice rooms.", isError = false)
@@ -2725,6 +3123,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recordRoomHeartInteraction(roomId: String) {
         val acc = currentAccount.value ?: return
+        if (!isGuestAccount(acc) && !networkState.value.canExecuteOnlineAction) {
+            notifyBlockedOfflineAction()
+            return
+        }
         val room = activeRoom.value?.takeIf { it.id == roomId }
             ?: liveRooms.value.firstOrNull { it.id == roomId }
         if (room != null && !room.isActive) return
@@ -2746,6 +3148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _activeRankingSelection.value = category to period
         val acc = currentAccount.value ?: return
         if (isGuestAccount(acc)) return
+        if (!networkState.value.canLoadNewRemoteContent) return
         viewModelScope.launch {
             rankingRepo.refreshFromBackendIfConfigured(category, period)
         }
@@ -2758,6 +3161,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun createPkChallenge(challengerRoomId: String, opponentRoom: LiveRoom) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         viewModelScope.launch {
             liveRepo.createPkChallenge(acc, challengerRoomId, opponentRoom)
                 .onSuccess {
@@ -2778,6 +3182,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun respondToPkBattle(battle: PkBattle, accept: Boolean) {
+        if (!requireOnlineForAction()) return
         viewModelScope.launch {
             liveRepo.respondToPkBattle(battle, accept)
                 .onSuccess {
@@ -2788,6 +3193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun endPkBattle(battle: PkBattle) {
+        if (!requireOnlineForAction()) return
         viewModelScope.launch {
             liveRepo.endPkBattle(battle)
                 .onSuccess { showBanner("PK Battle ended!", isError = false) }
@@ -2802,6 +3208,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
         viewModelScope.launch {
             _isBusy.value = true
             if (isGuestAccount(acc)) {
@@ -2916,6 +3323,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        if (!requireOnlineForAction(acc)) return
         viewModelScope.launch {
             communityRepo.toggleMediaReaction(post, key)
                 .onFailure { showBanner(it.message ?: "Failed to react.", isError = true) }
@@ -2923,14 +3331,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openPostComments(postId: String?) {
+        if (postId != null && !requireOnlineForAction()) return
         _selectedPostForComments.value = postId
     }
 
     fun addMediaComment(postId: String, text: String) {
+        addMediaCommentWithCallback(postId = postId, text = text)
+    }
+
+    fun addMediaCommentWithCallback(
+        postId: String,
+        text: String,
+        clientMessageId: String? = null,
+        onSent: () -> Unit = {}
+    ) {
         val acc = currentAccount.value ?: return
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
         if (isGuestAccount(acc)) {
-            val trimmed = text.trim()
-            if (trimmed.isBlank()) return
             val comment = MediaComment(
                 id = "debug_c_${System.currentTimeMillis()}",
                 postId = postId,
@@ -2948,11 +3366,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestMediaPosts.update { posts ->
                 posts.map { if (it.id == postId) it.copy(commentCount = it.commentCount + 1) else it }
             }
+            onSent()
             return
         }
+        if (!requireOnlineForAction(acc)) return
+        val tracking = messageDeliveryCoordinator.beginSend(
+            channelType = MessageChannelType.POST_COMMENT,
+            targetId = postId,
+            text = trimmed,
+            existingClientMessageId = clientMessageId
+        ) ?: return
         viewModelScope.launch {
-            communityRepo.addMediaComment(postId, acc, text)
-                .onFailure { showBanner(it.message ?: "Could not post comment.", isError = true) }
+            communityRepo.addMediaComment(postId, acc, trimmed, clientMessageId = tracking.clientMessageId)
+                .onSuccess {
+                    messageDeliveryCoordinator.markSent(tracking.clientMessageId)
+                    onSent()
+                }
+                .onFailure { err ->
+                    val reason = err.message ?: "Could not post comment."
+                    messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                    showBanner(reason, isError = true)
+                }
         }
     }
 
@@ -2962,6 +3396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Post deleted.", isError = false)
             return
         }
+        if (!requireOnlineForAction()) return
         viewModelScope.launch {
             communityRepo.deleteMediaPost(postId)
                 .onSuccess { showBanner("Post deleted.", isError = false) }
@@ -2970,8 +3405,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendGroupMessage(text: String, imageUri: Uri?, replyTo: GroupMessage?, onSent: () -> Unit = {}) {
+        sendGroupMessageWithId(text = text, imageUri = imageUri, replyTo = replyTo, clientMessageId = null, onSent = onSent)
+    }
+
+    fun sendGroupMessageWithId(
+        text: String,
+        imageUri: Uri?,
+        replyTo: GroupMessage?,
+        clientMessageId: String? = null,
+        onSent: () -> Unit = {}
+    ) {
         val acc = currentAccount.value ?: return
         if (_isSendingChat.value) return
+        if (!isGuestAccount(acc) && !requireOnlineForAction(acc)) return
         viewModelScope.launch {
             _isSendingChat.value = true
             try {
@@ -2993,6 +3439,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onSent()
                     return@launch
                 }
+                val tracking = messageDeliveryCoordinator.beginSend(
+                    channelType = MessageChannelType.FAMILY_GROUP,
+                    targetId = "family",
+                    text = text.trim().ifBlank { "[Photo]" },
+                    existingClientMessageId = clientMessageId
+                ) ?: return@launch
                 val dataUrl = if (imageUri != null) {
                     mediaUploadRepo.uploadImageOrCompressFallback(
                         uri = imageUri,
@@ -3001,15 +3453,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         maxHeight = 720,
                         maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
                     ).getOrElse {
-                        showBanner(it.message ?: "Image invalid.", isError = true)
+                        val reason = it.message ?: "Image invalid."
+                        messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                        showBanner(reason, isError = true)
                         return@launch
                     }
                 } else {
                     ""
                 }
-                communityRepo.sendGroupMessage(acc, text, dataUrl, replyTo)
-                    .onSuccess { onSent() }
-                    .onFailure { showBanner(it.message ?: "Message failed.", isError = true) }
+                communityRepo.sendGroupMessage(acc, text, dataUrl, replyTo, clientMessageId = tracking.clientMessageId)
+                    .onSuccess {
+                        messageDeliveryCoordinator.markSent(tracking.clientMessageId)
+                        onSent()
+                    }
+                    .onFailure { err ->
+                        val reason = err.message ?: "Message failed."
+                        messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                        showBanner(reason, isError = true)
+                    }
             } finally {
                 _isSendingChat.value = false
             }
@@ -3023,6 +3484,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        if (!requireOnlineForAction()) return
         viewModelScope.launch {
             communityRepo.softDeleteGroupMessage(messageId)
                 .onFailure { showBanner(it.message ?: "Delete failed.", isError = true) }
@@ -3043,6 +3505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 return
             }
+            if (!networkState.value.canExecuteOnlineAction) return
             viewModelScope.launch {
                 communityRepo.markConversationRead(conversation)
             }
@@ -3050,10 +3513,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openConversationWithMember(peer: MemberDirectoryProfile) {
-        val uid = currentAccount.value?.uid ?: return
+        val acc = currentAccount.value ?: return
+        if (!requireOnlineForAction(acc)) return
+        val uid = acc.uid
         val convId = communityRepo.deterministicConversationId(uid, peer.uid)
         if (isDebugGuestActive && _guestConversations.value.none { it.id == convId }) {
-            val acc = currentAccount.value ?: return
             val conv = Conversation(
                 id = convId,
                 participantUids = listOf(acc.uid, peer.uid),
@@ -3076,8 +3540,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         imageUri: Uri?,
         onSent: () -> Unit = {}
     ) {
+        sendDirectMessageWithId(peer = peer, text = text, imageUri = imageUri, clientMessageId = null, onSent = onSent)
+    }
+
+    fun sendDirectMessageWithId(
+        peer: MemberDirectoryProfile,
+        text: String,
+        imageUri: Uri?,
+        clientMessageId: String? = null,
+        onSent: () -> Unit = {}
+    ) {
         val acc = currentAccount.value ?: return
         if (_isSendingChat.value) return
+        if (!isGuestAccount(acc) && !requireOnlineForAction(acc)) return
         viewModelScope.launch {
             _isSendingChat.value = true
             try {
@@ -3111,6 +3586,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onSent()
                     return@launch
                 }
+                val convIdTarget = communityRepo.deterministicConversationId(acc.uid, peer.uid)
+                val tracking = messageDeliveryCoordinator.beginSend(
+                    channelType = MessageChannelType.DIRECT_MESSAGE,
+                    targetId = convIdTarget,
+                    text = text.trim().ifBlank { "[Photo]" },
+                    existingClientMessageId = clientMessageId
+                ) ?: return@launch
                 val dataUrl = if (imageUri != null) {
                     mediaUploadRepo.uploadImageOrCompressFallback(
                         uri = imageUri,
@@ -3119,18 +3601,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         maxHeight = 720,
                         maxDataUrlLength = ImageUtils.MAX_FEED_IMAGE_LEN
                     ).getOrElse {
-                        showBanner(it.message ?: "Image invalid.", isError = true)
+                        val reason = it.message ?: "Image invalid."
+                        messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                        showBanner(reason, isError = true)
                         return@launch
                     }
                 } else {
                     ""
                 }
-                communityRepo.sendDirectMessage(acc, peer, text, dataUrl)
+                communityRepo.sendDirectMessage(acc, peer, text, dataUrl, clientMessageId = tracking.clientMessageId)
                     .onSuccess { convId ->
+                        messageDeliveryCoordinator.markSent(tracking.clientMessageId)
                         _selectedConversationId.value = convId
                         onSent()
                     }
-                    .onFailure { showBanner(it.message ?: "Failed to send DM.", isError = true) }
+                    .onFailure { err ->
+                        val reason = err.message ?: "Failed to send DM."
+                        messageDeliveryCoordinator.markFailed(tracking.clientMessageId, reason)
+                        showBanner(reason, isError = true)
+                    }
             } finally {
                 _isSendingChat.value = false
             }
@@ -3148,6 +3637,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner(if (!already) "Following creator!" else "Unfollowed.", isError = false)
             return
         }
+        if (!requireOnlineForAction(acc)) return
         viewModelScope.launch {
             communityRepo.toggleFollow(targetUid, acc)
                 .onSuccess { followed ->
@@ -3385,9 +3875,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Sent ${quantity}x ${gift.name} (Debug preview)!", isError = false)
             return
         }
+        val senderUid = acc?.uid
+        if (senderUid.isNullOrBlank()) {
+            showBanner("Sign in required to send gifts.", isError = true)
+            return
+        }
+        val safeQty = quantity.coerceIn(1, 999)
+        val totalCost = (gift.diamonds * safeQty).coerceAtLeast(1)
+        // Strict pre-check before launching coroutine: block offline, grace period, reconnecting,
+        // AND weak connections. Never auto-queue or auto-replay blocked gifts after reconnection.
+        val giftPerm = OnlineActionGuard.evaluateGiftAction(networkState.value, isGuestPreview = false)
+        if (!giftPerm.isAllowed) {
+            showBanner(
+                giftPerm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_WEAK_GIFT_MESSAGE,
+                isError = true
+            )
+            return
+        }
         viewModelScope.launch {
-            economyRepo.sendVirtualGiftDetailed(receiverUid, gift, quantity, roomId, pkBattleId)
-                .onSuccess { res ->
+            val outcome = giftTransactionCoordinator.submitGift(
+                senderUid = senderUid,
+                receiverUid = receiverUid,
+                roomId = roomId,
+                giftId = gift.id,
+                giftName = gift.name,
+                giftIcon = gift.icon,
+                quantity = safeQty,
+                totalDiamonds = totalCost,
+                isGuestPreview = false
+            ) { idempotencyKey ->
+                economyRepo.sendVirtualGiftDetailed(
+                    receiverUid = receiverUid,
+                    gift = gift,
+                    quantity = safeQty,
+                    roomId = roomId,
+                    pkBattleId = pkBattleId,
+                    idempotencyKey = idempotencyKey
+                ).map { sendRes -> sendRes.txId.ifBlank { idempotencyKey } to sendRes }
+            }
+            when (outcome) {
+                is GiftExecutionOutcome.ConfirmedSuccess -> {
+                    val res = outcome.payload
                     showBanner(res.message, isError = false)
                     if (res.status.equals("completed", ignoreCase = true)) {
                         val (_, activePeriod) = _activeRankingSelection.value
@@ -3397,19 +3925,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             rankingRepo.refreshFromBackendIfConfigured(GlobalRankCategory.POPULARITY, activePeriod)
                         }
                     }
-                    if (acc != null && receiverUid != acc.uid) {
+                    if (receiverUid != acc.uid) {
                         launch {
                             communityRepo.createNotification(
                                 recipientUid = receiverUid,
                                 type = "gift",
                                 title = "Gift from ${acc.displayName}",
-                                body = "Sent ${quantity.coerceAtLeast(1)}x ${gift.name}!",
+                                body = "Sent ${safeQty}x ${gift.name}!",
                                 linkSection = if (roomId.isNotBlank()) "live" else "profile",
                                 linkTargetId = if (roomId.isNotBlank()) roomId else acc.uid
                             )
                         }
                     }
-                    if (roomId.isNotBlank() && res.status.equals("completed", ignoreCase = true) && acc != null) {
+                    if (roomId.isNotBlank() && res.status.equals("completed", ignoreCase = true)) {
                         val room = activeRoom.value?.takeIf { it.id == roomId }
                             ?: liveRooms.value.firstOrNull { it.id == roomId }
                         if (room != null) {
@@ -3427,11 +3955,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                 }
-                .onFailure { showBanner(it.message ?: "Gift could not be sent.", isError = true) }
+                is GiftExecutionOutcome.BlockedNetwork -> {
+                    showBanner(outcome.message, isError = true)
+                }
+                is GiftExecutionOutcome.BlockedDuplicateInFlight -> {
+                    showBanner("Gift is already being confirmed. Please wait.", isError = false)
+                }
+                is GiftExecutionOutcome.BlockedPendingReconciliation -> {
+                    showBanner(GiftTransactionCoordinator.PENDING_UNKNOWN_MESSAGE, isError = true)
+                }
+                is GiftExecutionOutcome.PendingUnknown -> {
+                    networkMonitor.reportObservedNetworkFailure()
+                    showBanner(outcome.message, isError = true)
+                }
+                is GiftExecutionOutcome.ConfirmedFailure -> {
+                    showBanner(outcome.message, isError = true)
+                }
+            }
         }
     }
 
     fun claimMissionReward(mission: MissionItem) {
+        if (!isDebugGuestActive && !requireOnlineForAction()) return
         if (isDebugGuestActive) {
             val existing = _guestUserMissions.value.firstOrNull { it.missionId == mission.id }
             if (existing?.claimed == true) {
@@ -3550,6 +4095,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Room Daily Tasks, Contribution Points, Mystery Packs, Inventory & Admin
     // -------------------------------------------------------------------------
     fun loadMoreRoomContributors() {
+        val acc = currentAccount.value
+        if (!isGuestAccount(acc) && !networkState.value.canPaginate) {
+            notifyBlockedOfflineAction()
+            return
+        }
         _contributorsLimit.update { (it + 25).coerceAtMost(200) }
     }
 
@@ -3951,6 +4501,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 map + (room.id to list)
             }
             showBanner("${item.icon} Sent ${item.name} (+10 Room Heat)!", isError = false)
+            return
+        }
+        val giftPerm = OnlineActionGuard.evaluateGiftAction(networkState.value, isGuestPreview = false)
+        if (!giftPerm.isAllowed) {
+            showBanner(giftPerm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_WEAK_GIFT_MESSAGE, isError = true)
             return
         }
         viewModelScope.launch {

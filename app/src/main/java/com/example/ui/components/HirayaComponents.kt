@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import coil.imageLoader
+import coil.memory.MemoryCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -52,6 +54,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +94,8 @@ import com.example.core.DevicePerformance
 import com.example.core.ImageUtils
 import com.example.core.LocalIsGuestPreviewSession
 import com.example.core.LocalNetworkAppState
+import com.example.core.NetworkPhase
+import com.example.core.OnlineActionGuard
 import kotlinx.coroutines.delay
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
@@ -187,6 +192,7 @@ fun HirayaImage(
     val netState = LocalNetworkAppState.current
     val isGuestPreview = LocalIsGuestPreviewSession.current
     val hideRemote = AdaptiveImageLoadingPolicy.shouldHideRemoteImage(netState, isGuestPreview)
+    val allowNewRemoteFetch = AdaptiveImageLoadingPolicy.shouldAllowNewRemoteFetch(netState, isGuestPreview)
     val isLowEnd = remember(context) { DevicePerformance.isLowEndDevice(context) }
     val effectiveCrossfade = crossfade && !isLowEnd && !netState.isWeakOrSlow
     val localRes = remember(urlOrKey) { HirayaDrawables.resolveLocalDrawable(urlOrKey) }
@@ -227,7 +233,7 @@ fun HirayaImage(
             )
         }
         hideRemote && (isRemoteUrl || isDataUrl) -> {
-            // Complete disconnection: never show stale cached remote avatars/covers/photos.
+            // Sustained disconnection (FULLY_OFFLINE): hide remote avatars/covers/photos.
             Box(
                 modifier = modifier
                     .background(PlaceholderSurfaceBrush)
@@ -258,10 +264,37 @@ fun HirayaImage(
             val effectiveDecodePx = remember(maxDecodePx, netState.isWeakOrSlow) {
                 AdaptiveImageLoadingPolicy.effectiveDecodePx(maxDecodePx, netState)
             }
-            val reloadGen = netState.reloadGeneration
-            var loadPhase by remember(urlOrKey, reloadGen) { mutableIntStateOf(0) } // 0=loading, 1=success, 2=failed/timedout
-            LaunchedEffect(urlOrKey, reloadGen, loadPhase, netState.isWeakOrSlow) {
-                if (loadPhase == 0) {
+            val memoryKeyString = "url_${urlOrKey}_$effectiveDecodePx"
+            val inMemoryCache = remember(context, urlOrKey, memoryKeyString, netState.phase) {
+                runCatching {
+                    val cache = context.imageLoader.memoryCache
+                    cache?.get(MemoryCache.Key(memoryKeyString)) != null ||
+                        cache?.get(MemoryCache.Key(urlOrKey)) != null
+                }.getOrDefault(false)
+            }
+            var hasRenderedOnce by remember(urlOrKey) { mutableStateOf(inMemoryCache) }
+            if (inMemoryCache && !hasRenderedOnce) {
+                hasRenderedOnce = true
+            }
+            // Retry key only updates for NOT-yet-rendered images when connectivity returns,
+            // preventing redundant re-downloads of already loaded valid bitmaps.
+            val retryGen = if (hasRenderedOnce) 0L else (netState.reloadGeneration + netState.reconnectionGeneration)
+            var loadPhase by remember(urlOrKey, retryGen) {
+                mutableIntStateOf(if (hasRenderedOnce) 1 else if (!allowNewRemoteFetch) 3 else 0)
+            } // 0=loading, 1=success, 2=failed/timedout, 3=unloaded_paused_offline
+
+            LaunchedEffect(allowNewRemoteFetch, hasRenderedOnce) {
+                if (!allowNewRemoteFetch && !hasRenderedOnce && loadPhase == 0) {
+                    // Internet dropped before this image finished: stop showing shimmer immediately.
+                    loadPhase = 3
+                } else if (allowNewRemoteFetch && !hasRenderedOnce && loadPhase == 3) {
+                    // Internet recovered: resume loading this unloaded image once.
+                    loadPhase = 0
+                }
+            }
+
+            LaunchedEffect(urlOrKey, retryGen, loadPhase, netState.isWeakOrSlow, allowNewRemoteFetch) {
+                if (loadPhase == 0 && allowNewRemoteFetch) {
                     delay(AdaptiveImageLoadingPolicy.skeletonTimeoutMs(netState))
                     if (loadPhase == 0) {
                         loadPhase = 2
@@ -269,55 +302,80 @@ fun HirayaImage(
                     }
                 }
             }
-            val request = remember(context, urlOrKey, effectiveDecodePx, effectiveCrossfade, reloadGen) {
-                ImageRequest.Builder(context)
-                    .data(urlOrKey)
-                    .memoryCacheKey("url_${urlOrKey}_$effectiveDecodePx")
-                    .diskCachePolicy(CachePolicy.ENABLED)
-                    .memoryCachePolicy(CachePolicy.ENABLED)
-                    .size(effectiveDecodePx)
-                    .allowHardware(true)
-                    .crossfade(effectiveCrossfade)
-                    .build()
-            }
-            Box(modifier = modifier) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = contentDescription,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = contentScale,
-                    onLoading = { if (loadPhase != 1) loadPhase = 0 },
-                    onSuccess = { loadPhase = 1 },
-                    onError = {
-                        loadPhase = 2
-                        onRemoteTerminalFailure?.invoke()
-                    }
+
+            if (!allowNewRemoteFetch && !hasRenderedOnce) {
+                // Grace period / reconnecting: do NOT dispatch new network requests and do NOT
+                // show endless shimmer skeletons for newly scrolled-into-view unloaded images.
+                Box(
+                    modifier = modifier
+                        .background(PlaceholderSurfaceBrush)
+                        .testTag("offline_unloaded_image")
                 )
-                if (loadPhase == 0 && showSkeletonWhileLoading) {
-                    HirayaSkeletonShimmer(
-                        shape = skeletonShape,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .then(if (skeletonTestTag != null) Modifier.testTag(skeletonTestTag) else Modifier)
-                    )
-                } else if (loadPhase == 2 && fallbackDrawableRes != null) {
-                    val fallbackReq = remember(context, fallbackDrawableRes, effectiveDecodePx) {
-                        ImageRequest.Builder(context)
-                            .data(fallbackDrawableRes)
-                            .memoryCacheKey("res_${fallbackDrawableRes}_$effectiveDecodePx")
-                            .size(effectiveDecodePx)
-                            .allowHardware(true)
-                            .crossfade(false)
-                            .build()
-                    }
+            } else {
+                val networkPolicy = if (allowNewRemoteFetch) CachePolicy.ENABLED else CachePolicy.DISABLED
+                val request = remember(context, urlOrKey, effectiveDecodePx, effectiveCrossfade, retryGen, networkPolicy) {
+                    ImageRequest.Builder(context)
+                        .data(urlOrKey)
+                        .memoryCacheKey(memoryKeyString)
+                        .diskCachePolicy(CachePolicy.ENABLED)
+                        .memoryCachePolicy(CachePolicy.ENABLED)
+                        .networkCachePolicy(networkPolicy)
+                        .size(effectiveDecodePx)
+                        .allowHardware(true)
+                        .crossfade(effectiveCrossfade)
+                        .build()
+                }
+                Box(modifier = modifier) {
                     AsyncImage(
-                        model = fallbackReq,
+                        model = request,
                         contentDescription = contentDescription,
                         modifier = Modifier.fillMaxSize(),
-                        contentScale = contentScale
+                        contentScale = contentScale,
+                        onLoading = { if (!hasRenderedOnce && loadPhase != 1) loadPhase = 0 },
+                        onSuccess = {
+                            hasRenderedOnce = true
+                            loadPhase = 1
+                        },
+                        onError = {
+                            if (!hasRenderedOnce) {
+                                loadPhase = if (allowNewRemoteFetch) 2 else 3
+                                if (allowNewRemoteFetch) onRemoteTerminalFailure?.invoke()
+                            }
+                        }
                     )
-                } else if (loadPhase == 2) {
-                    Box(modifier = Modifier.fillMaxSize().background(PlaceholderSurfaceBrush))
+                    if (loadPhase == 0 && showSkeletonWhileLoading && allowNewRemoteFetch) {
+                        HirayaSkeletonShimmer(
+                            shape = skeletonShape,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (skeletonTestTag != null) Modifier.testTag(skeletonTestTag) else Modifier)
+                        )
+                    } else if (loadPhase == 2 && fallbackDrawableRes != null) {
+                        val fallbackReq = remember(context, fallbackDrawableRes, effectiveDecodePx) {
+                            ImageRequest.Builder(context)
+                                .data(fallbackDrawableRes)
+                                .memoryCacheKey("res_${fallbackDrawableRes}_$effectiveDecodePx")
+                                .size(effectiveDecodePx)
+                                .allowHardware(true)
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = fallbackReq,
+                            contentDescription = contentDescription,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = contentScale
+                        )
+                    } else if (loadPhase == 2) {
+                        Box(modifier = Modifier.fillMaxSize().background(PlaceholderSurfaceBrush))
+                    } else if (loadPhase == 3 && !hasRenderedOnce) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(PlaceholderSurfaceBrush)
+                                .testTag("offline_unloaded_image")
+                        )
+                    }
                 }
             }
         }
@@ -361,7 +419,7 @@ fun HirayaAvatar(
     val isGuestPreview = LocalIsGuestPreviewSession.current
     val hideRemoteAvatar = AdaptiveImageLoadingPolicy.shouldHideRemoteImage(netState, isGuestPreview)
     val showOnlineDot = isOnline && !AdaptiveImageLoadingPolicy.shouldHideOnlineIndicator(netState, isGuestPreview)
-    var remoteFailed by remember(imageUrl, netState.reloadGeneration) { mutableStateOf(false) }
+    var remoteFailed by remember(imageUrl, netState.reloadGeneration, netState.reconnectionGeneration) { mutableStateOf(false) }
 
     val roleEnum = CommunityRole.fromString(role)
     val ringBrush = when (roleEnum) {
@@ -950,8 +1008,16 @@ fun GiftPickerSheet(
     initialRecipientUid: String = "",
     onSelectRecipient: ((String) -> Unit)? = null,
     freeHeatGifts: List<UserInventoryItem> = emptyList(),
-    onSendFreeHeatGift: ((UserInventoryItem) -> Unit)? = null
+    onSendFreeHeatGift: ((UserInventoryItem) -> Unit)? = null,
+    onBlockedGiftAction: ((String) -> Unit)? = null
 ) {
+    val networkState = LocalNetworkAppState.current
+    val isGuestPreview = LocalIsGuestPreviewSession.current
+    val giftPermission = OnlineActionGuard.evaluateGiftAction(networkState, isGuestPreview)
+    val giftBlockedReason = giftPermission.blockedMessageOrNull()
+    val canSendGiftNow = giftPermission.isAllowed
+    var inlineBlockedMessage by remember(networkState.phase) { mutableStateOf<String?>(null) }
+
     var selectedGift by remember { mutableStateOf(HirayaCatalogs.DEFAULT_VIRTUAL_GIFTS.first()) }
     var quantity by remember { mutableIntStateOf(1) }
     var selectedRecipientUid by remember(initialRecipientUid, recipients) {
@@ -964,6 +1030,7 @@ fun GiftPickerSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Color.White
     ) {
         SyncImmersiveDialogWindow()
@@ -1056,10 +1123,18 @@ fun GiftPickerSheet(
                         items(usableFreeGifts.size) { idx ->
                             val item = usableFreeGifts[idx]
                             Surface(
-                                onClick = { onSendFreeHeatGift(item) },
-                                color = Color(0xFFF0F9FF),
+                                onClick = {
+                                    if (canSendGiftNow) {
+                                        onSendFreeHeatGift(item)
+                                    } else {
+                                        val msg = giftBlockedReason ?: OnlineActionGuard.DEFAULT_WEAK_GIFT_MESSAGE
+                                        inlineBlockedMessage = msg
+                                        onBlockedGiftAction?.invoke(msg)
+                                    }
+                                },
+                                color = if (canSendGiftNow) Color(0xFFF0F9FF) else Color(0xFFF1F5F9),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, Color(0xFF7DD3FC)),
+                                border = BorderStroke(1.dp, if (canSendGiftNow) Color(0xFF7DD3FC) else Color(0xFFCBD5E1)),
                                 modifier = Modifier.testTag("free_heat_gift_${item.id}")
                             ) {
                                 Row(
@@ -1167,10 +1242,56 @@ fun GiftPickerSheet(
                 }
             }
 
+            val displayedWarning = giftBlockedReason ?: inlineBlockedMessage
+            if (!displayedWarning.isNullOrBlank()) {
+                Surface(
+                    color = Color(0xFFFEF3C7),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("gift_network_warning_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = "Connection warning",
+                            tint = Color(0xFFB45309),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = displayedWarning,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = Color(0xFF92400E),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                    }
+                }
+            }
+
             val totalCost = selectedGift.diamonds * quantity
+            val sendButtonLabel = when {
+                canSendGiftNow -> "Send ${selectedGift.icon} ${selectedGift.name} x$quantity ($totalCost \uD83D\uDC8E)"
+                networkState.phase == NetworkPhase.WEAK_CONNECTION -> "Weak Connection · Sending Paused"
+                networkState.phase == NetworkPhase.RECONNECTING -> "Reconnecting… · Sending Paused"
+                else -> "Offline · Sending Unavailable"
+            }
             HirayaGradientButton(
-                text = "Send ${selectedGift.icon} ${selectedGift.name} x$quantity ($totalCost \uD83D\uDC8E)",
-                onClick = { onSendGift(selectedGift, quantity) },
+                text = sendButtonLabel,
+                onClick = {
+                    if (canSendGiftNow) {
+                        onSendGift(selectedGift, quantity)
+                    } else {
+                        val msg = giftBlockedReason ?: OnlineActionGuard.DEFAULT_WEAK_GIFT_MESSAGE
+                        inlineBlockedMessage = msg
+                        onBlockedGiftAction?.invoke(msg)
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("confirm_send_gift_button")

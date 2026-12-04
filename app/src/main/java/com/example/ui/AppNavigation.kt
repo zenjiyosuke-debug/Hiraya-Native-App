@@ -114,7 +114,9 @@ import com.example.ui.components.LocalImmersiveFullscreen
 import com.example.ui.components.MemberProfileBottomSheet
 import com.example.ui.components.MinimizedRoomPipBar
 import com.example.ui.components.NetworkBlurredLoadingOverlay
+import com.example.ui.components.NetworkGraceStatusBanner
 import com.example.ui.components.NotificationCenterSheet
+import com.example.ui.components.PendingGiftReconciliationBar
 import com.example.ui.components.ReportDialog
 import com.example.ui.components.SearchOverlayDialog
 import com.example.ui.components.StartupDiagnosticsDialog
@@ -125,6 +127,7 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.DiscoveryHomeScreen
+import com.example.ui.screens.EmailVerificationPendingScreen
 import com.example.ui.screens.EventsMissionsScreen
 import com.example.ui.screens.LiveSetupStudioScreen
 import com.example.ui.screens.LiveStageScreen
@@ -171,6 +174,7 @@ object AdminRoute
 private sealed interface AccountShellTarget {
     data object Loading : AccountShellTarget
     data object Unauthenticated : AccountShellTarget
+    data class NeedsEmailVerification(val uid: String) : AccountShellTarget
     data class NeedsProfile(val uid: String) : AccountShellTarget
     data class Error(val message: String) : AccountShellTarget
     data class Ready(val uid: String) : AccountShellTarget
@@ -184,19 +188,32 @@ fun HirayaAppRoot(
     val context = LocalContext.current
     val accountState by viewModel.accountState.collectAsStateWithLifecycle()
     val isSigningIn by viewModel.isSigningIn.collectAsStateWithLifecycle()
+    val isSigningUp by viewModel.isSigningUp.collectAsStateWithLifecycle()
+    val isResettingPassword by viewModel.isResettingPassword.collectAsStateWithLifecycle()
+    val isCheckingVerification by viewModel.isCheckingVerification.collectAsStateWithLifecycle()
+    val resendCooldownSeconds by viewModel.resendCooldownSeconds.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val statusIsError by viewModel.statusIsError.collectAsStateWithLifecycle()
 
     var cachedReadyAccount by remember { mutableStateOf<UserAccount?>(null) }
     var cachedNeedsProfileUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
+    var cachedNeedsVerifyUser by remember { mutableStateOf<com.google.firebase.auth.FirebaseUser?>(null) }
     SideEffect {
         when (val s = accountState) {
-            is AccountStreamState.Ready -> cachedReadyAccount = s.account
-            is AccountStreamState.NeedsProfile -> cachedNeedsProfileUser = s.firebaseUser
+            is AccountStreamState.Ready -> {
+                cachedReadyAccount = s.account
+                cachedNeedsVerifyUser = null
+            }
+            is AccountStreamState.NeedsEmailVerification -> cachedNeedsVerifyUser = s.firebaseUser
+            is AccountStreamState.NeedsProfile -> {
+                cachedNeedsProfileUser = s.firebaseUser
+                cachedNeedsVerifyUser = null
+            }
             AccountStreamState.Unauthenticated -> {
                 cachedReadyAccount = null
                 cachedNeedsProfileUser = null
+                cachedNeedsVerifyUser = null
             }
             else -> Unit
         }
@@ -205,6 +222,8 @@ fun HirayaAppRoot(
     val shellTarget = when (val s = accountState) {
         AccountStreamState.Loading -> AccountShellTarget.Loading
         AccountStreamState.Unauthenticated -> AccountShellTarget.Unauthenticated
+        is AccountStreamState.NeedsEmailVerification ->
+            AccountShellTarget.NeedsEmailVerification(s.firebaseUser.uid)
         is AccountStreamState.NeedsProfile -> AccountShellTarget.NeedsProfile(s.firebaseUser.uid)
         is AccountStreamState.Error -> AccountShellTarget.Error(s.message)
         is AccountStreamState.Ready -> AccountShellTarget.Ready(s.account.uid)
@@ -223,6 +242,11 @@ fun HirayaAppRoot(
                 context = context
             )
         }
+    }
+
+    val hasGoogleClientId = remember(context) {
+        runCatching { context.getString(R.string.default_web_client_id).isNotBlank() }
+            .getOrDefault(false)
     }
 
     Crossfade(
@@ -252,13 +276,37 @@ fun HirayaAppRoot(
                 }
                 AuthScreen(
                     isSigningIn = isSigningIn,
+                    isSigningUp = isSigningUp,
+                    isResettingPassword = isResettingPassword,
                     statusMessage = statusMessage,
                     statusIsError = statusIsError,
                     onDismissBanner = viewModel::clearBanner,
+                    onEmailSignIn = viewModel::signInWithEmail,
+                    onEmailSignUp = viewModel::signUpWithEmail,
+                    onSendPasswordReset = viewModel::sendPasswordReset,
+                    showGoogleSignIn = hasGoogleClientId,
                     onGoogleSignIn = { viewModel.signInWithGoogle(context) },
                     onAttemptSilentSignIn = { viewModel.attemptSilentSignIn(context) },
                     attemptSilentSignInOnEnter = introFinished,
                     onDebugGuestSignIn = viewModel::enterDebugGuestMode
+                )
+            }
+
+            is AccountShellTarget.NeedsEmailVerification -> {
+                val fbUser = (accountState as? AccountStreamState.NeedsEmailVerification)
+                    ?.firebaseUser
+                    ?.takeIf { it.uid == target.uid }
+                    ?: cachedNeedsVerifyUser?.takeIf { it.uid == target.uid }
+                EmailVerificationPendingScreen(
+                    email = fbUser?.email.orEmpty(),
+                    isChecking = isCheckingVerification,
+                    resendCooldownSeconds = resendCooldownSeconds,
+                    statusMessage = statusMessage,
+                    statusIsError = statusIsError,
+                    onDismissBanner = viewModel::clearBanner,
+                    onCheckVerified = viewModel::checkEmailVerificationAndContinue,
+                    onResendEmail = viewModel::resendVerificationEmail,
+                    onSignOut = viewModel::signOut
                 )
             }
 
@@ -268,6 +316,7 @@ fun HirayaAppRoot(
                     ?.takeIf { it.uid == target.uid }
                     ?: cachedNeedsProfileUser?.takeIf { it.uid == target.uid }
                 if (fbUser != null) {
+                    val draft = remember(fbUser.uid) { viewModel.readPendingSignupDraft(fbUser.uid) }
                     CompleteProfileScreen(
                         firebaseUser = fbUser,
                         isBusy = isBusy,
@@ -275,7 +324,8 @@ fun HirayaAppRoot(
                         statusIsError = statusIsError,
                         onDismissBanner = viewModel::clearBanner,
                         onSubmitProfile = viewModel::completeProfile,
-                        onSignOut = viewModel::signOut
+                        onSignOut = viewModel::signOut,
+                        pendingDraft = draft
                     )
                 } else {
                     LaunchedEffect(target.uid) {
@@ -412,6 +462,8 @@ private fun AuthenticatedAppShell(
     val isLocalGuestSession = viewModel.isGuestPreviewSession
     val networkState by viewModel.networkState.collectAsStateWithLifecycle()
     val isOfflineContentHidden = !isLocalGuestSession && networkState.isContentHiddenForOffline
+    val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
+    val pendingGiftTransactions by viewModel.pendingUnknownGiftTransactions.collectAsStateWithLifecycle()
     val members by viewModel.members.collectAsStateWithLifecycle()
     val follows by viewModel.follows.collectAsStateWithLifecycle()
 
@@ -639,17 +691,28 @@ private fun AuthenticatedAppShell(
                                                 }
                                             },
                                             onOpenLiveSetup = {
-                                                navController.safeNavigate(LiveSetupRoute(), "discoveryLiveSetup") {
-                                                    launchSingleTop = true
+                                                if (canExecuteOnline) {
+                                                    navController.safeNavigate(LiveSetupRoute(), "discoveryLiveSetup") {
+                                                        launchSingleTop = true
+                                                    }
+                                                } else {
+                                                    viewModel.notifyBlockedOfflineAction()
                                                 }
                                             },
-                                            onOpenEvents = { navController.safeNavigate(EventsRoute, "discoveryEvents") },
+                                            onOpenEvents = {
+                                                if (canExecuteOnline) {
+                                                    navController.safeNavigate(EventsRoute, "discoveryEvents")
+                                                } else {
+                                                    viewModel.notifyBlockedOfflineAction()
+                                                }
+                                            },
                                             showInlineTabs = useRail,
                                             nonFeaturedTopPadding = topChromeHeightDp,
                                             discoveryRecommendations = discoveryRecommendations,
                                             isLoadingRooms = !hasLoadedLiveRooms,
                                             isLocalGuestSession = isLocalGuestSession,
-                                            onRefreshNetwork = { viewModel.refreshNetworkContent() }
+                                            onRefreshNetwork = { viewModel.refreshNetworkContent() },
+                                            onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() }
                                         )
                                     }
 
@@ -671,13 +734,18 @@ private fun AuthenticatedAppShell(
                                                     }
                                                 },
                                                 onStartPartyRoom = { t ->
-                                                    navController.safeNavigate(LiveSetupRoute(t.value), "partyStartRoom") {
-                                                        launchSingleTop = true
+                                                    if (canExecuteOnline) {
+                                                        navController.safeNavigate(LiveSetupRoute(t.value), "partyStartRoom") {
+                                                            launchSingleTop = true
+                                                        }
+                                                    } else {
+                                                        viewModel.notifyBlockedOfflineAction()
                                                     }
                                                 },
                                                 isLoadingRooms = !hasLoadedLiveRooms,
                                                 isLocalGuestSession = isLocalGuestSession,
-                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() },
+                                                onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() }
                                             )
                                         }
                                     }
@@ -703,11 +771,15 @@ private fun AuthenticatedAppShell(
                                             onDeletePost = viewModel::deleteMediaPost,
                                             onGiftAuthor = { uid, name -> giftTarget = uid to name },
                                             onReportPost = { post ->
-                                                reportTarget = Triple(
-                                                    post.authorUid,
-                                                    post.authorDisplayName,
-                                                    "post" to post.id
-                                                )
+                                                if (canExecuteOnline) {
+                                                    reportTarget = Triple(
+                                                        post.authorUid,
+                                                        post.authorDisplayName,
+                                                        "post" to post.id
+                                                    )
+                                                } else {
+                                                    viewModel.notifyBlockedOfflineAction()
+                                                }
                                             },
                                             onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) },
                                             isLoadingPosts = !hasLoadedMediaPosts,
@@ -829,7 +901,13 @@ private fun AuthenticatedAppShell(
                                                     it.receiverUid == account.uid || it.senderUid == account.uid
                                                 },
                                                 onOpenWallet = { navController.safeNavigate(WalletRoute, "profileWallet") },
-                                                onOpenEvents = { navController.safeNavigate(EventsRoute, "profileEvents") },
+                                                 onOpenEvents = {
+                                                     if (canExecuteOnline) {
+                                                         navController.safeNavigate(EventsRoute, "profileEvents")
+                                                     } else {
+                                                         viewModel.notifyBlockedOfflineAction()
+                                                     }
+                                                 },
                                                 onOpenSettings = { navController.safeNavigate(SettingsRoute, "profileSettings") },
                                                 onOpenAdmin = { navController.safeNavigate(AdminRoute, "profileAdmin") },
                                                 onEnterRoom = { room ->
@@ -874,10 +952,37 @@ private fun AuthenticatedAppShell(
                                             useRail = useRail,
                                             activeDiscoveryTab = discoveryTab,
                                             onSelectDiscoveryTab = viewModel::selectDiscoveryTab,
-                                            onOpenEvents = { navController.safeNavigate(EventsRoute, "topBarEvents") },
+                                            onOpenEvents = {
+                                                if (canExecuteOnline) {
+                                                    navController.safeNavigate(EventsRoute, "topBarEvents")
+                                                } else {
+                                                    viewModel.notifyBlockedOfflineAction()
+                                                }
+                                            },
                                             activeCategory = discoveryCategory,
                                             onSelectCategory = viewModel::selectDiscoveryCategory
                                         )
+                                    }
+                                    if (!isLocalGuestSession && !isOfflineContentHidden) {
+                                        NetworkGraceStatusBanner(
+                                            networkState = networkState,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterHorizontally)
+                                                .padding(
+                                                    top = if (isFeedFullscreen) 50.dp else 4.dp,
+                                                    bottom = 2.dp
+                                                )
+                                        )
+                                    }
+                                    pendingGiftTransactions.firstOrNull()?.let { pendingTx ->
+                                        if (!isLocalGuestSession) {
+                                            PendingGiftReconciliationBar(
+                                                record = pendingTx,
+                                                canCheckNow = canExecuteOnline,
+                                                onCheckStatus = viewModel::reconcilePendingGiftTransaction,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                            )
+                                        }
                                     }
                                     StatusBanner(
                                         message = statusMessage,
@@ -1380,6 +1485,10 @@ private fun AuthenticatedAppShell(
                         onToggleSeatLock = viewModel::toggleSeatLock,
                         onRequestSeat = viewModel::requestSeat,
                         onSendChat = viewModel::sendRoomChat,
+                        onSendChatConfirmed = { rId, txt, onSent ->
+                            viewModel.sendRoomChatWithCallback(rId, txt, onSent = onSent)
+                        },
+                        onBlockedOfflineAction = { msg -> viewModel.notifyBlockedOfflineAction(msg) },
                         seatReactions = scopedSeatReactions,
                         onSendSeatEmoji = { preset -> viewModel.sendSeatReaction(effectiveRoom, preset.id) },
                         onSendGift = viewModel::sendVirtualGift,
@@ -1496,7 +1605,10 @@ private fun AuthenticatedAppShell(
                             }
                         }
                     },
-                    onInspectMember = { m -> inspectedMember = m }
+                    onInspectMember = { m ->
+                        if (canExecuteOnline) inspectedMember = m
+                        else viewModel.notifyBlockedOfflineAction()
+                    }
                 )
             }
 
@@ -1551,16 +1663,41 @@ private fun AuthenticatedAppShell(
             }
         }
 
-        if (currentBackStackEntry?.destination?.hasRoute<HomeRoute>() != true && !statusMessage.isNullOrBlank()) {
-            StatusBanner(
-                message = statusMessage,
-                isError = statusIsError,
-                onDismiss = viewModel::clearBanner,
+        if (currentBackStackEntry?.destination?.hasRoute<HomeRoute>() != true) {
+            val isOnLiveStage = currentBackStackEntry?.destination?.hasRoute<LiveStageRoute>() == true
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(start = 12.dp, end = 12.dp, top = 58.dp, bottom = 8.dp)
-            )
+                    .padding(start = 12.dp, end = 12.dp, top = 54.dp, bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                if (!isLocalGuestSession && !isOfflineContentHidden) {
+                    NetworkGraceStatusBanner(
+                        networkState = networkState,
+                        showWeakConnectionPill = isOnLiveStage,
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    )
+                }
+                pendingGiftTransactions.firstOrNull()?.let { pendingTx ->
+                    if (!isLocalGuestSession) {
+                        PendingGiftReconciliationBar(
+                            record = pendingTx,
+                            canCheckNow = canExecuteOnline,
+                            onCheckStatus = viewModel::reconcilePendingGiftTransaction,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+                }
+                if (!statusMessage.isNullOrBlank()) {
+                    StatusBanner(
+                        message = statusMessage,
+                        isError = statusIsError,
+                        onDismiss = viewModel::clearBanner
+                    )
+                }
+            }
         }
     }
 
@@ -1576,7 +1713,10 @@ private fun AuthenticatedAppShell(
                     }
                 }
             },
-            onSelectMember = { m -> inspectedMember = m }
+            onSelectMember = { m ->
+                if (canExecuteOnline) inspectedMember = m
+                else viewModel.notifyBlockedOfflineAction()
+            }
         )
     }
 
@@ -1712,6 +1852,9 @@ private fun AuthenticatedAppShell(
             onOpenRecharge = {
                 giftTarget = null
                 navController.navigate(WalletRoute)
+            },
+            onBlockedGiftAction = { msg ->
+                viewModel.notifyBlockedOfflineAction(msg)
             }
         )
     }

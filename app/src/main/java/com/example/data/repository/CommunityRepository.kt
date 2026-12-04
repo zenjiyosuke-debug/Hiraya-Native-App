@@ -4,6 +4,10 @@ import android.util.Log
 import com.example.core.FirestoreErrorHandler
 import com.example.core.FirestoreRestClient
 import com.example.core.FirestoreRestWrite
+import com.example.core.MessageDeliveryCoordinator
+import com.example.core.NetworkAppState
+import com.example.core.OfflineNetworkException
+import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
 import com.example.data.model.Announcement
 import com.example.data.model.Conversation
@@ -35,8 +39,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 class CommunityRepository(
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val restClient: FirestoreRestClient? = null
+    private val restClient: FirestoreRestClient? = null,
+    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() }
 ) {
+    private fun checkOnlineOrFailure(): OfflineNetworkException? {
+        val perm = OnlineActionGuard.evaluateStandardAction(networkStateProvider())
+        return if (perm.isAllowed) null
+        else OfflineNetworkException(perm.blockedMessageOrNull() ?: OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE)
+    }
     fun observeApprovedMembers(): Flow<List<MemberDirectoryProfile>> = callbackFlow {
         val q = firestore.collection("memberDirectory")
             .whereEqualTo("accountStatus", "approved")
@@ -80,6 +90,7 @@ class CommunityRepository(
     }
 
     suspend fun toggleFollow(targetUid: String, account: UserAccount): Result<Boolean> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         if (uid == targetUid) return Result.failure(IllegalArgumentException("Cannot follow yourself."))
         val followId = "${uid}_$targetUid"
@@ -215,6 +226,7 @@ class CommunityRepository(
         imageDataUrl: String,
         videoUrl: String = ""
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanCaption = caption.trim().take(2000)
         val cleanImage = imageDataUrl.trim().take(262144)
@@ -278,6 +290,7 @@ class CommunityRepository(
     }
 
     suspend fun toggleMediaReaction(post: MediaPost, reactionKey: String): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         return try {
             val next = post.reactions.toMutableMap()
@@ -336,14 +349,20 @@ class CommunityRepository(
     suspend fun addMediaComment(
         postId: String,
         account: UserAccount,
-        text: String
+        text: String,
+        clientMessageId: String? = null
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanText = text.trim().take(800)
         if (cleanText.isEmpty()) return Result.failure(IllegalArgumentException("Comment cannot be empty."))
         return try {
             val postRef = firestore.collection("mediaPosts").document(postId)
-            val commentRef = postRef.collection("comments").document()
+            val commentRef = if (!clientMessageId.isNullOrBlank()) {
+                postRef.collection("comments").document(MessageDeliveryCoordinator.sanitizeId(clientMessageId))
+            } else {
+                postRef.collection("comments").document()
+            }
             val postSnap = postRef.get().await()
             val curCount = (postSnap.get("commentCount") as? Number)?.toInt() ?: 0
 
@@ -371,13 +390,16 @@ class CommunityRepository(
         }
     }
 
-    suspend fun deleteMediaPost(postId: String): Result<Unit> = try {
-        firestore.collection("mediaPosts").document(postId).delete().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.DELETE, "mediaPosts/$postId"), e))
+    suspend fun deleteMediaPost(postId: String): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
+        return try {
+            firestore.collection("mediaPosts").document(postId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.DELETE, "mediaPosts/$postId"), e))
+        }
     }
 
     fun observeGroupMessages(): Flow<List<GroupMessage>> = callbackFlow {
@@ -421,8 +443,10 @@ class CommunityRepository(
         account: UserAccount,
         text: String,
         imageDataUrl: String = "",
-        replyTo: GroupMessage? = null
+        replyTo: GroupMessage? = null,
+        clientMessageId: String? = null
     ): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanText = text.trim().take(2000)
         val cleanImage = imageDataUrl.trim().take(262144)
@@ -446,7 +470,11 @@ class CommunityRepository(
                 "createdAt" to ts,
                 "updatedAt" to ts
             )
-            val docRef = firestore.collection("groupMessages").document()
+            val docRef = if (!clientMessageId.isNullOrBlank()) {
+                firestore.collection("groupMessages").document(MessageDeliveryCoordinator.sanitizeId(clientMessageId))
+            } else {
+                firestore.collection("groupMessages").document()
+            }
             val acked = try {
                 withTimeoutOrNull(4_000L) {
                     docRef.set(payload).await()
@@ -462,6 +490,7 @@ class CommunityRepository(
                 false
             }
             if (!acked) {
+                checkOnlineOrFailure()?.let { return Result.failure(it) }
                 Log.w("HirayaCommunity", "groupMessages/${docRef.id} gRPC timed out — committing via REST API.")
                 val rest = restClient
                 if (rest != null) {
@@ -478,6 +507,8 @@ class CommunityRepository(
                     if (restRes.isFailure) {
                         return Result.failure(restRes.exceptionOrNull() ?: IllegalStateException("Failed to send message."))
                     }
+                } else {
+                    return Result.failure(OfflineNetworkException("Message could not be confirmed. Tap Retry when connected."))
                 }
             }
             Result.success(Unit)
@@ -577,8 +608,10 @@ class CommunityRepository(
         sender: UserAccount,
         peer: MemberDirectoryProfile,
         text: String,
-        imageDataUrl: String = ""
+        imageDataUrl: String = "",
+        clientMessageId: String? = null
     ): Result<String> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
         val cleanText = text.trim().take(2000)
         val cleanImg = imageDataUrl.trim().take(262144)
@@ -622,7 +655,11 @@ class CommunityRepository(
                 ?.let { (it[peer.uid] as? Number)?.toInt() ?: 0 } ?: 0
             val unreadMap = mapOf(uid to 0, peer.uid to (existingUnread + 1))
 
-            val msgRef = convRef.collection("messages").document()
+            val msgRef = if (!clientMessageId.isNullOrBlank()) {
+                convRef.collection("messages").document(MessageDeliveryCoordinator.sanitizeId(clientMessageId))
+            } else {
+                convRef.collection("messages").document()
+            }
             val msgPayload = mapOf(
                 "participantUids" to participants,
                 "senderUid" to uid,
