@@ -94,6 +94,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.core.LocalIsGuestPreviewSession
+import com.example.core.LocalNetworkAppState
 import com.example.core.PermissionUtils
 import com.example.core.TimeUtils
 import com.example.data.model.FollowRelation
@@ -112,6 +114,7 @@ import com.example.data.model.UserAccount
 import com.example.data.model.UserInventoryItem
 import com.example.data.model.UserWarning
 import com.example.data.model.WalletAccount
+import com.example.ui.components.ConnectionLostBannerCard
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
@@ -161,8 +164,12 @@ fun ProfileScreen(
     rewardHistory: List<RoomTaskRewardHistoryEntry> = emptyList(),
     rankingBadges: List<RankingBadge> = emptyList(),
     rankingStandings: List<GlobalRankEntry> = emptyList(),
-    onEquipInventoryItem: (UserInventoryItem, Boolean) -> Unit = { _, _ -> }
+    onEquipInventoryItem: (UserInventoryItem, Boolean) -> Unit = { _, _ -> },
+    isLocalGuestSession: Boolean = LocalIsGuestPreviewSession.current,
+    onRefreshNetwork: () -> Unit = {}
 ) {
+    val networkState = LocalNetworkAppState.current
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     var tab by remember { mutableIntStateOf(0) } // 0=Posts, 1=Live, 2=Gifts, 3=Bag
     val equippedFrame = remember(inventory) {
         inventory.firstOrNull { it.isEquipped && !it.isExpired() && it.itemType == RoomTaskRewardTypes.AVATAR_FRAME }
@@ -209,6 +216,14 @@ fun ProfileScreen(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+        if (hideOnlineContent) {
+            item(key = "profile_offline_recovery_banner") {
+                ConnectionLostBannerCard(
+                    networkState = networkState,
+                    onRefresh = onRefreshNetwork
+                )
+            }
+        }
         // Main Web-Matched Profile Card
         item {
             Surface(
@@ -301,14 +316,17 @@ fun ProfileScreen(
                                         )
                                     }
                                 }
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(13.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF10B981))
-                                        .border(2.dp, HirayaSurface, CircleShape)
-                                )
+                                if (!hideOnlineContent) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(13.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF10B981))
+                                            .border(2.dp, HirayaSurface, CircleShape)
+                                            .testTag("profile_online_dot")
+                                    )
+                                }
                             }
 
                             Column(
@@ -580,21 +598,21 @@ fun ProfileScreen(
                                     .padding(vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                StatChip(followersCount.toString(), "Followers", Color.White, Modifier.weight(1f))
+                                StatChip(if (hideOnlineContent) "--" else followersCount.toString(), "Followers", Color.White, Modifier.weight(1f))
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
                                         .height(28.dp)
                                         .background(Color.White.copy(alpha = 0.10f))
                                 )
-                                StatChip(followingCount.toString(), "Following", Color.White, Modifier.weight(1f))
+                                StatChip(if (hideOnlineContent) "--" else followingCount.toString(), "Following", Color.White, Modifier.weight(1f))
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
                                         .height(28.dp)
                                         .background(Color.White.copy(alpha = 0.10f))
                                 )
-                                StatChip(likesCount.toString(), "Likes", HirayaGold, Modifier.weight(1f))
+                                StatChip(if (hideOnlineContent) "--" else likesCount.toString(), "Likes", HirayaGold, Modifier.weight(1f))
                             }
                         }
 
@@ -835,7 +853,8 @@ fun ProfileScreen(
             }
         }
 
-        // Global Rankings & Badges Card
+        // Global Rankings & Badges Card (hidden while offline to avoid stale standings)
+        if (!hideOnlineContent) {
         item {
             val activeBadges = remember(rankingBadges) { rankingBadges.filter { it.isActive() } }
             Surface(
@@ -963,8 +982,10 @@ fun ProfileScreen(
                 }
             }
         }
+        }
 
-        // Sub-Tabs Container (Posts · Live Rooms · Gifts)
+        // Sub-Tabs Container (Posts · Live Rooms · Gifts) — hidden while offline to avoid stale cached records
+        if (!hideOnlineContent) {
         item {
             Surface(
                 color = HirayaSurface,
@@ -1273,6 +1294,7 @@ fun ProfileScreen(
                     }
                 }
             }
+        }
         }
     }
     }

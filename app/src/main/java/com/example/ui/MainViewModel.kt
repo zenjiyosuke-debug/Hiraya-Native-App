@@ -15,6 +15,9 @@ import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocationDetectionException
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
+import com.example.core.ManualRefreshOutcome
+import com.example.core.NetworkAppState
+import com.example.core.NetworkConnectivityMonitor
 import com.example.core.PermissionUtils
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
@@ -143,6 +146,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val mediaUploadRepo get() = container.mediaUploadRepository
     private val roomDailyTaskRepo get() = container.roomDailyTaskRepository
     val liveKitController: LiveKitRoomController get() = container.liveKitController
+    val networkMonitor: NetworkConnectivityMonitor get() = container.networkMonitor
+    val networkState: StateFlow<NetworkAppState> = container.networkMonitor.state
+    private val networkGateFlow = networkState
+        .map { it.isContentHiddenForOffline to it.reloadGeneration }
+        .distinctUntilChanged()
 
     private var silentSignInJob: Job? = null
     private val _isSigningIn = MutableStateFlow(false)
@@ -366,11 +374,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var dnsWarmedUp = false
 
+    private fun observeNetworkOfflineLiveKitDisconnect() {
+        viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.networkOfflineDisconnect", getApplication())) {
+            networkState
+                .map { it.isOffline }
+                .distinctUntilChanged()
+                .collect { offline ->
+                    val acc = currentAccount.value
+                    if (offline && !isGuestAccount(acc) && container.isLiveKitInitialized()) {
+                        liveKitController.disconnectForOffline()
+                    }
+                }
+        }
+    }
+
     private fun observeSeatPrefetchWarmup() {
         viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.seatPrefetchWarmup", getApplication())) {
             combine(readyAccountFlow, liveRooms) { acc, rooms -> acc to rooms }
                 .collect { (acc, rooms) ->
-                    if (acc == null || isGuestAccount(acc)) return@collect
+                    if (acc == null || isGuestAccount(acc) || networkState.value.isContentHiddenForOffline) return@collect
                     val roomIds = LiveRoomStageCoordinator.selectRoomsForSeatPrefetch(rooms, maxRooms = 6)
                     if (roomIds.isNotEmpty()) {
                         liveRepo.prefetchSeatsForRooms(roomIds)
@@ -648,8 +670,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    val liveRooms: StateFlow<List<LiveRoom>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val liveRooms: StateFlow<List<LiveRoom>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> {
                     _hasLoadedLiveRooms.value = false
@@ -658,6 +683,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isGuestAccount(acc) -> {
                     _hasLoadedLiveRooms.value = true
                     _guestRooms
+                }
+                isOfflineHidden -> {
+                    _hasLoadedLiveRooms.value = false
+                    flowOf(emptyList())
                 }
                 else -> {
                     _hasLoadedLiveRooms.value = false
@@ -668,21 +697,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val members: StateFlow<List<MemberDirectoryProfile>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val members: StateFlow<List<MemberDirectoryProfile>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestMembers
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeApprovedMembers()
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val follows: StateFlow<List<FollowRelation>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val follows: StateFlow<List<FollowRelation>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestFollows
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeFollows()
             }
         }
@@ -698,8 +735,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val mediaPosts: StateFlow<List<MediaPost>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val mediaPosts: StateFlow<List<MediaPost>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> {
                     _hasLoadedMediaPosts.value = false
@@ -708,6 +748,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isGuestAccount(acc) -> {
                     _hasLoadedMediaPosts.value = true
                     _guestMediaPosts
+                }
+                isOfflineHidden -> {
+                    _hasLoadedMediaPosts.value = false
+                    flowOf(emptyList())
                 }
                 else -> {
                     _hasLoadedMediaPosts.value = false
@@ -719,45 +763,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val postComments: StateFlow<List<MediaComment>> = combine(
         readyAccountFlow,
-        _selectedPostForComments
-    ) { acc, postId -> acc to postId }
-        .flatMapLatest { (acc, postId) ->
+        _selectedPostForComments,
+        networkGateFlow
+    ) { acc, postId, gate -> Triple(acc, postId, gate) }
+        .flatMapLatest { (acc, postId, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 postId.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestPostComments.map { it[postId].orEmpty() }
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeMediaComments(postId)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val groupMessages: StateFlow<List<GroupMessage>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val groupMessages: StateFlow<List<GroupMessage>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestGroupMessages
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeGroupMessages()
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val conversations: StateFlow<List<Conversation>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val conversations: StateFlow<List<Conversation>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestConversations
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeConversations(acc.uid)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val directMessages: StateFlow<List<DirectMessage>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val directMessages: StateFlow<List<DirectMessage>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _selectedConversationId.flatMapLatest { convId ->
                     if (convId.isNullOrBlank()) flowOf(emptyList())
                     else _guestDirectMessages.map { it[convId].orEmpty() }
                 }
+                isOfflineHidden -> flowOf(emptyList())
                 else -> _selectedConversationId.flatMapLatest { convId ->
                     if (convId.isNullOrBlank()) flowOf(emptyList())
                     else communityRepo.observeDirectMessages(convId, acc.uid)
@@ -766,21 +825,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val announcements: StateFlow<List<Announcement>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val announcements: StateFlow<List<Announcement>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestAnnouncements
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeAnnouncements()
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val notifications: StateFlow<List<NotificationItem>> = readyAccountFlow
-        .flatMapLatest { acc ->
+    val notifications: StateFlow<List<NotificationItem>> = combine(readyAccountFlow, networkGateFlow) { acc, gate ->
+        acc to gate
+    }
+        .flatMapLatest { (acc, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 acc == null -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestNotifications
+                isOfflineHidden -> flowOf(emptyList())
                 else -> communityRepo.observeNotifications(acc.uid)
             }
         }
@@ -902,11 +969,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Active / Minimized Live Room streams
     private val inspectedRoomIdFlow = MutableStateFlow<String?>(null)
 
-    val activeRoom: StateFlow<LiveRoom?> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
-        .flatMapLatest { (acc, id) ->
+    val activeRoom: StateFlow<LiveRoom?> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
+        Triple(acc, id, gate)
+    }
+        .flatMapLatest { (acc, id, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(null)
                 isGuestAccount(acc) -> _guestRooms.map { rooms -> rooms.firstOrNull { it.id == id } }
+                isOfflineHidden -> flowOf(null)
                 else -> combine(
                     liveRepo.observeRoom(id),
                     _optimisticRoom,
@@ -950,18 +1021,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun getCachedSeatsForRoom(roomId: String): List<LiveRoomSeat>? {
         val acc = currentAccount.value
-        return if (isGuestAccount(acc)) {
-            _guestSeatsByRoom.value[roomId]
-        } else {
-            liveRepo.getCachedSeats(roomId)
+        return when {
+            isGuestAccount(acc) -> _guestSeatsByRoom.value[roomId]
+            networkState.value.isContentHiddenForOffline -> emptyList()
+            else -> liveRepo.getCachedSeats(roomId)
         }
     }
 
-    val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
-        .flatMapLatest { (acc, id) ->
+    val activeRoomSeats: StateFlow<List<LiveRoomSeat>> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
+        Triple(acc, id, gate)
+    }
+        .flatMapLatest { (acc, id, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestSeatsByRoom.map { it[id].orEmpty() }
+                isOfflineHidden -> flowOf(emptyList())
                 else -> {
                     val cached = liveRepo.getCachedSeats(id).orEmpty()
                     liveRepo.observeSeats(id)
@@ -977,32 +1052,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomViewers: StateFlow<List<LiveRoomViewer>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
-        .flatMapLatest { (acc, id) ->
+    val activeRoomViewers: StateFlow<List<LiveRoomViewer>> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
+        Triple(acc, id, gate)
+    }
+        .flatMapLatest { (acc, id, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> flowOf(DebugGuestPreviewData.sampleViewersFor(id))
+                isOfflineHidden -> flowOf(emptyList())
                 else -> liveRepo.observeViewers(id).onStart { emit(emptyList()) }
             }
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomMessages: StateFlow<List<LiveRoomMessage>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
-        .flatMapLatest { (acc, id) ->
+    val activeRoomMessages: StateFlow<List<LiveRoomMessage>> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
+        Triple(acc, id, gate)
+    }
+        .flatMapLatest { (acc, id, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestRoomMessagesByRoom.map { it[id].orEmpty() }
+                isOfflineHidden -> flowOf(emptyList())
                 else -> liveRepo.observeRoomMessages(id).onStart { emit(emptyList()) }
             }
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val activeRoomSeatRequests: StateFlow<List<LiveSeatRequest>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
-        .flatMapLatest { (acc, id) ->
+    val activeRoomSeatRequests: StateFlow<List<LiveSeatRequest>> = combine(readyAccountFlow, _activeRoomId, networkGateFlow) { acc, id, gate ->
+        Triple(acc, id, gate)
+    }
+        .flatMapLatest { (acc, id, gate) ->
+            val (isOfflineHidden, _) = gate
             when {
-                id.isNullOrBlank() || isGuestAccount(acc) -> flowOf(emptyList())
+                id.isNullOrBlank() || isGuestAccount(acc) || isOfflineHidden -> flowOf(emptyList())
                 else -> liveRepo.observeSeatRequests(id).onStart { emit(emptyList()) }
             }
         }
@@ -1327,7 +1413,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeRealtimePhoneAlerts()
         observeReadyAccountBootstrap()
         observeSeatPrefetchWarmup()
+        observeNetworkOfflineLiveKitDisconnect()
         StartupDiagnostics.recordStageCompleted(StartupStage.VIEWMODEL_INITIALIZED, context = getApplication())
+    }
+
+    /**
+     * Controlled single-flight manual Refresh invoked from offline/restored recovery UI.
+     * Verifies actual internet accessibility first; ignores duplicate concurrent taps.
+     */
+    fun refreshNetworkContent(activeRoomId: String? = null) {
+        viewModelScope.launch {
+            val outcome = networkMonitor.performManualRefresh {
+                if (!activeRoomId.isNullOrBlank()) {
+                    val roomRes = refreshRoomFromServer(activeRoomId)
+                    if (roomRes.isFailure) {
+                        val err = roomRes.exceptionOrNull()
+                        Log.w("HirayaNetwork", "Manual room refresh failed for $activeRoomId: ${err?.localizedMessage}")
+                    }
+                }
+                Result.success(Unit)
+            }
+            when (outcome) {
+                ManualRefreshOutcome.STILL_OFFLINE -> {
+                    showBanner("No internet connection. Please check your network and try again.", isError = true)
+                }
+                ManualRefreshOutcome.FAILED -> {
+                    showBanner("Unable to refresh right now. Please try again.", isError = true)
+                }
+                ManualRefreshOutcome.RELOADED -> {
+                    if (_statusIsError.value) clearBanner()
+                }
+                ManualRefreshOutcome.IGNORED_IN_PROGRESS -> Unit
+            }
+        }
     }
 
     fun selectTab(tab: HirayaMainTab) {
@@ -1862,6 +1980,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         useFrontCamera: Boolean = true
     ) {
         val acc = currentAccount.value ?: return
+        if (!isGuestAccount(acc) && networkState.value.isContentHiddenForOffline) return
         viewModelScope.launch {
             liveKitController.connectToRoom(
                 roomId = room.id,
@@ -1870,7 +1989,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 canPublish = canPublish,
                 cameraEnabled = cameraEnabled,
                 micEnabled = micEnabled,
-                useFrontCamera = useFrontCamera
+                useFrontCamera = useFrontCamera,
+                forceRetry = false
+            )
+        }
+    }
+
+    fun retryLiveKitConnection(
+        room: LiveRoom,
+        canPublish: Boolean,
+        cameraEnabled: Boolean,
+        micEnabled: Boolean,
+        useFrontCamera: Boolean = true
+    ) {
+        val acc = currentAccount.value ?: return
+        if (!isGuestAccount(acc) && networkState.value.isOffline) {
+            showBanner("No internet connection. Please reconnect and try again.", isError = true)
+            return
+        }
+        if (liveKitController.isConnectingToRoom(room.id)) return
+        viewModelScope.launch {
+            liveKitController.connectToRoom(
+                roomId = room.id,
+                hostUid = room.hostUid,
+                localUid = acc.uid,
+                canPublish = canPublish,
+                cameraEnabled = cameraEnabled,
+                micEnabled = micEnabled,
+                useFrontCamera = useFrontCamera,
+                forceRetry = true
             )
         }
     }

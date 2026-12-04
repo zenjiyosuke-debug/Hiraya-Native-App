@@ -168,9 +168,11 @@ import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
 import com.example.core.LiveRoomStageCoordinator
+import com.example.core.LocalNetworkAppState
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
-import com.example.core.rememberNetworkSignalInfo
+import com.example.ui.components.ConnectionLostStateView
+import com.example.ui.components.LiveRoomConnectionFailureOverlay
 import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.catalog.HirayaDrawables
@@ -379,6 +381,8 @@ fun LiveStageScreen(
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
     onCameraFirstFrameRendered: (roomId: String, uid: String) -> Unit = { _, _ -> },
     onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    onRetryLiveKit: (LiveRoom, Boolean, Boolean, Boolean, Boolean) -> Unit = onConnectLiveKit,
+    onRefreshNetwork: () -> Unit = {},
     onSyncLiveKitControls: (Boolean, Boolean, Boolean) -> Unit,
     onSwitchLiveKitCamera: () -> Unit,
     onSearchYouTube: (String) -> Unit,
@@ -554,7 +558,9 @@ fun LiveStageScreen(
     var pendingMicEnable by remember(room.id) { mutableStateOf(false) }
     var promptedCamForApprovedSeat by remember(room.id) { mutableStateOf(false) }
     var promptedAudioForPublish by remember(room.id) { mutableStateOf(false) }
-    val signalInfo = rememberNetworkSignalInfo()
+    val networkState = LocalNetworkAppState.current
+    val signalInfo = networkState.signalInfo
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val floatingHearts = remember(room.id) { mutableStateListOf<FloatingHeartBurst>() }
     var nextHeartBurstId by remember { mutableLongStateOf(1L) }
     var heartComboTaps by remember(room.id) { mutableIntStateOf(0) }
@@ -1033,38 +1039,45 @@ fun LiveStageScreen(
         }
     }
 
-    // Automatically re-attempt LiveKit join if the user recovers from an offline drop while viewing.
-    var sawOfflineDrop by remember(room.id) { mutableStateOf(false) }
-    LaunchedEffect(room.id, signalInfo.isOffline, liveKitStatus, isHost, isLocalGuestSession) {
-        if (isHost || isLocalGuestSession) return@LaunchedEffect
-        if (signalInfo.isOffline) {
-            sawOfflineDrop = true
-        } else if (sawOfflineDrop && (liveKitStatus == LiveKitStatus.ERROR || liveKitStatus == LiveKitStatus.FALLBACK_LOCAL)) {
-            sawOfflineDrop = false
-            onConnectLiveKit(
-                room,
-                canPublishLive,
-                !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-                micEnabled && hasAudioPermission,
-                useFrontCamera
-            )
-        } else if (liveKitStatus == LiveKitStatus.CONNECTED && isConnectedToCurrentRoom) {
-            sawOfflineDrop = false
+    // Reconnect LiveKit ONLY after an explicit manual Refresh increments reloadGeneration
+    // (never fire uncontrolled background reconnect loops immediately on network restoration).
+    var lastHandledReloadGen by remember(room.id) { mutableLongStateOf(networkState.reloadGeneration) }
+    LaunchedEffect(room.id, networkState.reloadGeneration, hideOnlineContent, isLocalGuestSession) {
+        if (isLocalGuestSession || hideOnlineContent) return@LaunchedEffect
+        val currentGen = networkState.reloadGeneration
+        if (currentGen > lastHandledReloadGen) {
+            lastHandledReloadGen = currentGen
+            if (liveKitStatus != LiveKitStatus.CONNECTED || !isConnectedToCurrentRoom) {
+                onRetryLiveKit(
+                    room,
+                    canPublishLive,
+                    !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
+                    micEnabled && hasAudioPermission,
+                    useFrontCamera
+                )
+            }
         }
     }
 
-    val showColdLoadingCover = LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
-        isHost = isHost,
-        isVoiceOnly = room.typeEnum.isVoiceOnly,
-        isLocalGuestSession = isLocalGuestSession,
-        liveKitStatus = liveKitStatus,
-        isConnectedToCurrentRoom = isConnectedToCurrentRoom,
-        signalInfo = signalInfo,
-        hasAnyVideoTrack = liveKitTracks.isNotEmpty(),
-        hasFirstCameraFrame = anyCameraFirstFrameArrived,
-        graceWindowElapsed = loadingGraceElapsed,
-        hostCameraOffSettled = hostCameraOffSettled
-    )
+    val showLiveKitFailureOverlay = !hideOnlineContent &&
+        !isLocalGuestSession &&
+        !isHost &&
+        liveKitStatus == LiveKitStatus.ERROR
+
+    val showColdLoadingCover = !hideOnlineContent &&
+        !showLiveKitFailureOverlay &&
+        LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+            isHost = isHost,
+            isVoiceOnly = room.typeEnum.isVoiceOnly,
+            isLocalGuestSession = isLocalGuestSession,
+            liveKitStatus = liveKitStatus,
+            isConnectedToCurrentRoom = isConnectedToCurrentRoom,
+            signalInfo = signalInfo,
+            hasAnyVideoTrack = liveKitTracks.isNotEmpty(),
+            hasFirstCameraFrame = anyCameraFirstFrameArrived,
+            graceWindowElapsed = loadingGraceElapsed,
+            hostCameraOffSettled = hostCameraOffSettled
+        )
 
     LaunchedEffect(room.id, renderBudget, shouldRunBroadcastCountdown) {
         // Yield Frame 1 so base gradient + top-right buttons + active camera renderer attach immediately
@@ -1132,7 +1145,8 @@ fun LiveStageScreen(
         }
     }
 
-    LaunchedEffect(room.id, isHost, canPublishLive) {
+    LaunchedEffect(room.id, isHost, canPublishLive, hideOnlineContent) {
+        if (hideOnlineContent) return@LaunchedEffect
         onConnectLiveKit(
             room,
             canPublishLive,
@@ -1571,7 +1585,9 @@ fun LiveStageScreen(
             }
 
             val hostVideoTrack = liveKitTracks[room.hostUid]
-            val showSoloLiveKitVideo = !room.typeEnum.isVoiceOnly &&
+            val showSoloLiveKitVideo = !hideOnlineContent &&
+                !showLiveKitFailureOverlay &&
+                !room.typeEnum.isVoiceOnly &&
                 room.maxSeats == 0 &&
                 hostVideoTrack != null &&
                 (liveKitStatus == LiveKitStatus.CONNECTED || liveKitStatus == LiveKitStatus.CONNECTING)
@@ -1673,25 +1689,54 @@ fun LiveStageScreen(
                 label = "staged_secondary_ui_alpha"
             )
 
-            // Connection-driven blurred room cover + loading label (sits BEHIND top-right utility buttons).
-            // Only shown when internet is unstable/offline or a live connection stalls past its grace window.
+            // Connection-driven recovery & blurred loading overlays (sit BEHIND top-right utility buttons).
             val stageLoadingLabel = remember(signalInfo, liveKitStatus) {
-                NetworkLoadingPolicy.loadingStatusLabel(
-                    signalInfo = signalInfo,
-                    isReconnecting = liveKitStatus == LiveKitStatus.ERROR
+                if (liveKitStatus == LiveKitStatus.CONNECTING && !signalInfo.isUnstable) {
+                    "Joining live room..."
+                } else {
+                    NetworkLoadingPolicy.loadingStatusLabel(
+                        signalInfo = signalInfo,
+                        isReconnecting = liveKitStatus == LiveKitStatus.ERROR
+                    )
+                }
+            }
+            if (hideOnlineContent) {
+                ConnectionLostStateView(
+                    networkState = networkState,
+                    onRefresh = onRefreshNetwork,
+                    secondaryActionLabel = "Leave Room",
+                    onSecondaryAction = onLeave,
+                    containerTestTag = "live_offline_state_view",
+                    refreshButtonTestTag = "live_offline_refresh_button"
+                )
+            } else if (showLiveKitFailureOverlay) {
+                LiveRoomConnectionFailureOverlay(
+                    message = liveKitMessage.orEmpty(),
+                    isRetrying = false,
+                    onRetry = {
+                        onRetryLiveKit(
+                            room,
+                            canPublishLive,
+                            !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
+                            micEnabled && hasAudioPermission,
+                            useFrontCamera
+                        )
+                    },
+                    onLeave = onLeave
+                )
+            } else {
+                NetworkBlurredLoadingOverlay(
+                    visible = showColdLoadingCover,
+                    label = stageLoadingLabel,
+                    coverImageUrlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
+                    scrimColors = listOf(
+                        Color(0xD87D5EC6),
+                        Color(0xE04E4E9B),
+                        Color(0xEC262D5A)
+                    ),
+                    testTag = "live_cold_loading_cover"
                 )
             }
-            NetworkBlurredLoadingOverlay(
-                visible = showColdLoadingCover,
-                label = stageLoadingLabel,
-                coverImageUrlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
-                scrimColors = listOf(
-                    Color(0xD87D5EC6),
-                    Color(0xE04E4E9B),
-                    Color(0xEC262D5A)
-                ),
-                testTag = "live_cold_loading_cover"
-            )
 
             Column(
                 modifier = Modifier
@@ -1708,7 +1753,11 @@ fun LiveStageScreen(
                 CompactLiveHostHeader(
                     room = room,
                     isHost = isHost,
-                    renderPhase = if (showColdLoadingCover) LiveRoomRenderPhase.SHELL_AND_MEDIA else renderPhase,
+                    renderPhase = if (hideOnlineContent || showLiveKitFailureOverlay || showColdLoadingCover) {
+                        LiveRoomRenderPhase.SHELL_AND_MEDIA
+                    } else {
+                        renderPhase
+                    },
                     isFollowingHost = isFollowingHost,
                     isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
                         hostVerified = hostMember?.isVerifiedBadge == true,
@@ -1745,6 +1794,7 @@ fun LiveStageScreen(
                     onCloseOrExit = { showExitConfirmDialog = true }
                 )
 
+                if (!hideOnlineContent && !showLiveKitFailureOverlay) {
                 // Permission Notice Banner when Camera or Mic is denied while publishing
                 AnimatedVisibility(
                     visible = !permissionNotice.isNullOrBlank() && canPublishLive,
@@ -2033,6 +2083,7 @@ fun LiveStageScreen(
                         )
                     }
                 }
+                }
             }
 
             // Floating Overlays (Wi-Fi Signal Status Card & LiveKit Error/Status Text) - never shifts the seat grid
@@ -2100,6 +2151,7 @@ fun LiveStageScreen(
                 }
             }
 
+            if (!hideOnlineContent && !showLiveKitFailureOverlay) {
             // Anchored Chat Bubbles + Input Bar rising together directly above the keyboard
             Column(
                 modifier = Modifier
@@ -2227,9 +2279,10 @@ fun LiveStageScreen(
                     )
                 }
             }
+            }
 
             // Full-Stage Consecutive Floating Hearts Layer (Priority 4 — secondary UI)
-            if (isSecondaryUiReady && floatingHearts.isNotEmpty()) {
+            if (!hideOnlineContent && !showLiveKitFailureOverlay && isSecondaryUiReady && floatingHearts.isNotEmpty()) {
                 LiveFloatingHeartsOverlay(
                     hearts = floatingHearts,
                     onHeartFinished = { finishedId ->
@@ -2279,7 +2332,7 @@ fun LiveStageScreen(
             // Open Mode Join Video Room / Join Voice Room / Reject Card (rendered ABOVE chat & toolbar)
             val resolvedJoinSeatIdx = promptTargetSeatIndex ?: firstOpenSeatIndex
             AnimatedVisibility(
-                visible = showAutoJoinPrompt && !isTypingActive && resolvedJoinSeatIdx != null && !room.isInvitationMode && mySeat == null,
+                visible = !hideOnlineContent && !showLiveKitFailureOverlay && showAutoJoinPrompt && !isTypingActive && resolvedJoinSeatIdx != null && !room.isInvitationMode && mySeat == null,
                 enter = fadeIn(),
                 exit = fadeOut(),
                 modifier = Modifier.fillMaxSize()

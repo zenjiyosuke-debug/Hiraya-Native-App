@@ -80,12 +80,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
+import com.example.core.LocalNetworkAppState
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
 import com.example.core.rememberDebouncedBlurredLoading
-import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiscoveryCategory
 import com.example.data.model.DiscoveryRecommendationItem
@@ -95,6 +95,7 @@ import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
+import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.CountryFlagBadge
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.ExploreCountryOption
@@ -147,7 +148,8 @@ fun DiscoveryHomeScreen(
     nonFeaturedTopPadding: Dp = 0.dp,
     discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
     isLoadingRooms: Boolean = false,
-    isLocalGuestSession: Boolean = false
+    isLocalGuestSession: Boolean = false,
+    onRefreshNetwork: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
     val tabs = DiscoveryTab.entries
@@ -230,9 +232,11 @@ fun DiscoveryHomeScreen(
             .build()
     }
 
-    val signalInfo = rememberNetworkSignalInfo()
+    val networkState = LocalNetworkAppState.current
+    val signalInfo = networkState.signalInfo
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val showBlurredLoading = rememberDebouncedBlurredLoading(
-        isPendingNetworkWork = isLoadingRooms,
+        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent,
         hasLocalContentReady = liveRooms.isNotEmpty(),
         signalInfo = signalInfo,
         isLocalOrOfflinePreview = isLocalGuestSession,
@@ -305,6 +309,20 @@ fun DiscoveryHomeScreen(
                 }
             }
 
+            if (hideOnlineContent) {
+                val offlineTopPad = if (!showInlineTabs && activeTab != DiscoveryTab.FEATURED) {
+                    nonFeaturedTopPadding
+                } else {
+                    0.dp
+                }
+                ConnectionLostStateView(
+                    networkState = networkState,
+                    onRefresh = onRefreshNetwork,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = offlineTopPad)
+                )
+            } else {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.weight(1f)
@@ -388,6 +406,7 @@ fun DiscoveryHomeScreen(
                         )
                     }
                 }
+            }
             }
         }
 

@@ -28,12 +28,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import livekit.org.webrtc.EglBase
 import livekit.org.webrtc.RendererCommon
@@ -109,6 +111,22 @@ class LiveKitRoomController(
     private val _reconnectionGeneration = MutableStateFlow(0L)
     val reconnectionGeneration: StateFlow<Long> = _reconnectionGeneration.asStateFlow()
 
+    private val connectionGuard = LiveKitConnectionGuard()
+
+    fun isConnectingToRoom(roomId: String): Boolean =
+        connectionGuard.isConnectingTo(roomId) ||
+            (currentRoomId == roomId && _status.value == LiveKitStatus.CONNECTING)
+
+    fun disconnectForOffline() {
+        val prevRoom = currentRoomId
+        connectionGuard.release()
+        disconnect()
+        if (!prevRoom.isNullOrBlank()) {
+            _status.value = LiveKitStatus.ERROR
+            _statusMessage.value = "No internet connection. Tap Refresh after reconnecting."
+        }
+    }
+
     fun prewarm() {
         runCatching { sharedEglBase }
     }
@@ -144,7 +162,8 @@ class LiveKitRoomController(
         canPublish: Boolean,
         cameraEnabled: Boolean,
         micEnabled: Boolean,
-        useFrontCamera: Boolean = true
+        useFrontCamera: Boolean = true,
+        forceRetry: Boolean = false
     ) {
         if (roomId.isBlank()) return
         desiredCanPublish = canPublish
@@ -155,13 +174,16 @@ class LiveKitRoomController(
         if (currentRoomId == roomId && currentCanPublish == canPublish) {
             if (hostUid.isNotBlank()) currentHostUid = hostUid
             if (localUid.isNotBlank()) currentLocalUid = localUid
-            if (_status.value == LiveKitStatus.CONNECTED) {
+            if (_status.value == LiveKitStatus.CONNECTED && !forceRetry) {
                 syncMediaControls(canPublish, cameraEnabled, micEnabled)
                 return
             }
             if (_status.value == LiveKitStatus.CONNECTING) {
                 return
             }
+        }
+        if (!connectionGuard.tryAcquire(roomId, canPublish)) {
+            return
         }
 
         val attemptId = attemptTracker.beginAttempt()
@@ -196,6 +218,7 @@ class LiveKitRoomController(
                 _status.value = LiveKitStatus.FALLBACK_LOCAL
                 _statusMessage.value = "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
             }
+            connectionGuard.release(roomId)
             return
         }
 
@@ -212,25 +235,35 @@ class LiveKitRoomController(
         }
 
         var tokenRes = backendBridge.postJson("/api/livekit/token", payload)
-        if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
+        if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+            connectionGuard.release(roomId)
+            return
+        }
         if (tokenRes.isFailure) {
             val firstErr = tokenRes.exceptionOrNull()?.localizedMessage.orEmpty()
             if (firstErr.contains("does not exist", ignoreCase = true) ||
                 firstErr.contains("HTTP 404", ignoreCase = true)
             ) {
                 delay(1_000L)
-                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
+                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+                    connectionGuard.release(roomId)
+                    return
+                }
                 tokenRes = backendBridge.postJson("/api/livekit/token", payload)
-                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) return
+                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+                    connectionGuard.release(roomId)
+                    return
+                }
             }
         }
         if (tokenRes.isFailure) {
             if (isSameRoomRoleSwitch) disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
                 val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
-                _status.value = LiveKitStatus.FALLBACK_LOCAL
+                _status.value = LiveKitStatus.ERROR
                 _statusMessage.value = err
             }
+            connectionGuard.release(roomId)
             return
         }
 
@@ -251,6 +284,7 @@ class LiveKitRoomController(
                 _status.value = LiveKitStatus.FALLBACK_LOCAL
                 _statusMessage.value = "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
             }
+            connectionGuard.release(roomId)
             return
         }
 
@@ -324,6 +358,7 @@ class LiveKitRoomController(
             )
             if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
                 runCatching { lkRoom.release() }
+                connectionGuard.release(roomId)
                 return
             }
             room = lkRoom
@@ -412,17 +447,21 @@ class LiveKitRoomController(
                 }
             }
 
-            lkRoom.connect(url = wsUrl, token = token)
+            withTimeout(LIVEKIT_CONNECT_TIMEOUT_MS) {
+                lkRoom.connect(url = wsUrl, token = token)
+            }
             if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom || currentRoomId != roomId) {
                 runCatching { lkRoom.disconnect() }
                 runCatching { lkRoom.release() }
                 if (room === lkRoom) {
                     room = null
                 }
+                connectionGuard.release(roomId)
                 return
             }
             _status.value = LiveKitStatus.CONNECTED
             _statusMessage.value = null
+            connectionGuard.release(roomId)
             // Priority 1 & 2: prioritize active speaker audio and already-active cameras concurrently
             prioritizeRemoteSubscriptions(lkRoom)
             refreshVideoTracks()
@@ -458,7 +497,22 @@ class LiveKitRoomController(
                     runCatching { roomToClose.release() }
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            Log.w("HirayaLiveKit", "LiveKit connection timed out for room=$roomId", e)
+            swapFallbackTracks = emptyMap()
+            previousRoomToRetire?.let { stale ->
+                runCatching { stale.disconnect() }
+                runCatching { stale.release() }
+            }
+            retiringRoom = null
+            disconnect()
+            if (attemptTracker.isCurrent(attemptId)) {
+                _status.value = LiveKitStatus.ERROR
+                _statusMessage.value = "Live connection timed out. Check your connection and tap Retry."
+            }
+            connectionGuard.release(roomId)
         } catch (e: CancellationException) {
+            connectionGuard.release(roomId)
             throw e
         } catch (e: Exception) {
             Log.e("HirayaLiveKit", "LiveKit connection failed", e)
@@ -469,9 +523,16 @@ class LiveKitRoomController(
             }
             retiringRoom = null
             disconnect()
-            _status.value = LiveKitStatus.FALLBACK_LOCAL
-            _statusMessage.value = e.localizedMessage ?: "LiveKit connection failed; using local preview."
+            if (attemptTracker.isCurrent(attemptId)) {
+                _status.value = LiveKitStatus.ERROR
+                _statusMessage.value = e.localizedMessage ?: "Live stream connection failed. Tap Retry to reconnect."
+            }
+            connectionGuard.release(roomId)
         }
+    }
+
+    companion object {
+        const val LIVEKIT_CONNECT_TIMEOUT_MS = 15_000L
     }
 
     private fun startSpeakerMonitor(lkRoom: Room) {

@@ -40,12 +40,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.LocalNetworkAppState
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.rememberDebouncedBlurredLoading
-import com.example.core.rememberNetworkSignalInfo
 import com.example.data.model.DiscoveryRecommendationItem
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
+import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.LiveStreamCard
@@ -65,7 +66,8 @@ fun PartyRoomsScreen(
     onStartPartyRoom: (LiveRoomType) -> Unit,
     discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
     isLoadingRooms: Boolean = false,
-    isLocalGuestSession: Boolean = false
+    isLocalGuestSession: Boolean = false,
+    onRefreshNetwork: () -> Unit = {}
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Multi-Guest, 2=Voice
 
@@ -96,9 +98,11 @@ fun PartyRoomsScreen(
     val showMultiGuest = filterTab == 0 || filterTab == 1
     val showVoice = filterTab == 0 || filterTab == 2
 
-    val signalInfo = rememberNetworkSignalInfo()
+    val networkState = LocalNetworkAppState.current
+    val signalInfo = networkState.signalInfo
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val showBlurredLoading = rememberDebouncedBlurredLoading(
-        isPendingNetworkWork = isLoadingRooms,
+        isPendingNetworkWork = isLoadingRooms && !hideOnlineContent,
         hasLocalContentReady = liveRooms.isNotEmpty(),
         signalInfo = signalInfo,
         isLocalOrOfflinePreview = isLocalGuestSession,
@@ -186,6 +190,15 @@ fun PartyRoomsScreen(
                 }
             }
 
+            if (hideOnlineContent) {
+                item(key = "party_offline_state") {
+                    ConnectionLostStateView(
+                        networkState = networkState,
+                        onRefresh = onRefreshNetwork,
+                        modifier = Modifier.heightIn(min = 380.dp)
+                    )
+                }
+            } else {
             // Multi-Guest Grid or Empty State
             if (showMultiGuest) {
                 if (multiGuestRooms.isNotEmpty()) {
@@ -342,6 +355,7 @@ fun PartyRoomsScreen(
                         }
                     }
                 }
+            }
             }
         }
 

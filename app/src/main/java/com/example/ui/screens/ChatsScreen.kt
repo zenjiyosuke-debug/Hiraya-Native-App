@@ -73,12 +73,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.core.LocalIsGuestPreviewSession
+import com.example.core.LocalNetworkAppState
 import com.example.core.TimeUtils
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
 import com.example.data.model.GroupMessage
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
+import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
@@ -118,17 +121,23 @@ fun ChatsScreen(
     onDeleteGroupMessage: (String) -> Unit,
     onSelectConversation: (Conversation?) -> Unit,
     onOpenConversationWithMember: (MemberDirectoryProfile) -> Unit,
-    onSendDirectMessage: (peer: MemberDirectoryProfile, text: String, imageUri: Uri?, onSent: () -> Unit) -> Unit
+    onSendDirectMessage: (peer: MemberDirectoryProfile, text: String, imageUri: Uri?, onSent: () -> Unit) -> Unit,
+    isLocalGuestSession: Boolean = LocalIsGuestPreviewSession.current,
+    onRefreshNetwork: () -> Unit = {}
 ) {
+    val networkState = LocalNetworkAppState.current
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     // Default to unified CHATS / Direct Messages hub (mode = 1) matching web walkthrough
     var mode by remember { mutableIntStateOf(1) }
     LaunchedEffect(selectedConversationId) {
         if (!selectedConversationId.isNullOrBlank()) mode = 1
     }
 
-    val onlineCount = remember(members) { members.count { it.isOnline }.coerceAtLeast(1) }
-    val unreadDmCount = remember(conversations, account.uid) {
-        conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
+    val onlineCount = remember(members, hideOnlineContent) {
+        if (hideOnlineContent) 0 else members.count { it.isOnline }.coerceAtLeast(1)
+    }
+    val unreadDmCount = remember(conversations, account.uid, hideOnlineContent) {
+        if (hideOnlineContent) 0 else conversations.sumOf { it.unreadCounts[account.uid] ?: 0 }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -200,13 +209,17 @@ fun ChatsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Group,
                                     contentDescription = null,
-                                    tint = HirayaEmerald,
+                                    tint = if (hideOnlineContent) HirayaTextMuted else HirayaEmerald,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = "$onlineCount online now",
+                                    text = if (hideOnlineContent) {
+                                        if (networkState.isRestoredAwaitingRefresh) "Back online · Tap refresh" else "Offline"
+                                    } else {
+                                        "$onlineCount online now"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaEmerald,
+                                        color = if (hideOnlineContent) HirayaTextMuted else HirayaEmerald,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 10.sp
                                     )
@@ -297,7 +310,13 @@ fun ChatsScreen(
             }
         }
 
-        if (mode == 0) {
+        if (hideOnlineContent) {
+            ConnectionLostStateView(
+                networkState = networkState,
+                onRefresh = onRefreshNetwork,
+                modifier = Modifier.weight(1f)
+            )
+        } else if (mode == 0) {
             GroupChatPanel(
                 account = account,
                 messages = groupMessages,

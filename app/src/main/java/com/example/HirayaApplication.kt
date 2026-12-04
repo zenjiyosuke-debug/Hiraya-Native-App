@@ -32,10 +32,63 @@ class HirayaApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         val lowEnd = DevicePerformance.isLowEndDevice(this)
-        val imageHttpClient = AppContainer.getOrCreate(this)
+        val container = AppContainer.getOrCreate(this)
+        val imageDispatcher = okhttp3.Dispatcher().apply {
+            // Keep concurrency bounded so visible viewport avatars/covers load first on slow links
+            // while off-screen scrolled items cancel cleanly via Compose/Coil lifecycle.
+            maxRequests = if (lowEnd) 10 else 16
+            maxRequestsPerHost = if (lowEnd) 4 else 6
+        }
+        val imageHttpClient = container
             .newSharedHttpClientBuilder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
+            .dispatcher(imageDispatcher)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .addInterceptor { chain ->
+                val netState = container.networkMonitor.currentState
+                if (netState.isOffline) {
+                    throw java.io.IOException("Offline: remote image request blocked")
+                }
+                val connectSec = com.example.core.AdaptiveImageLoadingPolicy
+                    .connectTimeoutSeconds(netState).toInt()
+                val readSec = com.example.core.AdaptiveImageLoadingPolicy
+                    .readTimeoutSeconds(netState).toInt()
+                val adaptiveChain = chain
+                    .withConnectTimeout(connectSec, TimeUnit.SECONDS)
+                    .withReadTimeout(readSec, TimeUnit.SECONDS)
+
+                var attempt = 0
+                var lastError: java.io.IOException? = null
+                val maxAttempts = 1 + com.example.core.AdaptiveImageLoadingPolicy.MAX_RETRY_ATTEMPTS
+                while (attempt < maxAttempts) {
+                    try {
+                        val response = adaptiveChain.proceed(adaptiveChain.request())
+                        if (response.isSuccessful || response.code in 400..499 || attempt == maxAttempts - 1) {
+                            return@addInterceptor response
+                        }
+                        response.close()
+                    } catch (io: java.io.IOException) {
+                        lastError = io
+                        if (attempt >= maxAttempts - 1 || container.networkMonitor.currentState.isOffline) {
+                            throw io
+                        }
+                    }
+                    attempt++
+                    val backoffMs = if (container.networkMonitor.currentState.isWeakOrSlow) {
+                        com.example.core.AdaptiveImageLoadingPolicy.WEAK_RETRY_BACKOFF_MS
+                    } else {
+                        200L
+                    }
+                    try {
+                        Thread.sleep(backoffMs)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw lastError ?: java.io.IOException("Image request interrupted")
+                    }
+                }
+                throw lastError ?: java.io.IOException("Image request failed")
+            }
             .build()
 
         return ImageLoader.Builder(this)

@@ -53,6 +53,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,9 +84,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.core.AdaptiveImageLoadingPolicy
 import com.example.core.DevicePerformance
 import com.example.core.ImageUtils
+import com.example.core.LocalIsGuestPreviewSession
+import com.example.core.LocalNetworkAppState
+import kotlinx.coroutines.delay
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.CommunityRole
@@ -171,21 +177,31 @@ fun HirayaImage(
     contentScale: ContentScale = ContentScale.Crop,
     fallbackDrawableRes: Int? = null,
     maxDecodePx: Int = 720,
-    crossfade: Boolean = true
+    crossfade: Boolean = true,
+    showSkeletonWhileLoading: Boolean = true,
+    skeletonShape: Shape = RoundedCornerShape(0.dp),
+    skeletonTestTag: String? = null,
+    onRemoteTerminalFailure: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val netState = LocalNetworkAppState.current
+    val isGuestPreview = LocalIsGuestPreviewSession.current
+    val hideRemote = AdaptiveImageLoadingPolicy.shouldHideRemoteImage(netState, isGuestPreview)
     val isLowEnd = remember(context) { DevicePerformance.isLowEndDevice(context) }
-    val effectiveCrossfade = crossfade && !isLowEnd
+    val effectiveCrossfade = crossfade && !isLowEnd && !netState.isWeakOrSlow
     val localRes = remember(urlOrKey) { HirayaDrawables.resolveLocalDrawable(urlOrKey) }
     val isDataUrl = remember(urlOrKey) { urlOrKey.startsWith("data:image/") }
     val isRemoteUrl = remember(urlOrKey) {
         urlOrKey.startsWith("http://") || urlOrKey.startsWith("https://")
     }
     val decodedBytes by produceState<ByteArray?>(
-        initialValue = remember(urlOrKey) { ImageUtils.getCachedDataUrlBytes(urlOrKey) },
-        key1 = urlOrKey
+        initialValue = remember(urlOrKey, hideRemote) {
+            if (hideRemote && isDataUrl) null else ImageUtils.getCachedDataUrlBytes(urlOrKey)
+        },
+        key1 = urlOrKey,
+        key2 = hideRemote
     ) {
-        value = if (localRes == null && isDataUrl) {
+        value = if (!hideRemote && localRes == null && isDataUrl) {
             ImageUtils.decodeDataUrlToBytesAsync(urlOrKey)
         } else {
             null
@@ -210,6 +226,14 @@ fun HirayaImage(
                 contentScale = contentScale
             )
         }
+        hideRemote && (isRemoteUrl || isDataUrl) -> {
+            // Complete disconnection: never show stale cached remote avatars/covers/photos.
+            Box(
+                modifier = modifier
+                    .background(PlaceholderSurfaceBrush)
+                    .testTag("offline_hidden_image")
+            )
+        }
         decodedBytes != null -> {
             val dataKey = remember(urlOrKey, maxDecodePx) {
                 "data_${ImageUtils.dataUrlCacheKey(urlOrKey)}_$maxDecodePx"
@@ -231,21 +255,71 @@ fun HirayaImage(
             )
         }
         isRemoteUrl -> {
-            val request = remember(context, urlOrKey, maxDecodePx, effectiveCrossfade) {
+            val effectiveDecodePx = remember(maxDecodePx, netState.isWeakOrSlow) {
+                AdaptiveImageLoadingPolicy.effectiveDecodePx(maxDecodePx, netState)
+            }
+            val reloadGen = netState.reloadGeneration
+            var loadPhase by remember(urlOrKey, reloadGen) { mutableIntStateOf(0) } // 0=loading, 1=success, 2=failed/timedout
+            LaunchedEffect(urlOrKey, reloadGen, loadPhase, netState.isWeakOrSlow) {
+                if (loadPhase == 0) {
+                    delay(AdaptiveImageLoadingPolicy.skeletonTimeoutMs(netState))
+                    if (loadPhase == 0) {
+                        loadPhase = 2
+                        onRemoteTerminalFailure?.invoke()
+                    }
+                }
+            }
+            val request = remember(context, urlOrKey, effectiveDecodePx, effectiveCrossfade, reloadGen) {
                 ImageRequest.Builder(context)
                     .data(urlOrKey)
-                    .memoryCacheKey("url_${urlOrKey}_$maxDecodePx")
-                    .size(maxDecodePx)
+                    .memoryCacheKey("url_${urlOrKey}_$effectiveDecodePx")
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .size(effectiveDecodePx)
                     .allowHardware(true)
                     .crossfade(effectiveCrossfade)
                     .build()
             }
-            AsyncImage(
-                model = request,
-                contentDescription = contentDescription,
-                modifier = modifier,
-                contentScale = contentScale
-            )
+            Box(modifier = modifier) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = contentDescription,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = contentScale,
+                    onLoading = { if (loadPhase != 1) loadPhase = 0 },
+                    onSuccess = { loadPhase = 1 },
+                    onError = {
+                        loadPhase = 2
+                        onRemoteTerminalFailure?.invoke()
+                    }
+                )
+                if (loadPhase == 0 && showSkeletonWhileLoading) {
+                    HirayaSkeletonShimmer(
+                        shape = skeletonShape,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (skeletonTestTag != null) Modifier.testTag(skeletonTestTag) else Modifier)
+                    )
+                } else if (loadPhase == 2 && fallbackDrawableRes != null) {
+                    val fallbackReq = remember(context, fallbackDrawableRes, effectiveDecodePx) {
+                        ImageRequest.Builder(context)
+                            .data(fallbackDrawableRes)
+                            .memoryCacheKey("res_${fallbackDrawableRes}_$effectiveDecodePx")
+                            .size(effectiveDecodePx)
+                            .allowHardware(true)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = fallbackReq,
+                        contentDescription = contentDescription,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = contentScale
+                    )
+                } else if (loadPhase == 2) {
+                    Box(modifier = Modifier.fillMaxSize().background(PlaceholderSurfaceBrush))
+                }
+            }
         }
         fallbackDrawableRes != null -> {
             val request = remember(context, fallbackDrawableRes, maxDecodePx) {
@@ -283,6 +357,12 @@ fun HirayaAvatar(
     showRing: Boolean = true,
     shape: Shape = CircleShape
 ) {
+    val netState = LocalNetworkAppState.current
+    val isGuestPreview = LocalIsGuestPreviewSession.current
+    val hideRemoteAvatar = AdaptiveImageLoadingPolicy.shouldHideRemoteImage(netState, isGuestPreview)
+    val showOnlineDot = isOnline && !AdaptiveImageLoadingPolicy.shouldHideOnlineIndicator(netState, isGuestPreview)
+    var remoteFailed by remember(imageUrl, netState.reloadGeneration) { mutableStateOf(false) }
+
     val roleEnum = CommunityRole.fromString(role)
     val ringBrush = when (roleEnum) {
         CommunityRole.OWNER, CommunityRole.HEAD_FOUNDER -> RingBrushRoyal
@@ -305,17 +385,19 @@ fun HirayaAvatar(
                 .background(HirayaSurfaceElevated),
             contentAlignment = Alignment.Center
         ) {
-            val hasMedia = imageUrl.isNotBlank() && (
-                HirayaDrawables.resolveLocalDrawable(imageUrl) != null ||
-                    imageUrl.startsWith("data:image/") ||
-                    imageUrl.startsWith("http")
-                )
-            if (hasMedia) {
+            val isLocalDrawable = imageUrl.isNotBlank() && HirayaDrawables.resolveLocalDrawable(imageUrl) != null
+            val isRemoteOrData = imageUrl.startsWith("http") || imageUrl.startsWith("data:image/")
+            val showMedia = isLocalDrawable || (isRemoteOrData && !hideRemoteAvatar && !remoteFailed)
+            if (showMedia) {
                 HirayaImage(
                     urlOrKey = imageUrl,
                     contentDescription = "$displayName avatar",
                     maxDecodePx = 192,
                     crossfade = false,
+                    showSkeletonWhileLoading = true,
+                    skeletonShape = shape,
+                    skeletonTestTag = "avatar_skeleton",
+                    onRemoteTerminalFailure = { remoteFailed = true },
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -323,12 +405,13 @@ fun HirayaAvatar(
                     text = displayName.trim().take(1).uppercase().ifBlank { "H" },
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = CinzelFamily,
-                        color = HirayaGold
-                    )
+                        color = if (hideRemoteAvatar) HirayaTextSecondary else HirayaGold
+                    ),
+                    modifier = Modifier.testTag(if (hideRemoteAvatar) "avatar_offline_placeholder" else "avatar_monogram")
                 )
             }
         }
-        if (isOnline) {
+        if (showOnlineDot) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -336,6 +419,7 @@ fun HirayaAvatar(
                     .clip(CircleShape)
                     .background(HirayaEmerald)
                     .border(1.5.dp, HirayaObsidian, CircleShape)
+                    .testTag("avatar_online_dot")
             )
         }
     }

@@ -20,4 +20,21 @@
     <string name="startup_diagnostics_close_button">Close</string>
     <string name="startup_diagnostics_copied_hint">Diagnostic report copied to clipboard</string>
     <string name="startup_diagnostics_saved_hint">Diagnostic report saved to device</string>
+    <string name="network_connection_lost_title">Connection Lost</string>
+    <string name="network_connection_lost_subtitle">No internet connection. Live streams, avatars, and online content are hidden until you reconnect.</string>
+    <string name="network_no_internet_access_title">No Internet Access</string>
+    <string name="network_no_internet_access_subtitle">Connected to a network, but the internet is currently unreachable.</string>
+    <string name="network_back_online_title">Back Online</string>
+    <string name="network_back_online_subtitle">Your internet connection has been restored. Tap Refresh to reload live content.</string>
+    <string name="network_back_online_short">Connection restored. Tap Refresh to reload.</string>
+    <string name="network_offline_profile_hint">Offline mode. Online data and profile photos are hidden.</string>
+    <string name="network_refresh_button">Refresh</string>
+    <string name="network_checking_connection">Checking connection...</string>
+    <string name="network_reloading">Reloading...</string>
+    <string name="live_connection_failed_title">Unable to Connect to Live</string>
+    <string name="live_connection_failed_default">The live stream connection timed out or dropped. Tap Retry to reconnect.</string>
+    <string name="live_retry_button">Retry</string>
+    <string name="live_retrying_button">Retrying...</string>
+    <string name="live_leave_button">Leave Room</string>
+    <string name="live_joining_label">Joining live room...</string>
 </resources>

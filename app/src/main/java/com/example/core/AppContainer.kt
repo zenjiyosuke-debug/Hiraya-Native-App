@@ -57,6 +57,13 @@ class AppContainer(context: Context) {
 
     fun newSharedHttpClientBuilder(): OkHttpClient.Builder = sharedHttpClient.newBuilder()
 
+    val networkMonitor: NetworkConnectivityMonitor by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        NetworkConnectivityMonitor.createAndroidMonitor(
+            appContext = appContext,
+            sharedHttpClient = sharedHttpClient
+        )
+    }
+
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
     // Always bind to the named Firestore database ID from firebase_applet_config.xml

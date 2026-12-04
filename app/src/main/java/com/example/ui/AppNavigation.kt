@@ -83,21 +83,24 @@ import androidx.navigation.toRoute
 import com.example.R
 import com.example.core.DevicePerformance
 import com.example.core.LiveRoomStageCoordinator
+import com.example.core.LocalIsGuestPreviewSession
+import com.example.core.LocalNetworkAppState
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
 import com.example.core.rememberDebouncedBlurredLoading
-import com.example.core.rememberNetworkSignalInfo
 import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.GlobalRankCategory
 import com.example.data.model.GlobalRankEntry
+import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
 import com.example.data.model.MemberDirectoryProfile
 import com.example.data.model.UserAccount
 import com.example.data.repository.AccountStreamState
 import androidx.compose.ui.graphics.Color
+import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.GiftPickerSheet
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaBottomNavBar
@@ -407,6 +410,8 @@ private fun AuthenticatedAppShell(
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
     val hasLoadedLiveRooms by viewModel.hasLoadedLiveRooms.collectAsStateWithLifecycle()
     val isLocalGuestSession = viewModel.isGuestPreviewSession
+    val networkState by viewModel.networkState.collectAsStateWithLifecycle()
+    val isOfflineContentHidden = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val members by viewModel.members.collectAsStateWithLifecycle()
     val follows by viewModel.follows.collectAsStateWithLifecycle()
 
@@ -503,11 +508,12 @@ private fun AuthenticatedAppShell(
         if (minimizedRoomId.isNullOrBlank()) null
         else liveRooms.firstOrNull { it.id == minimizedRoomId && it.isActive }
     }
-    LaunchedEffect(minimizedRoomId, liveRooms) {
+    LaunchedEffect(minimizedRoomId, liveRooms, isOfflineContentHidden) {
+        if (isOfflineContentHidden) return@LaunchedEffect
         val minId = minimizedRoomId
         if (!minId.isNullOrBlank() && liveRooms.none { it.id == minId && it.isActive }) {
             delay(500L)
-            if (liveRooms.none { it.id == minId && it.isActive }) {
+            if (!isOfflineContentHidden && liveRooms.none { it.id == minId && it.isActive }) {
                 val serverCheck = viewModel.refreshRoomFromServer(minId)
                 val serverRoom = serverCheck.getOrNull()
                 if (serverCheck.isSuccess && (serverRoom == null || !serverRoom.isActive)) {
@@ -521,7 +527,11 @@ private fun AuthenticatedAppShell(
     val pushDurationMs = remember(deviceTier) { HirayaNavigationTransitions.pushDurationMs(deviceTier) }
     val tabDurationMs = remember(deviceTier) { HirayaNavigationTransitions.tabDurationMs(deviceTier) }
 
-    CompositionLocalProvider(LocalImmersiveFullscreen provides isImmersiveLiveRoute) {
+    CompositionLocalProvider(
+        LocalImmersiveFullscreen provides isImmersiveLiveRoute,
+        LocalNetworkAppState provides networkState,
+        LocalIsGuestPreviewSession provides isLocalGuestSession
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -638,7 +648,8 @@ private fun AuthenticatedAppShell(
                                             nonFeaturedTopPadding = topChromeHeightDp,
                                             discoveryRecommendations = discoveryRecommendations,
                                             isLoadingRooms = !hasLoadedLiveRooms,
-                                            isLocalGuestSession = isLocalGuestSession
+                                            isLocalGuestSession = isLocalGuestSession,
+                                            onRefreshNetwork = { viewModel.refreshNetworkContent() }
                                         )
                                     }
 
@@ -665,7 +676,8 @@ private fun AuthenticatedAppShell(
                                                     }
                                                 },
                                                 isLoadingRooms = !hasLoadedLiveRooms,
-                                                isLocalGuestSession = isLocalGuestSession
+                                                isLocalGuestSession = isLocalGuestSession,
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
                                             )
                                         }
                                     }
@@ -699,7 +711,8 @@ private fun AuthenticatedAppShell(
                                             },
                                             onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) },
                                             isLoadingPosts = !hasLoadedMediaPosts,
-                                            isLocalGuestSession = isLocalGuestSession
+                                            isLocalGuestSession = isLocalGuestSession,
+                                            onRefreshNetwork = { viewModel.refreshNetworkContent() }
                                         )
                                     }
 
@@ -725,7 +738,9 @@ private fun AuthenticatedAppShell(
                                                 onDeleteGroupMessage = viewModel::softDeleteGroupMessage,
                                                 onSelectConversation = viewModel::selectConversation,
                                                 onOpenConversationWithMember = viewModel::openConversationWithMember,
-                                                onSendDirectMessage = viewModel::sendDirectMessage
+                                                onSendDirectMessage = viewModel::sendDirectMessage,
+                                                isLocalGuestSession = isLocalGuestSession,
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
                                             )
                                         }
                                     }
@@ -830,7 +845,9 @@ private fun AuthenticatedAppShell(
                                                 rewardHistory = roomTaskRewardHistory,
                                                 rankingBadges = userRankingBadges,
                                                 rankingStandings = myStandings,
-                                                onEquipInventoryItem = viewModel::equipInventoryItem
+                                                onEquipInventoryItem = viewModel::equipInventoryItem,
+                                                isLocalGuestSession = isLocalGuestSession,
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
                                             )
                                         }
                                     }
@@ -873,7 +890,7 @@ private fun AuthenticatedAppShell(
                                             bottom = 4.dp
                                         )
                                     )
-                                    if (minimizedRoom != null && !isFeedFullscreen) {
+                                    if (minimizedRoom != null && !isFeedFullscreen && !isOfflineContentHidden) {
                                         MinimizedRoomPipBar(
                                             room = minimizedRoom,
                                             onRestore = {
@@ -967,11 +984,16 @@ private fun AuthenticatedAppShell(
                 var retryNonce by remember(args.roomId) { mutableIntStateOf(0) }
                 val room = activeRoom?.takeIf { it.id == args.roomId }
                     ?: liveRooms.firstOrNull { it.id == args.roomId }
+                var lastKnownRoom by remember(args.roomId) { mutableStateOf<LiveRoom?>(null) }
+                if (room != null && room.id == args.roomId) {
+                    lastKnownRoom = room
+                }
+                val effectiveRoom = room ?: lastKnownRoom.takeIf { isOfflineContentHidden }
                 var hasObservedActiveRoom by remember(args.roomId, retryNonce) { mutableStateOf(false) }
                 var timedOutLoading by remember(args.roomId, retryNonce) { mutableStateOf(false) }
                 var confirmedEnded by remember(args.roomId, retryNonce) { mutableStateOf(false) }
 
-                LaunchedEffect(args.roomId, retryNonce) {
+                LaunchedEffect(args.roomId, retryNonce, networkState.reloadGeneration, isOfflineContentHidden) {
                     if (viewModel.activeRoomId.value != args.roomId) {
                         val entered = viewModel.enterRoom(args.roomId)
                         if (!entered) {
@@ -979,6 +1001,7 @@ private fun AuthenticatedAppShell(
                             return@LaunchedEffect
                         }
                     }
+                    if (isOfflineContentHidden) return@LaunchedEffect
                     val initialRes = viewModel.refreshRoomFromServer(args.roomId)
                     val initialRoom = initialRes.getOrNull()
                     if (initialRes.isSuccess && (initialRoom == null || !initialRoom.isActive)) {
@@ -996,7 +1019,11 @@ private fun AuthenticatedAppShell(
                     }
                 }
 
-                LaunchedEffect(args.roomId, room == null, hasObservedActiveRoom, retryNonce) {
+                LaunchedEffect(args.roomId, room == null, hasObservedActiveRoom, retryNonce, isOfflineContentHidden, networkState.reloadGeneration) {
+                    if (isOfflineContentHidden) {
+                        timedOutLoading = false
+                        return@LaunchedEffect
+                    }
                     if (room == null) {
                         if (hasObservedActiveRoom) {
                             delay(600L)
@@ -1032,20 +1059,22 @@ private fun AuthenticatedAppShell(
                         }
                     }
                 }
-                val roomEnded = confirmedEnded ||
-                    (room != null && !room.isActive) ||
-                    (timedOutLoading && room == null)
+                val roomEnded = !isOfflineContentHidden && (
+                    confirmedEnded ||
+                        (room != null && !room.isActive) ||
+                        (timedOutLoading && room == null)
+                    )
 
-                LaunchedEffect(args.roomId, confirmedEnded, room?.isActive) {
-                    if (confirmedEnded || (room != null && !room.isActive)) {
+                LaunchedEffect(args.roomId, confirmedEnded, room?.isActive, isOfflineContentHidden) {
+                    if (!isOfflineContentHidden && (confirmedEnded || (room != null && !room.isActive))) {
                         viewModel.handleObservedRoomEnded(args.roomId)
                     }
                 }
 
-                if (room == null && !roomEnded) {
-                    val roomLookupSignal = rememberNetworkSignalInfo()
+                if (effectiveRoom == null && !roomEnded) {
+                    val roomLookupSignal = networkState.signalInfo
                     val showLookupBlurredLoading = rememberDebouncedBlurredLoading(
-                        isPendingNetworkWork = true,
+                        isPendingNetworkWork = !isOfflineContentHidden,
                         hasLocalContentReady = false,
                         signalInfo = roomLookupSignal,
                         isLocalOrOfflinePreview = false,
@@ -1069,16 +1098,34 @@ private fun AuthenticatedAppShell(
                                 )
                             )
                     ) {
-                        NetworkBlurredLoadingOverlay(
-                            visible = showLookupBlurredLoading,
-                            label = NetworkLoadingPolicy.loadingStatusLabel(roomLookupSignal),
-                            scrimColors = listOf(
-                                Color(0xB37D5EC6),
-                                Color(0xC84E4E9B),
-                                Color(0xDC262D5A)
-                            ),
-                            testTag = "live_room_lookup_loading_overlay"
-                        )
+                        if (isOfflineContentHidden) {
+                            ConnectionLostStateView(
+                                networkState = networkState,
+                                onRefresh = { viewModel.refreshNetworkContent(args.roomId) },
+                                secondaryActionLabel = "Leave Room",
+                                onSecondaryAction = {
+                                    viewModel.leaveActiveOrMinimizedRoom()
+                                    navController.popBackStack()
+                                },
+                                containerTestTag = "live_offline_state_view",
+                                refreshButtonTestTag = "live_offline_refresh_button"
+                            )
+                        } else {
+                            NetworkBlurredLoadingOverlay(
+                                visible = showLookupBlurredLoading,
+                                label = if (roomLookupSignal.isUnstable) {
+                                    NetworkLoadingPolicy.loadingStatusLabel(roomLookupSignal)
+                                } else {
+                                    "Joining live room..."
+                                },
+                                scrimColors = listOf(
+                                    Color(0xB37D5EC6),
+                                    Color(0xC84E4E9B),
+                                    Color(0xDC262D5A)
+                                ),
+                                testTag = "live_room_lookup_loading_overlay"
+                            )
+                        }
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
@@ -1110,7 +1157,7 @@ private fun AuthenticatedAppShell(
                             }
                         }
                     }
-                } else if (roomEnded || room == null) {
+                } else if (roomEnded || effectiveRoom == null) {
                     val isConnectionTimeout = room == null && !confirmedEnded
                     BackHandler {
                         viewModel.leaveActiveOrMinimizedRoom()
@@ -1227,34 +1274,46 @@ private fun AuthenticatedAppShell(
                     val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
                     val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
                     val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
-                    val isFollowingHost = remember(follows, account.uid, room.hostUid) {
-                        follows.any { it.followerUid == account.uid && it.targetUid == room.hostUid }
+                    val isFollowingHost = remember(follows, account.uid, effectiveRoom.hostUid) {
+                        follows.any { it.followerUid == account.uid && it.targetUid == effectiveRoom.hostUid }
                     }
-                    val scopedRoomSeats = remember(args.roomId, activeRoomSeats) {
-                        LiveRoomStageCoordinator.resolveRoomScopedSeats(
-                            roomId = args.roomId,
-                            activeSeats = activeRoomSeats,
-                            cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
-                        )
+                    val scopedRoomSeats = remember(args.roomId, activeRoomSeats, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) {
+                            emptyList()
+                        } else {
+                            LiveRoomStageCoordinator.resolveRoomScopedSeats(
+                                roomId = args.roomId,
+                                activeSeats = activeRoomSeats,
+                                cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
+                            )
+                        }
                     }
-                    val scopedLiveKitTracks = remember(args.roomId, liveKitConnectedRoomId, rawLiveKitTracks) {
-                        LiveRoomStageCoordinator.resolveRoomScopedTracks(
-                            expectedRoomId = args.roomId,
-                            connectedRoomId = liveKitConnectedRoomId,
-                            rawTracks = rawLiveKitTracks
-                        )
+                    val scopedLiveKitTracks = remember(args.roomId, liveKitConnectedRoomId, rawLiveKitTracks, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) {
+                            emptyMap()
+                        } else {
+                            LiveRoomStageCoordinator.resolveRoomScopedTracks(
+                                expectedRoomId = args.roomId,
+                                connectedRoomId = liveKitConnectedRoomId,
+                                rawTracks = rawLiveKitTracks
+                            )
+                        }
                     }
-                    val scopedRoomViewers = remember(args.roomId, activeRoomViewers) {
-                        LiveRoomStageCoordinator.resolveRoomScopedViewers(args.roomId, activeRoomViewers)
+                    val scopedRoomViewers = remember(args.roomId, activeRoomViewers, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) emptyList()
+                        else LiveRoomStageCoordinator.resolveRoomScopedViewers(args.roomId, activeRoomViewers)
                     }
-                    val scopedRoomMessages = remember(args.roomId, activeRoomMessages) {
-                        LiveRoomStageCoordinator.resolveRoomScopedMessages(args.roomId, activeRoomMessages)
+                    val scopedRoomMessages = remember(args.roomId, activeRoomMessages, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) emptyList()
+                        else LiveRoomStageCoordinator.resolveRoomScopedMessages(args.roomId, activeRoomMessages)
                     }
-                    val scopedSeatRequests = remember(args.roomId, activeRoomSeatRequests) {
-                        LiveRoomStageCoordinator.resolveRoomScopedSeatRequests(args.roomId, activeRoomSeatRequests)
+                    val scopedSeatRequests = remember(args.roomId, activeRoomSeatRequests, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) emptyList()
+                        else LiveRoomStageCoordinator.resolveRoomScopedSeatRequests(args.roomId, activeRoomSeatRequests)
                     }
-                    val scopedSeatReactions = remember(args.roomId, activeRoomSeatReactions) {
-                        LiveRoomStageCoordinator.resolveRoomScopedSeatReactions(args.roomId, activeRoomSeatReactions)
+                    val scopedSeatReactions = remember(args.roomId, activeRoomSeatReactions, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) emptyList()
+                        else LiveRoomStageCoordinator.resolveRoomScopedSeatReactions(args.roomId, activeRoomSeatReactions)
                     }
                     val isWarmReentry = remember(args.roomId) {
                         val alreadyVisited = viewModel.hasVisitedRoom(args.roomId)
@@ -1265,7 +1324,7 @@ private fun AuthenticatedAppShell(
                         viewModel.liveKitController::initRenderer
                     }
                     LiveStageScreen(
-                        room = room,
+                        room = effectiveRoom,
                         account = account,
                         isWarmReentry = isWarmReentry,
                         isFreshBroadcast = args.isFreshBroadcast,
@@ -1280,8 +1339,8 @@ private fun AuthenticatedAppShell(
                         pkBattles = pkBattles,
                         walletBalance = wallet.diamondBalance,
                         isFollowingHost = isFollowingHost,
-                        onToggleFollowHost = { viewModel.toggleFollow(room.hostUid) },
-                        initialHostMedia = hostInitialMediaByRoom[room.id],
+                        onToggleFollowHost = { viewModel.toggleFollow(effectiveRoom.hostUid) },
+                        initialHostMedia = hostInitialMediaByRoom[effectiveRoom.id],
                         liveKitStatus = liveKitStatus,
                         liveKitMessage = liveKitMessage,
                         liveKitTracks = scopedLiveKitTracks,
@@ -1294,6 +1353,8 @@ private fun AuthenticatedAppShell(
                         onInitLiveKitRenderer = onInitLiveKitRenderer,
                         onCameraFirstFrameRendered = viewModel::markLiveKitFirstFrameRendered,
                         onConnectLiveKit = viewModel::connectLiveKitForRoom,
+                        onRetryLiveKit = viewModel::retryLiveKitConnection,
+                        onRefreshNetwork = { viewModel.refreshNetworkContent(args.roomId) },
                         onSyncLiveKitControls = viewModel::syncLiveKitControls,
                         onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,
                         onSearchYouTube = viewModel::searchYouTubeVideos,
@@ -1320,7 +1381,7 @@ private fun AuthenticatedAppShell(
                         onRequestSeat = viewModel::requestSeat,
                         onSendChat = viewModel::sendRoomChat,
                         seatReactions = scopedSeatReactions,
-                        onSendSeatEmoji = { preset -> viewModel.sendSeatReaction(room, preset.id) },
+                        onSendSeatEmoji = { preset -> viewModel.sendSeatReaction(effectiveRoom, preset.id) },
                         onSendGift = viewModel::sendVirtualGift,
                         onCreatePkChallenge = viewModel::createPkChallenge,
                         onRespondPk = viewModel::respondToPkBattle,
@@ -1338,7 +1399,7 @@ private fun AuthenticatedAppShell(
                         onNavigateToRoom = { target ->
                             if (viewModel.enterRoom(target.id)) {
                                 navController.safeNavigate(LiveStageRoute(target.id), "liveStageSwipeRoom") {
-                                    popUpTo(LiveStageRoute(room.id)) { inclusive = true }
+                                    popUpTo(LiveStageRoute(effectiveRoom.id)) { inclusive = true }
                                     launchSingleTop = true
                                 }
                             }
@@ -1353,13 +1414,13 @@ private fun AuthenticatedAppShell(
                         milestoneCelebrationLevel = milestoneCelebration,
                         onDismissMilestoneCelebration = viewModel::clearMilestoneCelebration,
                         onClaimContributorMilestone = { cycle, ms ->
-                            viewModel.claimContributorMilestoneReward(room, cycle, ms)
+                            viewModel.claimContributorMilestoneReward(effectiveRoom, cycle, ms)
                         },
                         onClaimOwnerBonus = { cycle, ms ->
-                            viewModel.claimOwnerMilestoneBonus(room, cycle, ms)
+                            viewModel.claimOwnerMilestoneBonus(effectiveRoom, cycle, ms)
                         },
                         onClaimRegularTask = { cycle, task, occ ->
-                            viewModel.claimRegularTaskReward(room, cycle, task, occ)
+                            viewModel.claimRegularTaskReward(effectiveRoom, cycle, task, occ)
                         },
                         onLoadMoreContributors = viewModel::loadMoreRoomContributors,
                         onSendFreeHeatGift = viewModel::sendFreeHeatGift,

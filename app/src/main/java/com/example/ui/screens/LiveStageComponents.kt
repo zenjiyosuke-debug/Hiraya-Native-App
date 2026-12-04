@@ -167,7 +167,7 @@ import com.example.core.LiveRoomStageCoordinator
 import com.example.core.NetworkKind
 import com.example.core.NetworkSignalInfo
 import com.example.core.TimeUtils
-import com.example.core.rememberNetworkSignalInfo
+import com.example.core.LocalNetworkAppState
 import com.example.data.model.BeautyAdjustState
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
@@ -376,7 +376,7 @@ internal fun CompactLiveHostHeader(
     onMinimize: () -> Unit,
     onCloseOrExit: () -> Unit
 ) {
-    val signalInfo = rememberNetworkSignalInfo()
+    val signalInfo = LocalNetworkAppState.current.signalInfo
     val showViewerRow = renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)
     val showFullHeaderChrome = renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)
     val viewerMetaAlpha by animateFloatAsState(

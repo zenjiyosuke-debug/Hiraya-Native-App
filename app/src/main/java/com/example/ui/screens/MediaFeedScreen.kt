@@ -94,15 +94,16 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.core.LocalNetworkAppState
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.TimeUtils
 import com.example.core.rememberDebouncedBlurredLoading
-import com.example.core.rememberNetworkSignalInfo
 import com.example.data.model.Announcement
 import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
 import com.example.data.model.MediaReactionKey
 import com.example.data.model.UserAccount
+import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
@@ -146,7 +147,8 @@ fun MediaFeedScreen(
     onReportPost: (MediaPost) -> Unit,
     onLeaveMedia: () -> Unit = {},
     isLoadingPosts: Boolean = false,
-    isLocalGuestSession: Boolean = false
+    isLocalGuestSession: Boolean = false,
+    onRefreshNetwork: () -> Unit = {}
 ) {
     BackHandler(onBack = onLeaveMedia)
 
@@ -182,9 +184,11 @@ fun MediaFeedScreen(
         }
     }
 
-    val signalInfo = rememberNetworkSignalInfo()
+    val networkState = LocalNetworkAppState.current
+    val signalInfo = networkState.signalInfo
+    val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val showFeedBlurredLoading = rememberDebouncedBlurredLoading(
-        isPendingNetworkWork = isLoadingPosts,
+        isPendingNetworkWork = isLoadingPosts && !hideOnlineContent,
         hasLocalContentReady = posts.isNotEmpty(),
         signalInfo = signalInfo,
         isLocalOrOfflinePreview = isLocalGuestSession,
@@ -197,14 +201,21 @@ fun MediaFeedScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (sectionIndex == 1) Color.Black else MediaVoid)
+            .background(if (sectionIndex == 1 && !hideOnlineContent) Color.Black else MediaVoid)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .hirayaLoadingBlur(showFeedBlurredLoading)
         ) {
-        if (sectionIndex == 0) {
+        if (hideOnlineContent) {
+            HirayaAppBackdrop()
+            ConnectionLostStateView(
+                networkState = networkState,
+                onRefresh = onRefreshNetwork,
+                modifier = Modifier.padding(top = 64.dp)
+            )
+        } else if (sectionIndex == 0) {
             HirayaAppBackdrop()
             // Post Feed
             LazyColumn(
@@ -1126,7 +1137,7 @@ private fun VideoReelPage(
     isLocalGuestSession: Boolean = false
 ) {
     val context = LocalContext.current
-    val signalInfo = rememberNetworkSignalInfo()
+    val signalInfo = LocalNetworkAppState.current.signalInfo
     val player = remember(post.id, post.videoUrl) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(post.videoUrl))

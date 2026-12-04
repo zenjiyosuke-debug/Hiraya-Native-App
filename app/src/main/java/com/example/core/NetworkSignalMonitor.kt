@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
 enum class NetworkKind {
@@ -173,44 +174,9 @@ fun readNetworkSignalInfo(context: Context): NetworkSignalInfo {
 @Composable
 fun rememberNetworkSignalInfo(): NetworkSignalInfo {
     val context = LocalContext.current
-    val appContext = remember(context) { context.applicationContext }
-    var info by remember(appContext) { mutableStateOf(readNetworkSignalInfo(appContext)) }
-
-    DisposableEffect(appContext) {
-        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) {
-                info = readNetworkSignalInfo(appContext)
-            }
-
-            override fun onLost(network: Network) {
-                info = readNetworkSignalInfo(appContext)
-            }
-
-            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                info = readNetworkSignalInfo(appContext)
-            }
-        }
-        runCatching { cm?.registerDefaultNetworkCallback(callback) }
-        onDispose {
-            runCatching { cm?.unregisterNetworkCallback(callback) }
-        }
-    }
-
-    // API 29+ reports link bandwidth & signalStrength via NetworkCallback.onCapabilitiesChanged;
-    // only legacy pre-Q devices lack signal callbacks for Wi-Fi RSSI changes.
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        LaunchedEffect(appContext, info.kind) {
-            if (info.kind == NetworkKind.WIFI) {
-                while (true) {
-                    delay(10_000L)
-                    info = readNetworkSignalInfo(appContext)
-                }
-            }
-        }
-    }
-
-    return info
+    val monitor = remember(context) { AppContainer.getOrCreate(context.applicationContext).networkMonitor }
+    val state by monitor.state.collectAsStateWithLifecycle()
+    return state.signalInfo
 }
 
 /**
