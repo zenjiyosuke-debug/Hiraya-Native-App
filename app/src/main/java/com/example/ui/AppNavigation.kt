@@ -31,8 +31,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,9 +83,12 @@ import androidx.navigation.toRoute
 import com.example.R
 import com.example.core.DevicePerformance
 import com.example.core.LiveRoomStageCoordinator
+import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
+import com.example.core.rememberDebouncedBlurredLoading
+import com.example.core.rememberNetworkSignalInfo
 import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.GlobalRankCategory
@@ -104,6 +110,7 @@ import com.example.ui.components.ImmersiveFullscreenController
 import com.example.ui.components.LocalImmersiveFullscreen
 import com.example.ui.components.MemberProfileBottomSheet
 import com.example.ui.components.MinimizedRoomPipBar
+import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.ui.components.NotificationCenterSheet
 import com.example.ui.components.ReportDialog
 import com.example.ui.components.SearchOverlayDialog
@@ -141,7 +148,10 @@ object HomeRoute
 data class LiveSetupRoute(val roomType: String = "standard_live")
 
 @Serializable
-data class LiveStageRoute(val roomId: String)
+data class LiveStageRoute(
+    val roomId: String,
+    val isFreshBroadcast: Boolean = false
+)
 
 @Serializable
 object WalletRoute
@@ -395,6 +405,8 @@ private fun AuthenticatedAppShell(
     }
     ImmersiveFullscreenController(enabled = isImmersiveLiveRoute)
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
+    val hasLoadedLiveRooms by viewModel.hasLoadedLiveRooms.collectAsStateWithLifecycle()
+    val isLocalGuestSession = viewModel.isGuestPreviewSession
     val members by viewModel.members.collectAsStateWithLifecycle()
     val follows by viewModel.follows.collectAsStateWithLifecycle()
 
@@ -624,7 +636,9 @@ private fun AuthenticatedAppShell(
                                             onOpenEvents = { navController.safeNavigate(EventsRoute, "discoveryEvents") },
                                             showInlineTabs = useRail,
                                             nonFeaturedTopPadding = topChromeHeightDp,
-                                            discoveryRecommendations = discoveryRecommendations
+                                            discoveryRecommendations = discoveryRecommendations,
+                                            isLoadingRooms = !hasLoadedLiveRooms,
+                                            isLocalGuestSession = isLocalGuestSession
                                         )
                                     }
 
@@ -649,13 +663,16 @@ private fun AuthenticatedAppShell(
                                                     navController.safeNavigate(LiveSetupRoute(t.value), "partyStartRoom") {
                                                         launchSingleTop = true
                                                     }
-                                                }
+                                                },
+                                                isLoadingRooms = !hasLoadedLiveRooms,
+                                                isLocalGuestSession = isLocalGuestSession
                                             )
                                         }
                                     }
 
                                     HirayaMainTab.FEED -> {
                                         val mediaPosts by viewModel.mediaPosts.collectAsStateWithLifecycle()
+                                        val hasLoadedMediaPosts by viewModel.hasLoadedMediaPosts.collectAsStateWithLifecycle()
                                         val announcements by viewModel.announcements.collectAsStateWithLifecycle()
                                         val selectedPostForComments by viewModel.selectedPostForComments.collectAsStateWithLifecycle()
                                         val postComments by viewModel.postComments.collectAsStateWithLifecycle()
@@ -680,7 +697,9 @@ private fun AuthenticatedAppShell(
                                                     "post" to post.id
                                                 )
                                             },
-                                            onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) }
+                                            onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) },
+                                            isLoadingPosts = !hasLoadedMediaPosts,
+                                            isLocalGuestSession = isLocalGuestSession
                                         )
                                     }
 
@@ -873,7 +892,16 @@ private fun AuthenticatedAppShell(
                 }
             }
 
-            composable<LiveSetupRoute> { entry ->
+            composable<LiveSetupRoute>(
+                exitTransition = {
+                    val toLiveStage = targetState.destination.hasRoute<LiveStageRoute>()
+                    if (toLiveStage) {
+                        HirayaNavigationTransitions.setupToLiveStageExit()
+                    } else {
+                        HirayaNavigationTransitions.pushExit(pushDurationMs)
+                    }
+                }
+            ) { entry ->
                 val args = entry.toRoute<LiveSetupRoute>()
                 val initialType = LiveRoomType.fromString(args.roomType)
                 val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
@@ -895,7 +923,10 @@ private fun AuthenticatedAppShell(
                             setupConfig = setup,
                             initialMedia = initialMedia
                         ) { roomId ->
-                            navController.safeNavigate(LiveStageRoute(roomId), "goLiveCreated") {
+                            navController.safeNavigate(
+                                LiveStageRoute(roomId = roomId, isFreshBroadcast = true),
+                                "goLiveCreated"
+                            ) {
                                 popUpTo<LiveSetupRoute> { inclusive = true }
                                 launchSingleTop = true
                             }
@@ -908,7 +939,12 @@ private fun AuthenticatedAppShell(
                 enterTransition = {
                     val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
                         targetState.destination.hasRoute<LiveStageRoute>()
-                    HirayaNavigationTransitions.liveStageEnter(isRoomToRoom, pushDurationMs)
+                    val isFromSetup = initialState.destination.hasRoute<LiveSetupRoute>()
+                    HirayaNavigationTransitions.liveStageEnter(
+                        isLiveStageToLiveStage = isRoomToRoom,
+                        durationMs = pushDurationMs,
+                        isFromSetup = isFromSetup
+                    )
                 },
                 exitTransition = {
                     val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
@@ -1007,24 +1043,71 @@ private fun AuthenticatedAppShell(
                 }
 
                 if (room == null && !roomEnded) {
+                    val roomLookupSignal = rememberNetworkSignalInfo()
+                    val showLookupBlurredLoading = rememberDebouncedBlurredLoading(
+                        isPendingNetworkWork = true,
+                        hasLocalContentReady = false,
+                        signalInfo = roomLookupSignal,
+                        isLocalOrOfflinePreview = false,
+                        key = "room_lookup_${args.roomId}_$retryNonce"
+                    )
                     BackHandler {
                         viewModel.leaveActiveOrMinimizedRoom()
                         navController.popBackStack()
                     }
                     Box(
-                        modifier = Modifier.fillMaxSize().background(HirayaVoid),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(color = HirayaPink)
-                            Text(
-                                text = "Connecting to live room...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = HirayaTextSecondary
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF7D5EC6),
+                                        Color(0xFF5A5CB2),
+                                        Color(0xFF3E4B8E),
+                                        Color(0xFF28305E)
+                                    )
+                                )
                             )
+                    ) {
+                        NetworkBlurredLoadingOverlay(
+                            visible = showLookupBlurredLoading,
+                            label = NetworkLoadingPolicy.loadingStatusLabel(roomLookupSignal),
+                            scrimColors = listOf(
+                                Color(0xB37D5EC6),
+                                Color(0xC84E4E9B),
+                                Color(0xDC262D5A)
+                            ),
+                            testTag = "live_room_lookup_loading_overlay"
+                        )
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(top = 8.dp, end = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = Color.Black.copy(alpha = 0.34f),
+                                shape = CircleShape,
+                                border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.18f)),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clickable {
+                                        viewModel.leaveActiveOrMinimizedRoom()
+                                        navController.popBackStack()
+                                    }
+                                    .testTag("live_loading_close_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Close live room",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 } else if (roomEnded || room == null) {
@@ -1173,12 +1256,21 @@ private fun AuthenticatedAppShell(
                     val scopedSeatReactions = remember(args.roomId, activeRoomSeatReactions) {
                         LiveRoomStageCoordinator.resolveRoomScopedSeatReactions(args.roomId, activeRoomSeatReactions)
                     }
+                    val isWarmReentry = remember(args.roomId) {
+                        val alreadyVisited = viewModel.hasVisitedRoom(args.roomId)
+                        viewModel.markRoomVisited(args.roomId)
+                        alreadyVisited || (!args.isFreshBroadcast && viewModel.liveKitController.activeRoomId.value == args.roomId)
+                    }
                     val onInitLiveKitRenderer = remember(viewModel) {
                         viewModel.liveKitController::initRenderer
                     }
                     LiveStageScreen(
                         room = room,
                         account = account,
+                        isWarmReentry = isWarmReentry,
+                        isFreshBroadcast = args.isFreshBroadcast,
+                        isConnectedToCurrentRoom = liveKitConnectedRoomId == args.roomId,
+                        isLocalGuestSession = isLocalGuestSession,
                         seats = scopedRoomSeats,
                         viewers = scopedRoomViewers,
                         messages = scopedRoomMessages,
@@ -1338,7 +1430,7 @@ private fun AuthenticatedAppShell(
                     onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
                     onEnterRoom = { room ->
                         if (viewModel.enterRoom(room.id)) {
-                            navController.navigate(LiveStageRoute(room.id)) {
+                            navController.safeNavigate(LiveStageRoute(room.id), "eventsEnterRoom") {
                                 launchSingleTop = true
                             }
                         }

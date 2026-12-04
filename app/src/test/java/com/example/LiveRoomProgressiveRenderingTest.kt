@@ -2,9 +2,13 @@ package com.example
 
 import com.example.core.DeviceTier
 import com.example.core.LiveKitAttemptTracker
+import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.MediaSubscriptionKind
+import com.example.core.NetworkKind
+import com.example.core.NetworkLoadingPolicy
+import com.example.core.NetworkSignalInfo
 import com.example.core.ParticipantMediaCandidate
 import com.example.core.TrackSubscriptionDeduplicator
 import com.example.data.model.LiveRoom
@@ -86,6 +90,182 @@ class LiveRoomProgressiveRenderingTest {
             "YouTube WebView prewarm must be deferred well past initial stage render",
             highVideo.youtubePrewarmDelayMs >= 1_000L && lowVideo.youtubePrewarmDelayMs > highVideo.youtubePrewarmDelayMs
         )
+    }
+
+    @Test
+    fun renderBudgetFor_warmReentryIsFasterAndSkipsColdLoadingCover() {
+        DeviceTier.entries.forEach { tier ->
+            val cold = LiveRoomStageCoordinator.renderBudgetFor(tier, isVoiceOnly = false, isWarmReentry = false)
+            val warm = LiveRoomStageCoordinator.renderBudgetFor(tier, isVoiceOnly = false, isWarmReentry = true)
+            assertEquals("Warm re-entry must skip cold Loading cover", 0L, warm.coldLoadingCoverMaxMs)
+            assertTrue("Cold entry should specify brief Loading cover timeout", cold.coldLoadingCoverMaxMs in 150L..400L)
+            assertTrue("Warm re-entry seat grid should appear sooner than cold entry", warm.seatGridDelayMs < cold.seatGridDelayMs)
+            assertTrue("Warm re-entry secondary UI should appear sooner than cold entry", warm.secondaryUiMaxDelayMs < cold.secondaryUiMaxDelayMs)
+        }
+    }
+
+    @Test
+    fun renderBudgetFor_fastStableNetworkEliminatesArtificialUiStagger() {
+        DeviceTier.entries.forEach { tier ->
+            val fast = LiveRoomStageCoordinator.renderBudgetFor(
+                tier = tier,
+                isVoiceOnly = false,
+                isWarmReentry = false,
+                isFastNetwork = true
+            )
+            assertEquals(0L, fast.seatGridDelayMs)
+            assertEquals(0L, fast.secondaryUiMaxDelayMs)
+            assertEquals(0L, fast.coldLoadingCoverMaxMs)
+            assertEquals(0L, fast.wallpaperFadeDelayMs)
+            assertTrue("Background YouTube WebView prewarm remains deferred", fast.youtubePrewarmDelayMs >= 1_000L)
+        }
+    }
+
+    @Test
+    fun shouldShowNetworkLoadingCover_skipsLoadingOnFastStableConnectionAndShowsOnSlowUnstableOrOffline() {
+        val fastWifi = NetworkSignalInfo(kind = NetworkKind.WIFI, bars = 4, networkLabel = "Wi-Fi", statusLabel = "Excellent")
+        val weakCell = NetworkSignalInfo(kind = NetworkKind.CELLULAR, bars = 1, networkLabel = "Mobile Data", statusLabel = "Weak")
+        val offline = NetworkSignalInfo(kind = NetworkKind.OFFLINE, bars = 0, networkLabel = "Offline", statusLabel = "Offline")
+
+        // Fast & stable internet: NO loading flash during grace window while LiveKit connects quickly
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTING, isConnectedToCurrentRoom = false,
+                signalInfo = fastWifi, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = false, hostCameraOffSettled = false
+            )
+        )
+        // Fast Wi-Fi bars, but actually congested/stalled past grace window -> show blurred loading & hold until connected
+        assertTrue(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTING, isConnectedToCurrentRoom = false,
+                signalInfo = fastWifi, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = false
+            )
+        )
+        // Once connected to this room and video track arrives -> immediately dismisses
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTED, isConnectedToCurrentRoom = true,
+                signalInfo = weakCell, hasAnyVideoTrack = true, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = false
+            )
+        )
+        // Weak 1-bar connection shows blurred loading immediately (0ms grace) for both video AND voice rooms while connecting
+        assertTrue(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTING, isConnectedToCurrentRoom = false,
+                signalInfo = weakCell, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = false, hostCameraOffSettled = false
+            )
+        )
+        assertTrue(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = true, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTING, isConnectedToCurrentRoom = false,
+                signalInfo = weakCell, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = false, hostCameraOffSettled = false
+            )
+        )
+        // Voice room dismisses immediately once LiveKit audio room is CONNECTED (no video track needed)
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = true, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTED, isConnectedToCurrentRoom = true,
+                signalInfo = weakCell, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = false
+            )
+        )
+        // Offline real viewer sees blurred reconnect cover even if token fetch fell back to FALLBACK_LOCAL
+        assertTrue(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.FALLBACK_LOCAL, isConnectedToCurrentRoom = false,
+                signalInfo = offline, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = false, hostCameraOffSettled = false
+            )
+        )
+        // Swiping vertically to a new room while still bound to the old room keeps loading on weak signal
+        assertTrue(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTED, isConnectedToCurrentRoom = false,
+                signalInfo = weakCell, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = false, hostCameraOffSettled = false
+            )
+        )
+        // Host camera intentionally OFF: settles and dismisses once connected
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTED, isConnectedToCurrentRoom = true,
+                signalInfo = fastWifi, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = true
+            )
+        )
+        // Host & Debug Guest preview sessions NEVER trap on blurred loading cover
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = true, isVoiceOnly = false, isLocalGuestSession = false,
+                liveKitStatus = LiveKitStatus.CONNECTING, isConnectedToCurrentRoom = false,
+                signalInfo = offline, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = false
+            )
+        )
+        assertFalse(
+            LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+                isHost = false, isVoiceOnly = false, isLocalGuestSession = true,
+                liveKitStatus = LiveKitStatus.FALLBACK_LOCAL, isConnectedToCurrentRoom = false,
+                signalInfo = offline, hasAnyVideoTrack = false, hasFirstCameraFrame = false,
+                graceWindowElapsed = true, hostCameraOffSettled = false
+            )
+        )
+    }
+
+    @Test
+    fun networkLoadingPolicy_drivesDiscoverPartyAndVideoBlurredOverlaysStrictlyFromRealState() {
+        val fast = NetworkSignalInfo(kind = NetworkKind.WIFI, bars = 4)
+        val fair = NetworkSignalInfo(kind = NetworkKind.CELLULAR, bars = 2)
+        val weak = NetworkSignalInfo(kind = NetworkKind.CELLULAR, bars = 1)
+        val offline = NetworkSignalInfo(kind = NetworkKind.OFFLINE, bars = 0)
+
+        assertEquals(0L, NetworkLoadingPolicy.graceDelayMs(offline))
+        assertEquals(0L, NetworkLoadingPolicy.graceDelayMs(weak))
+        assertTrue(NetworkLoadingPolicy.graceDelayMs(fair) in 100L..200L)
+        assertTrue(NetworkLoadingPolicy.graceDelayMs(fast) > NetworkLoadingPolicy.graceDelayMs(fair))
+
+        // Cached / already rendered content never blurs
+        assertFalse(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = true, false, weak, true))
+        // Completed fetch never blurs
+        assertFalse(NetworkLoadingPolicy.shouldShowBlurredLoading(false, hasLocalContentReady = false, false, offline, true))
+        // Local Debug Guest preview never blurs
+        assertFalse(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = false, true, offline, true))
+        // Fast net within grace window: zero loading flash
+        assertFalse(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = false, false, fast, graceWindowElapsed = false))
+        // Fast net stalled past grace window: blurs until real data arrives
+        assertTrue(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = false, false, fast, graceWindowElapsed = true))
+        // Weak or offline while pending: blurs immediately
+        assertTrue(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = false, false, weak, graceWindowElapsed = false))
+        assertTrue(NetworkLoadingPolicy.shouldShowBlurredLoading(true, hasLocalContentReady = false, false, offline, graceWindowElapsed = false))
+    }
+
+    @Test
+    fun isWallpaperReadyForPhase_defersHeavyThemeWallpaperUntilGridOrCountdownStep2() {
+        // Viewer / normal entry: base gradient during SHELL & ACTIVE_CAMERAS, wallpaper fades in at COMPLETE_SEAT_GRID
+        assertFalse(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.SHELL_AND_MEDIA, false, 0))
+        assertFalse(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.ACTIVE_CAMERAS, false, 0))
+        assertTrue(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.COMPLETE_SEAT_GRID, false, 0))
+        assertTrue(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.SECONDARY_UI, false, 0))
+
+        // Fresh host Go LIVE: base gradient through countdown 3, wallpaper fades in at countdown 2
+        assertFalse(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.COMPLETE_SEAT_GRID, true, 3))
+        assertTrue(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.SECONDARY_UI, true, 2))
+        assertTrue(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.SECONDARY_UI, true, 1))
+        assertTrue(LiveRoomStageCoordinator.isWallpaperReadyForPhase(LiveRoomRenderPhase.SECONDARY_UI, true, 0))
     }
 
     @Test

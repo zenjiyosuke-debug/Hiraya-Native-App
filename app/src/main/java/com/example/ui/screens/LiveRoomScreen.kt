@@ -31,6 +31,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
@@ -45,6 +46,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -130,10 +134,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -161,8 +168,10 @@ import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
 import com.example.core.LiveRoomStageCoordinator
+import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
 import com.example.core.rememberNetworkSignalInfo
+import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.catalog.HirayaDrawables
 import com.example.data.model.BeautyAdjustState
@@ -346,6 +355,10 @@ internal object HirayaYouTubeWarmer {
 fun LiveStageScreen(
     room: LiveRoom,
     account: UserAccount,
+    isWarmReentry: Boolean = false,
+    isFreshBroadcast: Boolean = false,
+    isConnectedToCurrentRoom: Boolean = true,
+    isLocalGuestSession: Boolean = false,
     seats: List<LiveRoomSeat>,
     viewers: List<LiveRoomViewer>,
     messages: List<LiveRoomMessage>,
@@ -935,12 +948,25 @@ fun LiveStageScreen(
     }
 
     val deviceTier = remember(context) { DevicePerformance.tier(context) }
-    val renderBudget = remember(deviceTier, room.typeEnum.isVoiceOnly) {
-        LiveRoomStageCoordinator.renderBudgetFor(deviceTier, room.typeEnum.isVoiceOnly)
+    val isFastNetwork = signalInfo.isFastAndStable || isLocalGuestSession
+    val renderBudget = remember(deviceTier, room.typeEnum.isVoiceOnly, isWarmReentry, isFastNetwork) {
+        LiveRoomStageCoordinator.renderBudgetFor(
+            tier = deviceTier,
+            isVoiceOnly = room.typeEnum.isVoiceOnly,
+            isWarmReentry = isWarmReentry,
+            isFastNetwork = isFastNetwork
+        )
     }
-    // Priority 1 & 2 start immediately on Frame 1 (shell, LiveKit audio/video, and already-active cameras)
-    var renderPhase by remember(room.id) {
-        mutableStateOf(LiveRoomRenderPhase.ACTIVE_CAMERAS)
+    val shouldRunBroadcastCountdown = isHost && isFreshBroadcast
+    var goLiveCountdownStep by remember(room.id, shouldRunBroadcastCountdown) {
+        mutableIntStateOf(if (shouldRunBroadcastCountdown) 4 else 0)
+    }
+    // Priority 1 & 2 start immediately on Frame 1 (fresh host launch starts at clean gradient shell)
+    var renderPhase by remember(room.id, shouldRunBroadcastCountdown) {
+        mutableStateOf(
+            if (shouldRunBroadcastCountdown) LiveRoomRenderPhase.SHELL_AND_MEDIA
+            else LiveRoomRenderPhase.ACTIVE_CAMERAS
+        )
     }
     var anyCameraFirstFrameArrived by remember(room.id) { mutableStateOf(false) }
     val handleCameraFirstFrame = remember(room.id, onCameraFirstFrameRendered) {
@@ -950,28 +976,148 @@ fun LiveStageScreen(
         }
     }
 
-    LaunchedEffect(room.id, renderBudget) {
-        // Yield the first Compose frame so shell + active camera renderers attach without blocking
+    // Track whether the room is genuinely waiting on a remote LiveKit connection or initial video track.
+    val isWaitingForLiveKitMedia = !isHost &&
+        !isLocalGuestSession &&
+        (
+            signalInfo.isOffline ||
+                (
+                    liveKitStatus != LiveKitStatus.FALLBACK_LOCAL &&
+                        liveKitStatus != LiveKitStatus.IDLE &&
+                        (
+                            liveKitStatus != LiveKitStatus.CONNECTED ||
+                                !isConnectedToCurrentRoom ||
+                                (!room.typeEnum.isVoiceOnly && liveKitTracks.isEmpty() && !anyCameraFirstFrameArrived)
+                            )
+                    )
+            )
+
+    var loadingGraceElapsed by remember(room.id) { mutableStateOf(false) }
+    LaunchedEffect(room.id, isWaitingForLiveKitMedia, signalInfo.loadingOverlayGraceMs) {
+        if (!isWaitingForLiveKitMedia) {
+            loadingGraceElapsed = false
+            return@LaunchedEffect
+        }
+        val graceMs = NetworkLoadingPolicy.graceDelayMs(signalInfo)
+        if (graceMs <= 0L) {
+            loadingGraceElapsed = true
+        } else {
+            loadingGraceElapsed = false
+            delay(graceMs)
+            loadingGraceElapsed = true
+        }
+    }
+
+    // Once CONNECTED to a video room with zero remote tracks, wait briefly before concluding the
+    // host intentionally turned their camera off so viewers are never trapped behind a blur veil.
+    var hostCameraOffSettled by remember(room.id) { mutableStateOf(false) }
+    LaunchedEffect(
+        room.id,
+        room.typeEnum.isVoiceOnly,
+        liveKitStatus,
+        isConnectedToCurrentRoom,
+        liveKitTracks.isNotEmpty(),
+        anyCameraFirstFrameArrived,
+        signalInfo.isUnstable
+    ) {
+        if (room.typeEnum.isVoiceOnly || liveKitTracks.isNotEmpty() || anyCameraFirstFrameArrived) {
+            hostCameraOffSettled = false
+            return@LaunchedEffect
+        }
+        if (liveKitStatus == LiveKitStatus.CONNECTED && isConnectedToCurrentRoom) {
+            hostCameraOffSettled = false
+            delay(LiveRoomStageCoordinator.hostCameraOffSettleMs(signalInfo))
+            hostCameraOffSettled = true
+        } else {
+            hostCameraOffSettled = false
+        }
+    }
+
+    // Automatically re-attempt LiveKit join if the user recovers from an offline drop while viewing.
+    var sawOfflineDrop by remember(room.id) { mutableStateOf(false) }
+    LaunchedEffect(room.id, signalInfo.isOffline, liveKitStatus, isHost, isLocalGuestSession) {
+        if (isHost || isLocalGuestSession) return@LaunchedEffect
+        if (signalInfo.isOffline) {
+            sawOfflineDrop = true
+        } else if (sawOfflineDrop && (liveKitStatus == LiveKitStatus.ERROR || liveKitStatus == LiveKitStatus.FALLBACK_LOCAL)) {
+            sawOfflineDrop = false
+            onConnectLiveKit(
+                room,
+                canPublishLive,
+                !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
+                micEnabled && hasAudioPermission,
+                useFrontCamera
+            )
+        } else if (liveKitStatus == LiveKitStatus.CONNECTED && isConnectedToCurrentRoom) {
+            sawOfflineDrop = false
+        }
+    }
+
+    val showColdLoadingCover = LiveRoomStageCoordinator.shouldShowNetworkLoadingCover(
+        isHost = isHost,
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalGuestSession = isLocalGuestSession,
+        liveKitStatus = liveKitStatus,
+        isConnectedToCurrentRoom = isConnectedToCurrentRoom,
+        signalInfo = signalInfo,
+        hasAnyVideoTrack = liveKitTracks.isNotEmpty(),
+        hasFirstCameraFrame = anyCameraFirstFrameArrived,
+        graceWindowElapsed = loadingGraceElapsed,
+        hostCameraOffSettled = hostCameraOffSettled
+    )
+
+    LaunchedEffect(room.id, renderBudget, shouldRunBroadcastCountdown) {
+        // Yield Frame 1 so base gradient + top-right buttons + active camera renderer attach immediately
         withFrameNanos { }
+        if (shouldRunBroadcastCountdown) {
+            // Host Go LIVE cadence: gradient + X -> minimal seat numbers -> 3 (circles + bar) -> 2 (wallpaper + notice) -> 1 (full chrome) -> Live
+            delay(160L)
+            renderPhase = LiveRoomRenderPhase.ACTIVE_CAMERAS
+            delay(200L)
+            goLiveCountdownStep = 3
+            renderPhase = LiveRoomRenderPhase.COMPLETE_SEAT_GRID
+            delay(820L)
+            goLiveCountdownStep = 2
+            renderPhase = LiveRoomRenderPhase.SECONDARY_UI
+            delay(820L)
+            goLiveCountdownStep = 1
+            delay(820L)
+            goLiveCountdownStep = 0
+            return@LaunchedEffect
+        }
         if (renderBudget.seatGridDelayMs > 0L) {
             delay(renderBudget.seatGridDelayMs)
         }
         if (!renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)) {
             renderPhase = LiveRoomRenderPhase.COMPLETE_SEAT_GRID
         }
-        if (!anyCameraFirstFrameArrived) {
-            delay(renderBudget.secondaryUiMaxDelayMs)
+        val secondaryDelay = if (!anyCameraFirstFrameArrived) {
+            renderBudget.secondaryUiMaxDelayMs
+        } else {
+            renderBudget.wallpaperFadeDelayMs.coerceAtMost(90L)
+        }
+        if (secondaryDelay > 0L) {
+            delay(secondaryDelay)
         }
         if (!renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)) {
             renderPhase = LiveRoomRenderPhase.SECONDARY_UI
         }
     }
 
-    LaunchedEffect(room.id, anyCameraFirstFrameArrived, renderPhase) {
-        if (anyCameraFirstFrameArrived && renderPhase == LiveRoomRenderPhase.COMPLETE_SEAT_GRID) {
-            renderPhase = LiveRoomRenderPhase.SECONDARY_UI
+    LaunchedEffect(room.id, anyCameraFirstFrameArrived, renderPhase, shouldRunBroadcastCountdown) {
+        if (!shouldRunBroadcastCountdown && anyCameraFirstFrameArrived && renderPhase == LiveRoomRenderPhase.COMPLETE_SEAT_GRID) {
+            val fastDelay = renderBudget.wallpaperFadeDelayMs.coerceAtMost(75L)
+            if (fastDelay > 0L) delay(fastDelay)
+            if (!renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)) {
+                renderPhase = LiveRoomRenderPhase.SECONDARY_UI
+            }
         }
     }
+    val isWallpaperReady = LiveRoomStageCoordinator.isWallpaperReadyForPhase(
+        phase = renderPhase,
+        isFreshHostBroadcast = shouldRunBroadcastCountdown,
+        countdownStep = goLiveCountdownStep
+    )
 
     val currentYouTubeId = room.youtubeVideo?.videoId.orEmpty()
     // Defer WebView prewarm off Frame 1 so it never blocks camera attachment, audio, or navigation slide
@@ -1375,26 +1521,54 @@ fun LiveStageScreen(
                     )
                 }
         ) {
-            // 1. Stage Backdrop / Host LiveKit Video / CameraX Preview Fallback
+            // 1. Instant GPU Stage Base Gradient (zero bitmap decode on Frame 1) + Deferred Theme Wallpaper
             val stageBgKey = HirayaDrawables.resolveStageBackgroundKey(room)
-            HirayaImage(
-                urlOrKey = stageBgKey,
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize()
-            )
+            val baseStageGradient = remember {
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xFF7D5EC6),
+                        Color(0xFF5A5CB2),
+                        Color(0xFF3E4B8E),
+                        Color(0xFF28305E)
+                    )
+                )
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.20f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.65f)
-                            )
-                        )
-                    )
+                    .background(baseStageGradient)
             )
+            val wallpaperAlpha by animateFloatAsState(
+                targetValue = if (isWallpaperReady) 1f else 0f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "stage_wallpaper_alpha"
+            )
+            if (isWallpaperReady || wallpaperAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = wallpaperAlpha }
+                ) {
+                    HirayaImage(
+                        urlOrKey = stageBgKey,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color.Black.copy(alpha = 0.20f),
+                                        Color.Transparent,
+                                        Color.Black.copy(alpha = 0.65f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
 
             val hostVideoTrack = liveKitTracks[room.hostUid]
             val showSoloLiveKitVideo = !room.typeEnum.isVoiceOnly &&
@@ -1487,11 +1661,36 @@ fun LiveStageScreen(
                 room.maxSeats > 0 -> (screenHeight * 0.37f).coerceIn(205.dp, 305.dp)
                 else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
-            val hudChromeVisible = isHost || isSecondaryUiReady
-            val hudChromeAlpha by animateFloatAsState(
-                targetValue = if (hudChromeVisible) 1f else 0f,
-                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                label = "bigo_staged_hud_alpha"
+            val isToolbarReady = !showColdLoadingCover && renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)
+            val bottomToolbarAlpha by animateFloatAsState(
+                targetValue = if (isToolbarReady) 1f else 0f,
+                animationSpec = tween(durationMillis = if (isFastNetwork) 110 else 180, easing = FastOutSlowInEasing),
+                label = "staged_bottom_toolbar_alpha"
+            )
+            val secondaryUiAlpha by animateFloatAsState(
+                targetValue = if (!showColdLoadingCover && isSecondaryUiReady) 1f else 0f,
+                animationSpec = tween(durationMillis = if (isFastNetwork) 110 else 200, easing = FastOutSlowInEasing),
+                label = "staged_secondary_ui_alpha"
+            )
+
+            // Connection-driven blurred room cover + loading label (sits BEHIND top-right utility buttons).
+            // Only shown when internet is unstable/offline or a live connection stalls past its grace window.
+            val stageLoadingLabel = remember(signalInfo, liveKitStatus) {
+                NetworkLoadingPolicy.loadingStatusLabel(
+                    signalInfo = signalInfo,
+                    isReconnecting = liveKitStatus == LiveKitStatus.ERROR
+                )
+            }
+            NetworkBlurredLoadingOverlay(
+                visible = showColdLoadingCover,
+                label = stageLoadingLabel,
+                coverImageUrlOrKey = room.coverUrl.ifBlank { room.hostAvatar },
+                scrimColors = listOf(
+                    Color(0xD87D5EC6),
+                    Color(0xE04E4E9B),
+                    Color(0xEC262D5A)
+                ),
+                testTag = "live_cold_loading_cover"
             )
 
             Column(
@@ -1506,12 +1705,12 @@ fun LiveStageScreen(
                     .padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Box(modifier = Modifier.graphicsLayer { alpha = hudChromeAlpha }) {
-                    CompactLiveHostHeader(
-                        room = room,
-                        isHost = isHost,
-                        isFollowingHost = isFollowingHost,
-                        isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
+                CompactLiveHostHeader(
+                    room = room,
+                    isHost = isHost,
+                    renderPhase = if (showColdLoadingCover) LiveRoomRenderPhase.SHELL_AND_MEDIA else renderPhase,
+                    isFollowingHost = isFollowingHost,
+                    isHostSpeaking = room.hostUid in effectiveActiveSpeakerUids,
                         hostVerified = hostMember?.isVerifiedBadge == true,
                         hostBigoId = room.hostBigoId.ifBlank { hostMember?.bigoId.orEmpty() },
                         viewers = viewers,
@@ -1542,10 +1741,9 @@ fun LiveStageScreen(
                             showTasksSheet = true
                         },
                         onOpenViewers = { showViewersSheet = true },
-                        onMinimize = onMinimize,
-                        onCloseOrExit = { showExitConfirmDialog = true }
-                    )
-                }
+                    onMinimize = onMinimize,
+                    onCloseOrExit = { showExitConfirmDialog = true }
+                )
 
                 // Permission Notice Banner when Camera or Mic is denied while publishing
                 AnimatedVisibility(
@@ -1743,7 +1941,7 @@ fun LiveStageScreen(
                                 onTapOwnSeat = onGridTapOwnSeat,
                                 onTapGuestForGift = onGridTapGuestForGift,
                                 isYouTubeOpen = true,
-                                renderPhase = renderPhase,
+                                renderPhase = if (showColdLoadingCover) LiveRoomRenderPhase.SHELL_AND_MEDIA else renderPhase,
                                 reconnectionGeneration = reconnectionGeneration,
                                 onCameraFirstFrameRendered = handleCameraFirstFrame
                             )
@@ -1794,7 +1992,7 @@ fun LiveStageScreen(
                                     onLeaveSeat = onLeaveSeat,
                                     onTapOwnSeat = onGridTapOwnSeat,
                                     onTapGuestForGift = onGridTapGuestForGift,
-                                    renderPhase = renderPhase,
+                                    renderPhase = if (showColdLoadingCover) LiveRoomRenderPhase.SHELL_AND_MEDIA else renderPhase,
                                     reconnectionGeneration = reconnectionGeneration,
                                     onCameraFirstFrameRendered = handleCameraFirstFrame
                                 )
@@ -1829,7 +2027,7 @@ fun LiveStageScreen(
                             onLeaveSeat = onLeaveSeat,
                             onTapOwnSeat = onGridTapOwnSeat,
                             onTapGuestForGift = onGridTapGuestForGift,
-                            renderPhase = renderPhase,
+                            renderPhase = if (showColdLoadingCover) LiveRoomRenderPhase.SHELL_AND_MEDIA else renderPhase,
                             reconnectionGeneration = reconnectionGeneration,
                             onCameraFirstFrameRendered = handleCameraFirstFrame
                         )
@@ -1907,7 +2105,6 @@ fun LiveStageScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .graphicsLayer { alpha = hudChromeAlpha }
                     .then(
                         if (isTypingActive) {
                             Modifier.background(
@@ -1930,7 +2127,8 @@ fun LiveStageScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp),
+                        .padding(horizontal = 10.dp)
+                        .graphicsLayer { alpha = secondaryUiAlpha },
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1987,7 +2185,11 @@ fun LiveStageScreen(
                     }
                 }
 
-                Box(modifier = Modifier.padding(horizontal = 10.dp)) {
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp)
+                        .graphicsLayer { alpha = bottomToolbarAlpha }
+                ) {
                     LiveBottomInputToolbar(
                         room = room,
                         isHost = isHost,
@@ -2035,6 +2237,43 @@ fun LiveStageScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+            }
+
+            // Host Go LIVE 3 - 2 - 1 Broadcast Countdown Overlay (non-blocking; media publishes concurrently)
+            AnimatedVisibility(
+                visible = shouldRunBroadcastCountdown && goLiveCountdownStep in 1..3,
+                enter = fadeIn(animationSpec = tween(140)),
+                exit = fadeOut(animationSpec = tween(180)),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                AnimatedContent(
+                    targetState = goLiveCountdownStep.coerceIn(1, 3),
+                    transitionSpec = {
+                        (scaleIn(
+                            initialScale = 1.24f,
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(150))) togetherWith (scaleOut(
+                            targetScale = 0.84f,
+                            animationSpec = tween(160, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(140)))
+                    },
+                    label = "host_go_live_countdown"
+                ) { digit ->
+                    Text(
+                        text = digit.toString(),
+                        fontSize = 86.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color.White,
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            shadow = Shadow(
+                                color = Color.Black.copy(alpha = 0.36f),
+                                offset = Offset(0f, 4f),
+                                blurRadius = 16f
+                            )
+                        ),
+                        modifier = Modifier.testTag("live_go_live_countdown")
+                    )
+                }
             }
 
             // Open Mode Join Video Room / Join Voice Room / Reject Card (rendered ABOVE chat & toolbar)

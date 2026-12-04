@@ -29,7 +29,57 @@ data class NetworkSignalInfo(
     val bars: Int = 0, // 0..4
     val statusLabel: String = "Offline",
     val detailLabel: String = "No active connection"
-)
+) {
+    val isOffline: Boolean
+        get() = kind == NetworkKind.OFFLINE || bars <= 0
+
+    /** Weak 1-bar or completely offline connection where requests/streams are likely to stall. */
+    val isUnstable: Boolean
+        get() = isOffline || bars <= 1
+
+    /** Good or excellent connection (3–4 bars) where cached/fast pages should render seamlessly. */
+    val isFastAndStable: Boolean
+        get() = !isOffline && bars >= 3
+
+    /**
+     * Real-latency grace window before showing a blurred loading veil for in-flight network work:
+     * - Offline / weak (0–1 bar): 0 ms (blur immediately while waiting)
+     * - Fair (2 bars): 140 ms (skips flicker on fast responses, blurs quickly on slow ones)
+     * - Good / Excellent (3–4 bars): 260 ms (fast internet flows continuously with zero loading flash)
+     */
+    val loadingOverlayGraceMs: Long
+        get() = when {
+            isUnstable -> 0L
+            bars == 2 -> 140L
+            else -> 260L
+        }
+}
+
+object NetworkLoadingPolicy {
+    fun graceDelayMs(signalInfo: NetworkSignalInfo): Long = signalInfo.loadingOverlayGraceMs
+
+    fun shouldShowBlurredLoading(
+        isPendingNetworkWork: Boolean,
+        hasLocalContentReady: Boolean,
+        isLocalOrOfflinePreview: Boolean,
+        signalInfo: NetworkSignalInfo,
+        graceWindowElapsed: Boolean
+    ): Boolean {
+        if (isLocalOrOfflinePreview) return false
+        if (!isPendingNetworkWork || hasLocalContentReady) return false
+        return signalInfo.isUnstable || graceWindowElapsed
+    }
+
+    fun loadingStatusLabel(
+        signalInfo: NetworkSignalInfo,
+        isReconnecting: Boolean = false
+    ): String = when {
+        signalInfo.isOffline -> "No internet · Reconnecting..."
+        isReconnecting -> "Unstable connection · Reconnecting..."
+        signalInfo.isUnstable -> "Weak connection · Loading..."
+        else -> "Loading..."
+    }
+}
 
 @Suppress("DEPRECATION")
 fun readNetworkSignalInfo(context: Context): NetworkSignalInfo {
@@ -162,3 +212,43 @@ fun rememberNetworkSignalInfo(): NetworkSignalInfo {
 
     return info
 }
+
+/**
+ * Computes whether a screen/media surface should currently display a blurred loading veil based
+ * strictly on real pending network state and connection quality. Fast & stable connections skip
+ * the veil completely when data arrives before [NetworkLoadingPolicy.graceDelayMs].
+ */
+@Composable
+fun rememberDebouncedBlurredLoading(
+    isPendingNetworkWork: Boolean,
+    hasLocalContentReady: Boolean,
+    signalInfo: NetworkSignalInfo,
+    isLocalOrOfflinePreview: Boolean = false,
+    key: Any? = Unit
+): Boolean {
+    var graceElapsed by remember(key) { mutableStateOf(false) }
+
+    LaunchedEffect(key, isPendingNetworkWork, hasLocalContentReady, isLocalOrOfflinePreview, signalInfo.loadingOverlayGraceMs) {
+        if (isLocalOrOfflinePreview || !isPendingNetworkWork || hasLocalContentReady) {
+            graceElapsed = false
+            return@LaunchedEffect
+        }
+        val graceMs = NetworkLoadingPolicy.graceDelayMs(signalInfo)
+        if (graceMs <= 0L) {
+            graceElapsed = true
+        } else {
+            graceElapsed = false
+            delay(graceMs)
+            graceElapsed = true
+        }
+    }
+
+    return NetworkLoadingPolicy.shouldShowBlurredLoading(
+        isPendingNetworkWork = isPendingNetworkWork,
+        hasLocalContentReady = hasLocalContentReady,
+        isLocalOrOfflinePreview = isLocalOrOfflinePreview,
+        signalInfo = signalInfo,
+        graceWindowElapsed = graceElapsed
+    )
+}
+

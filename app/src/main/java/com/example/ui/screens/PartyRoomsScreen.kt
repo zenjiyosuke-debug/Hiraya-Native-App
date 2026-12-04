@@ -40,13 +40,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.NetworkLoadingPolicy
+import com.example.core.rememberDebouncedBlurredLoading
+import com.example.core.rememberNetworkSignalInfo
 import com.example.data.model.DiscoveryRecommendationItem
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomType
 import com.example.ui.components.DiscoveryCardVariant
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.LiveStreamCard
+import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.ui.components.VoiceRoomCard
+import com.example.ui.components.hirayaLoadingBlur
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaSurface
 import com.example.ui.theme.HirayaTextSecondary
@@ -58,7 +63,9 @@ fun PartyRoomsScreen(
     liveRooms: List<LiveRoom>,
     onEnterRoom: (LiveRoom) -> Unit,
     onStartPartyRoom: (LiveRoomType) -> Unit,
-    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList()
+    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
+    isLoadingRooms: Boolean = false,
+    isLocalGuestSession: Boolean = false
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Multi-Guest, 2=Voice
 
@@ -89,6 +96,18 @@ fun PartyRoomsScreen(
     val showMultiGuest = filterTab == 0 || filterTab == 1
     val showVoice = filterTab == 0 || filterTab == 2
 
+    val signalInfo = rememberNetworkSignalInfo()
+    val showBlurredLoading = rememberDebouncedBlurredLoading(
+        isPendingNetworkWork = isLoadingRooms,
+        hasLocalContentReady = liveRooms.isNotEmpty(),
+        signalInfo = signalInfo,
+        isLocalOrOfflinePreview = isLocalGuestSession,
+        key = "party_rooms"
+    )
+    val loadingLabel = remember(signalInfo) {
+        NetworkLoadingPolicy.loadingStatusLabel(signalInfo)
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
@@ -99,7 +118,9 @@ fun PartyRoomsScreen(
         val multiGuestRows = remember(multiGuestRooms, multiGuestCols) { multiGuestRooms.chunked(multiGuestCols) }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .hirayaLoadingBlur(showBlurredLoading),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -323,5 +344,16 @@ fun PartyRoomsScreen(
                 }
             }
         }
+
+        NetworkBlurredLoadingOverlay(
+            visible = showBlurredLoading,
+            label = loadingLabel,
+            scrimColors = listOf(
+                Color(0xA6151125),
+                Color(0xC0100D1D),
+                Color(0xD20B0914)
+            ),
+            testTag = "party_network_loading_overlay"
+        )
     }
 }

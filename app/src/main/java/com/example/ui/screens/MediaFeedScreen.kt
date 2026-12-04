@@ -94,7 +94,10 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.example.core.NetworkLoadingPolicy
 import com.example.core.TimeUtils
+import com.example.core.rememberDebouncedBlurredLoading
+import com.example.core.rememberNetworkSignalInfo
 import com.example.data.model.Announcement
 import com.example.data.model.MediaComment
 import com.example.data.model.MediaPost
@@ -104,8 +107,10 @@ import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
+import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.hirayaLoadingBlur
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaGold
@@ -139,7 +144,9 @@ fun MediaFeedScreen(
     onDeletePost: (String) -> Unit,
     onGiftAuthor: (uid: String, name: String) -> Unit,
     onReportPost: (MediaPost) -> Unit,
-    onLeaveMedia: () -> Unit = {}
+    onLeaveMedia: () -> Unit = {},
+    isLoadingPosts: Boolean = false,
+    isLocalGuestSession: Boolean = false
 ) {
     BackHandler(onBack = onLeaveMedia)
 
@@ -175,11 +182,28 @@ fun MediaFeedScreen(
         }
     }
 
+    val signalInfo = rememberNetworkSignalInfo()
+    val showFeedBlurredLoading = rememberDebouncedBlurredLoading(
+        isPendingNetworkWork = isLoadingPosts,
+        hasLocalContentReady = posts.isNotEmpty(),
+        signalInfo = signalInfo,
+        isLocalOrOfflinePreview = isLocalGuestSession,
+        key = "media_feed_posts"
+    )
+    val feedLoadingLabel = remember(signalInfo) {
+        NetworkLoadingPolicy.loadingStatusLabel(signalInfo)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(if (sectionIndex == 1) Color.Black else MediaVoid)
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hirayaLoadingBlur(showFeedBlurredLoading)
+        ) {
         if (sectionIndex == 0) {
             HirayaAppBackdrop()
             // Post Feed
@@ -351,11 +375,25 @@ fun MediaFeedScreen(
                         onToggleLike = { onToggleReaction(post, MediaReactionKey.HEART.key) },
                         onOpenComments = { onOpenComments(post.id) },
                         onGiftAuthor = { onGiftAuthor(post.authorUid, post.authorDisplayName) },
-                        onDeletePost = { onDeletePost(post.id) }
+                        onDeletePost = { onDeletePost(post.id) },
+                        isLocalGuestSession = isLocalGuestSession
                     )
                 }
             }
         }
+        }
+
+        // Blurred loading overlay stays BEHIND top navigation bar so Leave & Post/Video stay interactive.
+        NetworkBlurredLoadingOverlay(
+            visible = showFeedBlurredLoading,
+            label = feedLoadingLabel,
+            scrimColors = listOf(
+                Color(0xA6171B2B),
+                Color(0xC2121522),
+                Color(0xD40C0E18)
+            ),
+            testTag = "media_feed_loading_overlay"
+        )
 
         // Top Header Bar: Leave Icon | Post & Video Capsule | Create Post + Button
         Box(
@@ -1084,9 +1122,11 @@ private fun VideoReelPage(
     onToggleLike: () -> Unit,
     onOpenComments: () -> Unit,
     onGiftAuthor: () -> Unit,
-    onDeletePost: () -> Unit
+    onDeletePost: () -> Unit,
+    isLocalGuestSession: Boolean = false
 ) {
     val context = LocalContext.current
+    val signalInfo = rememberNetworkSignalInfo()
     val player = remember(post.id, post.videoUrl) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(post.videoUrl))
@@ -1098,6 +1138,8 @@ private fun VideoReelPage(
     var showCenterControls by remember(post.id) { mutableStateOf(false) }
     var positionMs by remember(post.id) { mutableIntStateOf(0) }
     var durationMs by remember(post.id) { mutableIntStateOf(0) }
+    var playbackState by remember(post.id) { mutableIntStateOf(player.playbackState) }
+    var hasRenderedFirstFrame by remember(post.id) { mutableStateOf(false) }
 
     LaunchedEffect(isPlayingPage, userPaused) {
         player.playWhenReady = isPlayingPage && !userPaused
@@ -1122,7 +1164,32 @@ private fun VideoReelPage(
         }
     }
     DisposableEffect(player) {
-        onDispose { player.release() }
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                playbackState = state
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+            }
+        }
+        player.addListener(listener)
+        onDispose {
+            player.removeListener(listener)
+            player.release()
+        }
+    }
+
+    val isVideoBuffering = playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE
+    val showReelBlurredLoading = rememberDebouncedBlurredLoading(
+        isPendingNetworkWork = isPlayingPage && !userPaused && (isVideoBuffering || !hasRenderedFirstFrame || signalInfo.isOffline),
+        hasLocalContentReady = hasRenderedFirstFrame && !isVideoBuffering && !signalInfo.isOffline,
+        signalInfo = signalInfo,
+        isLocalOrOfflinePreview = isLocalGuestSession,
+        key = post.id
+    )
+    val reelLoadingLabel = remember(signalInfo) {
+        NetworkLoadingPolicy.loadingStatusLabel(signalInfo)
     }
 
     val likeCount = post.reactions.values.count { it == MediaReactionKey.HEART.key }
@@ -1154,7 +1221,21 @@ private fun VideoReelPage(
             update = { view ->
                 if (view.player !== player) view.player = player
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .hirayaLoadingBlur(showReelBlurredLoading, radius = 22.dp)
+        )
+
+        NetworkBlurredLoadingOverlay(
+            visible = showReelBlurredLoading,
+            label = reelLoadingLabel,
+            coverImageUrlOrKey = if (hasRenderedFirstFrame) "" else post.imageUrl.ifBlank { post.authorAvatar },
+            scrimColors = listOf(
+                Color(0x990D0E16),
+                Color(0xB3090A10),
+                Color(0xC805060A)
+            ),
+            testTag = "video_reel_loading_overlay_${post.id}"
         )
 
         // Center Controls Cluster (-10s, Play/Pause, +10s)

@@ -109,6 +109,24 @@ class NavigationTransitionsTest {
     }
 
     @Test
+    fun setupToLiveStage_usesSeamlessCrossFadeDistinctFromHorizontalPush() {
+        val fromSetup = HirayaNavigationTransitions.liveStageEnter(
+            isLiveStageToLiveStage = false,
+            isFromSetup = true
+        )
+        val fromDiscovery = HirayaNavigationTransitions.liveStageEnter(
+            isLiveStageToLiveStage = false,
+            isFromSetup = false
+        )
+        val setupExit = HirayaNavigationTransitions.setupToLiveStageExit()
+
+        assertNotEquals(EnterTransition.None, fromSetup)
+        assertNotEquals(fromDiscovery, fromSetup)
+        assertNotEquals(ExitTransition.None, setupExit)
+        assertNotEquals(HirayaNavigationTransitions.pushExit(), setupExit)
+    }
+
+    @Test
     fun parallaxAndTabFractions_stayWithinSmoothBounds() {
         assertTrue(HirayaNavigationTransitions.PARALLAX_EXIT_FRACTION in 0.15f..0.40f)
         assertTrue(HirayaNavigationTransitions.TAB_SLIDE_FRACTION in 0.15f..0.50f)

@@ -82,7 +82,10 @@ import coil.request.ImageRequest
 import com.example.R
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
+import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
+import com.example.core.rememberDebouncedBlurredLoading
+import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.DiscoveryCategory
 import com.example.data.model.DiscoveryRecommendationItem
@@ -98,7 +101,9 @@ import com.example.ui.components.ExploreCountryOption
 import com.example.ui.components.HirayaExploreCountries
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.LiveStreamCard
+import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.ui.components.formatCompactCount
+import com.example.ui.components.hirayaLoadingBlur
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
@@ -140,7 +145,9 @@ fun DiscoveryHomeScreen(
     onOpenEvents: () -> Unit,
     showInlineTabs: Boolean = false,
     nonFeaturedTopPadding: Dp = 0.dp,
-    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList()
+    discoveryRecommendations: List<DiscoveryRecommendationItem> = emptyList(),
+    isLoadingRooms: Boolean = false,
+    isLocalGuestSession: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     val tabs = DiscoveryTab.entries
@@ -223,6 +230,18 @@ fun DiscoveryHomeScreen(
             .build()
     }
 
+    val signalInfo = rememberNetworkSignalInfo()
+    val showBlurredLoading = rememberDebouncedBlurredLoading(
+        isPendingNetworkWork = isLoadingRooms,
+        hasLocalContentReady = liveRooms.isNotEmpty(),
+        signalInfo = signalInfo,
+        isLocalOrOfflinePreview = isLocalGuestSession,
+        key = "discovery_rooms"
+    )
+    val loadingLabel = remember(signalInfo) {
+        NetworkLoadingPolicy.loadingStatusLabel(signalInfo)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -234,10 +253,16 @@ fun DiscoveryHomeScreen(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alignment = Alignment.TopCenter,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .hirayaLoadingBlur(showBlurredLoading)
             )
         }
-        Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .hirayaLoadingBlur(showBlurredLoading)
+        ) {
             if (showInlineTabs) {
                 ScrollableTabRow(
                     selectedTabIndex = pagerState.currentPage,
@@ -298,6 +323,7 @@ fun DiscoveryHomeScreen(
                                 it.hostUid in followAndFriendIds && it.typeEnum in followRoomTypes
                             },
                             memberByUid = memberByUid,
+                            suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onEnterRoom = onEnterRoom,
                             onOpenLiveSetup = onOpenLiveSetup
                         )
@@ -307,6 +333,7 @@ fun DiscoveryHomeScreen(
                             memberByUid = memberByUid,
                             recommendationByRoomId = recommendationByRoomId,
                             activeCategory = activeCategory,
+                            suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onSelectCategory = onSelectCategory,
                             onEnterRoom = onEnterRoom,
                             onOpenEvents = onOpenEvents,
@@ -317,6 +344,7 @@ fun DiscoveryHomeScreen(
                             rooms = filteredRooms,
                             activeCategory = activeCategory,
                             topOverlayPadding = if (showInlineTabs) 10.dp else nonFeaturedTopPadding.coerceAtLeast(48.dp),
+                            suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onSelectCategory = onSelectCategory,
                             onEnterRoom = onEnterRoom,
                             onOpenLiveSetup = onOpenLiveSetup
@@ -327,6 +355,7 @@ fun DiscoveryHomeScreen(
                                 it.pkBattleId.isNotBlank() || it.category.equals("PK", true)
                             },
                             memberByUid = memberByUid,
+                            suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onEnterRoom = onEnterRoom,
                             onOpenLiveSetup = onOpenLiveSetup
                         )
@@ -456,6 +485,17 @@ fun DiscoveryHomeScreen(
                 }
             }
         }
+
+        NetworkBlurredLoadingOverlay(
+            visible = showBlurredLoading,
+            label = loadingLabel,
+            scrimColors = listOf(
+                Color(0x9E16131D),
+                Color(0xB8121019),
+                Color(0xC80D0B12)
+            ),
+            testTag = "discovery_network_loading_overlay"
+        )
     }
 }
 
@@ -465,6 +505,7 @@ private fun PopularDiscoveryPage(
     memberByUid: Map<String, MemberDirectoryProfile>,
     recommendationByRoomId: Map<String, DiscoveryRecommendationItem>,
     activeCategory: DiscoveryCategory,
+    suppressEmptyState: Boolean = false,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenEvents: () -> Unit,
@@ -521,12 +562,14 @@ private fun PopularDiscoveryPage(
 
             // Rank-Ordered Live Streams Grid (thumbnails lead immediately)
             if (liveRooms.isEmpty()) {
-                item(contentType = "empty_card") {
-                    EmptyLiveRoomsCard(
-                        message = "No live streams available right now.",
-                        ctaLabel = "Go Live Now",
-                        onOpenLiveSetup = onOpenLiveSetup
-                    )
+                if (!suppressEmptyState) {
+                    item(contentType = "empty_card") {
+                        EmptyLiveRoomsCard(
+                            message = "No live streams available right now.",
+                            ctaLabel = "Go Live Now",
+                            onOpenLiveSetup = onOpenLiveSetup
+                        )
+                    }
                 }
             } else {
                 items(
@@ -660,6 +703,7 @@ private fun PopularDiscoveryPage(
 private fun PkDiscoveryPage(
     pkRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
+    suppressEmptyState: Boolean = false,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
@@ -672,12 +716,14 @@ private fun PkDiscoveryPage(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (pkRooms.isEmpty()) {
-                item(contentType = "empty_card") {
-                    EmptyLiveRoomsCard(
-                        message = "No live PK battles active right now.",
-                        ctaLabel = "Start a PK LIVE",
-                        onOpenLiveSetup = onOpenLiveSetup
-                    )
+                if (!suppressEmptyState) {
+                    item(contentType = "empty_card") {
+                        EmptyLiveRoomsCard(
+                            message = "No live PK battles active right now.",
+                            ctaLabel = "Start a PK LIVE",
+                            onOpenLiveSetup = onOpenLiveSetup
+                        )
+                    }
                 }
             } else {
                 items(
@@ -714,6 +760,7 @@ private fun PkDiscoveryPage(
 private fun FollowDiscoveryPage(
     followingRooms: List<LiveRoom>,
     memberByUid: Map<String, MemberDirectoryProfile>,
+    suppressEmptyState: Boolean = false,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit
 ) {
@@ -726,12 +773,14 @@ private fun FollowDiscoveryPage(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (followingRooms.isEmpty()) {
-                item(contentType = "empty_card") {
-                    EmptyLiveRoomsCard(
-                        message = "None of your followed hosts or friends are live right now.",
-                        ctaLabel = "Start Solo LIVE",
-                        onOpenLiveSetup = onOpenLiveSetup
-                    )
+                if (!suppressEmptyState) {
+                    item(contentType = "empty_card") {
+                        EmptyLiveRoomsCard(
+                            message = "None of your followed hosts or friends are live right now.",
+                            ctaLabel = "Start Solo LIVE",
+                            onOpenLiveSetup = onOpenLiveSetup
+                        )
+                    }
                 }
             } else {
                 items(
@@ -769,6 +818,7 @@ private fun FeaturedSwipePage(
     rooms: List<LiveRoom>,
     activeCategory: DiscoveryCategory,
     topOverlayPadding: Dp,
+    suppressEmptyState: Boolean = false,
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenLiveSetup: () -> Unit
@@ -779,17 +829,19 @@ private fun FeaturedSwipePage(
             .background(HirayaFeaturedNavBackground)
     ) {
         if (rooms.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                EmptyLiveRoomsCard(
-                    message = "No featured live streams active right now.",
-                    ctaLabel = "Start Solo LIVE",
-                    onOpenLiveSetup = onOpenLiveSetup
-                )
+            if (!suppressEmptyState) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    EmptyLiveRoomsCard(
+                        message = "No featured live streams active right now.",
+                        ctaLabel = "Start Solo LIVE",
+                        onOpenLiveSetup = onOpenLiveSetup
+                    )
+                }
             }
         } else {
             val pager = rememberPagerState(pageCount = { rooms.size.coerceAtMost(20) })

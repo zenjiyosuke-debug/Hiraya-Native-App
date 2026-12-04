@@ -118,13 +118,28 @@ object HirayaNavigationTransitions {
         isLiveStageToLiveStage: Boolean
     ): Boolean = !isLiveStageToLiveStage
 
+    /**
+     * Seamless cross-fade when the host taps "Go LIVE" inside LiveSetupStudio and dissolves
+     * directly into the newly created LiveStage over the matching purple-indigo base gradient.
+     */
+    fun setupToLiveStageEnter(durationMs: Int = 220): EnterTransition = fadeIn(
+        animationSpec = tween(durationMillis = durationMs.coerceIn(140, MAX_DURATION_MS), easing = AlphaEasing),
+        initialAlpha = 0.0f
+    )
+
+    fun setupToLiveStageExit(durationMs: Int = 220): ExitTransition = fadeOut(
+        animationSpec = tween(durationMillis = durationMs.coerceIn(140, MAX_DURATION_MS), easing = AlphaEasing),
+        targetAlpha = 0.0f
+    )
+
     fun liveStageEnter(
         isLiveStageToLiveStage: Boolean,
-        durationMs: Int = DEFAULT_PUSH_DURATION_MS
-    ): EnterTransition = if (shouldUseHorizontalTransitionForLiveStage(isLiveStageToLiveStage)) {
-        pushEnter(durationMs)
-    } else {
-        EnterTransition.None
+        durationMs: Int = DEFAULT_PUSH_DURATION_MS,
+        isFromSetup: Boolean = false
+    ): EnterTransition = when {
+        !shouldUseHorizontalTransitionForLiveStage(isLiveStageToLiveStage) -> EnterTransition.None
+        isFromSetup -> setupToLiveStageEnter()
+        else -> pushEnter(durationMs)
     }
 
     fun liveStageExit(

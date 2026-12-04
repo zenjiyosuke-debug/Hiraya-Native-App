@@ -35,7 +35,9 @@ enum class LiveRoomRenderPhase(val order: Int) {
 data class ProgressiveRenderBudget(
     val seatGridDelayMs: Long,
     val secondaryUiMaxDelayMs: Long,
-    val youtubePrewarmDelayMs: Long
+    val youtubePrewarmDelayMs: Long,
+    val coldLoadingCoverMaxMs: Long = 260L,
+    val wallpaperFadeDelayMs: Long = 90L
 )
 
 enum class MediaSubscriptionKind {
@@ -117,22 +119,160 @@ class LiveKitAttemptTracker {
 }
 
 object LiveRoomStageCoordinator {
-    fun renderBudgetFor(tier: DeviceTier, isVoiceOnly: Boolean): ProgressiveRenderBudget = when (tier) {
-        DeviceTier.HIGH -> ProgressiveRenderBudget(
-            seatGridDelayMs = 0L,
-            secondaryUiMaxDelayMs = if (isVoiceOnly) 45L else 90L,
-            youtubePrewarmDelayMs = 1_600L
-        )
-        DeviceTier.MID -> ProgressiveRenderBudget(
-            seatGridDelayMs = 16L,
-            secondaryUiMaxDelayMs = if (isVoiceOnly) 60L else 120L,
-            youtubePrewarmDelayMs = 2_000L
-        )
-        DeviceTier.LOW -> ProgressiveRenderBudget(
-            seatGridDelayMs = 32L,
-            secondaryUiMaxDelayMs = if (isVoiceOnly) 90L else 180L,
-            youtubePrewarmDelayMs = 2_800L
-        )
+    fun renderBudgetFor(tier: DeviceTier, isVoiceOnly: Boolean): ProgressiveRenderBudget =
+        renderBudgetFor(tier = tier, isVoiceOnly = isVoiceOnly, isWarmReentry = false)
+
+    /**
+     * Device-tier adaptive progressive pacing supporting both cold room entry (camera first over
+     * clean base gradient, then toolbar/viewer slots + wallpaper + seat grid, then chat/host header)
+     * and warm re-entry (skips cold Loading veil and surfaces cached seats sooner).
+     */
+    fun renderBudgetFor(
+        tier: DeviceTier,
+        isVoiceOnly: Boolean,
+        isWarmReentry: Boolean
+    ): ProgressiveRenderBudget = renderBudgetFor(
+        tier = tier,
+        isVoiceOnly = isVoiceOnly,
+        isWarmReentry = isWarmReentry,
+        isFastNetwork = false
+    )
+
+    /**
+     * Adaptive progressive rendering pacing:
+     * - When [isFastNetwork] is true, eliminates artificial UI stagger delays so Live Room UI,
+     *   seat grid, wallpaper, and chat render immediately right after Frame 1 with zero pause
+     *   (keeping only background WebView prewarm deferred).
+     * - Otherwise uses device-tier pacing that keeps active audio & camera first over slower links.
+     */
+    fun renderBudgetFor(
+        tier: DeviceTier,
+        isVoiceOnly: Boolean,
+        isWarmReentry: Boolean,
+        isFastNetwork: Boolean
+    ): ProgressiveRenderBudget {
+        if (isFastNetwork) {
+            val prewarmDelay = when (tier) {
+                DeviceTier.HIGH -> 1_400L
+                DeviceTier.MID -> 1_800L
+                DeviceTier.LOW -> 2_400L
+            }
+            return ProgressiveRenderBudget(
+                seatGridDelayMs = 0L,
+                secondaryUiMaxDelayMs = 0L,
+                youtubePrewarmDelayMs = prewarmDelay,
+                coldLoadingCoverMaxMs = 0L,
+                wallpaperFadeDelayMs = 0L
+            )
+        }
+        if (isWarmReentry) {
+            return when (tier) {
+                DeviceTier.HIGH -> ProgressiveRenderBudget(
+                    seatGridDelayMs = 65L,
+                    secondaryUiMaxDelayMs = if (isVoiceOnly) 85L else 115L,
+                    youtubePrewarmDelayMs = 1_400L,
+                    coldLoadingCoverMaxMs = 0L,
+                    wallpaperFadeDelayMs = 60L
+                )
+                DeviceTier.MID -> ProgressiveRenderBudget(
+                    seatGridDelayMs = 85L,
+                    secondaryUiMaxDelayMs = if (isVoiceOnly) 105L else 145L,
+                    youtubePrewarmDelayMs = 1_800L,
+                    coldLoadingCoverMaxMs = 0L,
+                    wallpaperFadeDelayMs = 75L
+                )
+                DeviceTier.LOW -> ProgressiveRenderBudget(
+                    seatGridDelayMs = 110L,
+                    secondaryUiMaxDelayMs = if (isVoiceOnly) 130L else 180L,
+                    youtubePrewarmDelayMs = 2_400L,
+                    coldLoadingCoverMaxMs = 0L,
+                    wallpaperFadeDelayMs = 95L
+                )
+            }
+        }
+        return when (tier) {
+            DeviceTier.HIGH -> ProgressiveRenderBudget(
+                seatGridDelayMs = 120L,
+                secondaryUiMaxDelayMs = if (isVoiceOnly) 130L else 185L,
+                youtubePrewarmDelayMs = 1_600L,
+                coldLoadingCoverMaxMs = 220L,
+                wallpaperFadeDelayMs = 80L
+            )
+            DeviceTier.MID -> ProgressiveRenderBudget(
+                seatGridDelayMs = 150L,
+                secondaryUiMaxDelayMs = if (isVoiceOnly) 160L else 220L,
+                youtubePrewarmDelayMs = 2_000L,
+                coldLoadingCoverMaxMs = 260L,
+                wallpaperFadeDelayMs = 100L
+            )
+            DeviceTier.LOW -> ProgressiveRenderBudget(
+                seatGridDelayMs = 185L,
+                secondaryUiMaxDelayMs = if (isVoiceOnly) 195L else 265L,
+                youtubePrewarmDelayMs = 2_800L,
+                coldLoadingCoverMaxMs = 310L,
+                wallpaperFadeDelayMs = 120L
+            )
+        }
+    }
+
+    /**
+     * Pure connection-driven blurred loading veil policy for Live Room entry, vertical room
+     * swipes, and mid-stream reconnects:
+     * - Strong/fast internet that connects before the grace window elapses: returns false (zero
+     *   loading screen flash — goes straight into the live stream).
+     * - Weak/offline internet (0–1 bar) or slow/congested link still connecting past the grace
+     *   window: returns true and STAYS true until LiveKit connects (and for video rooms, delivers
+     *   a track/first frame or settles that the host's camera is off).
+     * - Hosts and local Debug Guest / unconfigured local preview sessions never block on loading.
+     */
+    fun shouldShowNetworkLoadingCover(
+        isHost: Boolean,
+        isVoiceOnly: Boolean,
+        isLocalGuestSession: Boolean,
+        liveKitStatus: LiveKitStatus,
+        isConnectedToCurrentRoom: Boolean,
+        signalInfo: NetworkSignalInfo,
+        hasAnyVideoTrack: Boolean,
+        hasFirstCameraFrame: Boolean,
+        graceWindowElapsed: Boolean,
+        hostCameraOffSettled: Boolean
+    ): Boolean {
+        if (isHost || isLocalGuestSession) return false
+
+        // Completely offline viewer on a real account must see the blurred reconnect cover,
+        // even if the LiveKit token request fell back to FALLBACK_LOCAL due to no network.
+        if (signalInfo.isOffline) return true
+
+        // Local-preview fallback (e.g. LiveKit backend unconfigured) or unstarted IDLE state
+        // on an online device does not wait on a remote WebRTC handshake.
+        if (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.IDLE) {
+            return false
+        }
+
+        if (liveKitStatus == LiveKitStatus.CONNECTED && isConnectedToCurrentRoom) {
+            if (isVoiceOnly) return false
+            if (hasFirstCameraFrame || hasAnyVideoTrack || hostCameraOffSettled) return false
+            return signalInfo.isUnstable || graceWindowElapsed
+        }
+
+        // Still CONNECTING, switching rooms (!isConnectedToCurrentRoom), or in ERROR/reconnecting.
+        return signalInfo.isUnstable || graceWindowElapsed
+    }
+
+    /**
+     * Settle window after LiveKit reports CONNECTED with zero remote video tracks before concluding
+     * the host intentionally turned their camera off and dismissing the blurred cover.
+     */
+    fun hostCameraOffSettleMs(signalInfo: NetworkSignalInfo): Long =
+        if (signalInfo.isUnstable) 1_600L else 900L
+
+    fun isWallpaperReadyForPhase(
+        phase: LiveRoomRenderPhase,
+        isFreshHostBroadcast: Boolean,
+        countdownStep: Int
+    ): Boolean {
+        if (isFreshHostBroadcast && countdownStep >= 3) return false
+        return phase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)
     }
 
     fun isSeatSlotActiveForPhase(

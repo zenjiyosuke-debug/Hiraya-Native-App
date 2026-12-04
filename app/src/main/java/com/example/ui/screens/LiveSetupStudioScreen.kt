@@ -107,6 +107,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -421,24 +422,42 @@ fun LiveSetupStudioScreen(
     }
 
     val isSoloLiveMode = selectedType == LiveRoomType.STANDARD_LIVE || selectedType == LiveRoomType.CAMERA
+    // Defer heavy CameraX surface binding & wallpaper decoding past Frame 1 so open/close slides are instant and flicker-free
+    var studioHeavyLayerReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        studioHeavyLayerReady = true
+    }
+    val studioBaseGradient = remember {
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF7D5EC6),
+                Color(0xFF5A5CB2),
+                Color(0xFF3E4B8E),
+                Color(0xFF28305E)
+            )
+        )
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E091A))) {
+    Box(modifier = Modifier.fillMaxSize().background(studioBaseGradient)) {
         // 1. FULLSCREEN ADAPTIVE HIRAYA BACKGROUND STAGE
         if (isSoloLiveMode) {
-            LiveCameraPreviewSurface(
-                useFrontCamera = useFrontCamera,
-                cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
-                hasCameraPermission = hasCameraPermission,
-                filterId = filterId,
-                fillLightMode = fillLightMode,
-                effectId = effectId,
-                beautyAdjust = beautyAdjust,
-                onRequestCameraPermission = {
-                    if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
-                    else camPermLauncher.launch(Manifest.permission.CAMERA)
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            if (studioHeavyLayerReady) {
+                LiveCameraPreviewSurface(
+                    useFrontCamera = useFrontCamera,
+                    cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
+                    hasCameraPermission = hasCameraPermission,
+                    filterId = filterId,
+                    fillLightMode = fillLightMode,
+                    effectId = effectId,
+                    beautyAdjust = beautyAdjust,
+                    onRequestCameraPermission = {
+                        if (deniedCameraExplicitly) PermissionUtils.openAppSettings(context)
+                        else camPermLauncher.launch(Manifest.permission.CAMERA)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             // Subtle top & bottom scrims matching reference Solo LIVE screenshots
             Box(
                 modifier = Modifier
@@ -455,19 +474,27 @@ fun LiveSetupStudioScreen(
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))))
             )
         } else {
-            if (coverUri != null) {
-                AsyncImage(
-                    model = coverUri,
-                    contentDescription = "Stage backdrop",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                HirayaImage(
-                    urlOrKey = backgroundId.ifBlank { themeId.ifBlank { "home_bg" } },
-                    contentDescription = "Stage backdrop",
-                    modifier = Modifier.fillMaxSize()
-                )
+            if (studioHeavyLayerReady) {
+                if (coverUri != null) {
+                    AsyncImage(
+                        model = coverUri,
+                        contentDescription = "Stage backdrop",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (!selectedType.isVoiceOnly) {
+                    HirayaImage(
+                        urlOrKey = backgroundId.ifBlank { themeId.ifBlank { "home_bg" } },
+                        contentDescription = "Stage backdrop",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (backgroundId.isNotBlank() && backgroundId != "home_bg") {
+                    HirayaImage(
+                        urlOrKey = backgroundId,
+                        contentDescription = "Stage backdrop",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
             Box(
                 modifier = Modifier
@@ -475,14 +502,14 @@ fun LiveSetupStudioScreen(
                     .background(
                         Brush.verticalGradient(
                             listOf(
-                                Color(0xFF0E091A).copy(alpha = 0.45f),
-                                Color(0xFF0E091A).copy(alpha = 0.25f),
-                                Color(0xFF0A0614).copy(alpha = 0.78f)
+                                Color(0xFF0E091A).copy(alpha = if (selectedType.isVoiceOnly) 0.16f else 0.45f),
+                                Color(0xFF0E091A).copy(alpha = if (selectedType.isVoiceOnly) 0.08f else 0.25f),
+                                Color(0xFF0A0614).copy(alpha = if (selectedType.isVoiceOnly) 0.48f else 0.78f)
                             )
                         )
                     )
             )
-            if (selectedType != LiveRoomType.GAME_LIVE && effectId != "none") {
+            if (studioHeavyLayerReady && selectedType != LiveRoomType.GAME_LIVE && effectId != "none") {
                 StageEffectOverlayLayer(effectId = effectId, modifier = Modifier.fillMaxSize())
             }
 

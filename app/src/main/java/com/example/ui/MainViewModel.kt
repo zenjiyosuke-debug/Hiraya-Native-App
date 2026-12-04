@@ -293,6 +293,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val isDebugGuestActive: Boolean
         get() = BuildConfig.DEBUG && _debugGuestAccount.value != null
 
+    val isGuestPreviewSession: Boolean
+        get() = isDebugGuestActive
+
+    private val _hasLoadedLiveRooms = MutableStateFlow(false)
+    val hasLoadedLiveRooms: StateFlow<Boolean> = _hasLoadedLiveRooms.asStateFlow()
+
+    private val _hasLoadedMediaPosts = MutableStateFlow(false)
+    val hasLoadedMediaPosts: StateFlow<Boolean> = _hasLoadedMediaPosts.asStateFlow()
+
     private fun isGuestAccount(acc: UserAccount?): Boolean =
         BuildConfig.DEBUG && acc?.uid == DebugGuestPreviewData.GUEST_UID
 
@@ -642,9 +651,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveRooms: StateFlow<List<LiveRoom>> = readyAccountFlow
         .flatMapLatest { acc ->
             when {
-                acc == null -> flowOf(emptyList())
-                isGuestAccount(acc) -> _guestRooms
-                else -> liveRepo.observeActiveLiveRooms()
+                acc == null -> {
+                    _hasLoadedLiveRooms.value = false
+                    flowOf(emptyList())
+                }
+                isGuestAccount(acc) -> {
+                    _hasLoadedLiveRooms.value = true
+                    _guestRooms
+                }
+                else -> {
+                    _hasLoadedLiveRooms.value = false
+                    liveRepo.observeActiveLiveRooms().onEach { _hasLoadedLiveRooms.value = true }
+                }
             }
         }
         .distinctUntilChanged()
@@ -683,9 +701,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val mediaPosts: StateFlow<List<MediaPost>> = readyAccountFlow
         .flatMapLatest { acc ->
             when {
-                acc == null -> flowOf(emptyList())
-                isGuestAccount(acc) -> _guestMediaPosts
-                else -> communityRepo.observeMediaPosts()
+                acc == null -> {
+                    _hasLoadedMediaPosts.value = false
+                    flowOf(emptyList())
+                }
+                isGuestAccount(acc) -> {
+                    _hasLoadedMediaPosts.value = true
+                    _guestMediaPosts
+                }
+                else -> {
+                    _hasLoadedMediaPosts.value = false
+                    communityRepo.observeMediaPosts().onEach { _hasLoadedMediaPosts.value = true }
+                }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -905,6 +932,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val visitedRoomIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+
+    fun hasVisitedRoom(roomId: String): Boolean =
+        roomId.isNotBlank() && visitedRoomIds.contains(roomId)
+
+    fun markRoomVisited(roomId: String) {
+        if (roomId.isBlank()) return
+        synchronized(visitedRoomIds) {
+            if (visitedRoomIds.size >= 48) {
+                visitedRoomIds.iterator().let { it.next(); it.remove() }
+            }
+            visitedRoomIds.add(roomId)
+        }
+    }
 
     fun getCachedSeatsForRoom(roomId: String): List<LiveRoomSeat>? {
         val acc = currentAccount.value
