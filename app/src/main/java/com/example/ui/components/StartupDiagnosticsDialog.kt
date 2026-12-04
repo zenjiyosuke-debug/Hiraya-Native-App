@@ -229,6 +229,10 @@ fun StartupDiagnosticsDialog(
                                 if (!navErr.isNullOrBlank()) {
                                     DiagKeyValueRow("Navigation Failure", navErr)
                                 }
+                                val backendDiag = snap.currentBackendDiagnostic ?: snap.previousBackendDiagnostic
+                                if (!backendDiag.isNullOrBlank()) {
+                                    DiagKeyValueRow("Backend Diagnostic", backendDiag)
+                                }
                                 if (!snap.previousJavaFatalClass.isNullOrBlank()) {
                                     DiagKeyValueRow(
                                         "Prev Java/Kotlin Error",

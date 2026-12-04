@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import com.example.core.SecretsConfig
+import com.example.core.StartupDiagnostics
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -16,15 +17,55 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InterruptedIOException
+import java.net.ConnectException
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.net.URI
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLException
+
+enum class BackendFailureCategory(val code: String) {
+    CONFIG_MISSING("config_missing"),
+    AUTH_REQUIRED("auth_required"),
+    VALIDATION_400("http_400_validation"),
+    AUTHENTICATION_401("http_401_authentication"),
+    ACCESS_DENIED_403("http_403_deployment_access"),
+    NOT_FOUND_404("http_404_not_found"),
+    CONFLICT_409("http_409_conflict"),
+    CLIENT_4XX("http_4xx_client"),
+    SERVER_5XX("http_5xx_server"),
+    TIMEOUT("network_timeout"),
+    NETWORK("network_error"),
+    RESPONSE_PARSE("response_parse_error")
+}
+
+data class BackendFailureDetails(
+    val category: BackendFailureCategory,
+    val path: String,
+    val httpStatus: Int? = null,
+    val backendErrorCode: String? = null,
+    val sanitizedDetail: String = "",
+    val isHtmlResponse: Boolean = false,
+    val isDeploymentProtection: Boolean = false
+)
+
+class BackendBridgeException(
+    val failure: BackendFailureDetails,
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
 
 class BackendBridgeClient(
     private val auth: FirebaseAuth,
-    val httpClient: OkHttpClient = createDefaultHttpClient()
+    val httpClient: OkHttpClient = createDefaultHttpClient(),
+    private val baseUrlProvider: () -> String = { SecretsConfig.hirayaApiBaseUrl },
+    private val authTokenProvider: (suspend () -> String?)? = null
 ) {
     companion object {
+        private val CODE_SANITIZE_REGEX = Regex("[^A-Za-z0-9_.:-]")
+
         fun createDefaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
             .dispatcher(
@@ -37,12 +78,84 @@ class BackendBridgeClient(
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
+
+        fun classifyHttpStatus(httpCode: Int): BackendFailureCategory = when (httpCode) {
+            400 -> BackendFailureCategory.VALIDATION_400
+            401 -> BackendFailureCategory.AUTHENTICATION_401
+            403 -> BackendFailureCategory.ACCESS_DENIED_403
+            404 -> BackendFailureCategory.NOT_FOUND_404
+            409 -> BackendFailureCategory.CONFLICT_409
+            in 400..499 -> BackendFailureCategory.CLIENT_4XX
+            in 500..599 -> BackendFailureCategory.SERVER_5XX
+            else -> BackendFailureCategory.CLIENT_4XX
+        }
+
+        fun sanitizeBackendErrorCode(rawCode: String?): String? {
+            if (rawCode.isNullOrBlank()) return null
+            val cleaned = CODE_SANITIZE_REGEX.replace(rawCode.trim(), "_").trim('_')
+            return cleaned.take(48).takeIf { it.isNotBlank() }
+        }
+
+        fun classifyException(throwable: Throwable?, path: String): BackendBridgeException {
+            if (throwable is BackendBridgeException) return throwable
+            val cleanPath = path.substringBefore('?').ifBlank { "/" }
+            val chain = generateSequence(throwable) { it.cause }.take(6).toList()
+            val timeoutCause = chain.firstOrNull { ex ->
+                ex is SocketTimeoutException ||
+                    (ex is InterruptedIOException &&
+                        (ex.message.orEmpty().contains("timeout", ignoreCase = true) ||
+                            ex.message.orEmpty().contains("timed out", ignoreCase = true)))
+            }
+            if (timeoutCause != null) {
+                val detail = StartupDiagnostics.sanitizeDiagnosticText(
+                    timeoutCause.message.orEmpty().ifBlank { "Request timed out" },
+                    maxLength = 140
+                )
+                return BackendBridgeException(
+                    failure = BackendFailureDetails(
+                        category = BackendFailureCategory.TIMEOUT,
+                        path = cleanPath,
+                        backendErrorCode = "TIMEOUT",
+                        sanitizedDetail = detail
+                    ),
+                    message = "Request timed out while contacting HIRAYA server.",
+                    cause = timeoutCause
+                )
+            }
+
+            val networkTypeCode = when {
+                chain.any { it is UnknownHostException } -> "DNS_UNRESOLVED"
+                chain.any { it is ConnectException } -> "CONNECT_FAILED"
+                chain.any { it is SSLException } -> "TLS_HANDSHAKE_FAILED"
+                else -> sanitizeBackendErrorCode(throwable?.javaClass?.simpleName) ?: "NETWORK_ERROR"
+            }
+            val rawDetail = throwable?.localizedMessage
+                ?: throwable?.message
+                ?: "Network request failed."
+            val cleanDetail = StartupDiagnostics.sanitizeDiagnosticText(rawDetail, maxLength = 160)
+                .ifBlank { networkTypeCode }
+            return BackendBridgeException(
+                failure = BackendFailureDetails(
+                    category = BackendFailureCategory.NETWORK,
+                    path = cleanPath,
+                    backendErrorCode = networkTypeCode,
+                    sanitizedDetail = cleanDetail
+                ),
+                message = cleanDetail,
+                cause = throwable
+            )
+        }
     }
+
+    private data class ParsedHttpError(
+        val failure: BackendFailureDetails,
+        val userMessage: String
+    )
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
     val baseUrl: String
-        get() = SecretsConfig.hirayaApiBaseUrl
+        get() = baseUrlProvider()
 
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank()
@@ -73,36 +186,116 @@ class BackendBridgeClient(
         }
     }
 
+    private suspend fun resolveAuthToken(requireAuth: Boolean): Result<String?> {
+        val provider = authTokenProvider
+        if (provider != null) {
+            val provided = runCatching { provider.invoke() }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                return Result.failure(
+                    BackendBridgeException(
+                        failure = BackendFailureDetails(
+                            category = BackendFailureCategory.AUTH_REQUIRED,
+                            path = "/",
+                            backendErrorCode = "AUTH_TOKEN_UNAVAILABLE",
+                            sanitizedDetail = StartupDiagnostics.sanitizeDiagnosticText(
+                                err.message ?: "Unable to obtain auth token.",
+                                maxLength = 120
+                            )
+                        ),
+                        message = "Unable to obtain auth token.",
+                        cause = err
+                    )
+                )
+            }
+            if (requireAuth && provided.isNullOrBlank()) {
+                return Result.failure(
+                    BackendBridgeException(
+                        failure = BackendFailureDetails(
+                            category = BackendFailureCategory.AUTH_REQUIRED,
+                            path = "/",
+                            backendErrorCode = "AUTH_TOKEN_MISSING",
+                            sanitizedDetail = "Auth token provider returned empty token"
+                        ),
+                        message = "Unable to obtain auth token."
+                    )
+                )
+            }
+            return Result.success(provided)
+        }
+
+        val user = auth.currentUser
+        if (user == null) {
+            return if (requireAuth) {
+                Result.failure(
+                    BackendBridgeException(
+                        failure = BackendFailureDetails(
+                            category = BackendFailureCategory.AUTH_REQUIRED,
+                            path = "/",
+                            backendErrorCode = "SIGN_IN_REQUIRED",
+                            sanitizedDetail = "FirebaseAuth currentUser is null"
+                        ),
+                        message = "Sign in required."
+                    )
+                )
+            } else {
+                Result.success(null)
+            }
+        }
+        val token = runCatching { user.getIdToken(false).await().token }.getOrElse { err ->
+            if (err is CancellationException) throw err
+            return if (requireAuth) {
+                Result.failure(classifyException(err, "/"))
+            } else {
+                Result.success(null)
+            }
+        }
+        if (requireAuth && token.isNullOrBlank()) {
+            return Result.failure(
+                BackendBridgeException(
+                    failure = BackendFailureDetails(
+                        category = BackendFailureCategory.AUTH_REQUIRED,
+                        path = "/",
+                        backendErrorCode = "AUTH_TOKEN_MISSING",
+                        sanitizedDetail = "Firebase ID token is empty"
+                    ),
+                    message = "Unable to obtain auth token."
+                )
+            )
+        }
+        return Result.success(token)
+    }
+
     suspend fun getRaw(path: String, requireAuth: Boolean = true): Result<String> {
+        val cleanPath = path.substringBefore('?').ifBlank { "/" }
         val targetBase = baseUrl
         if (targetBase.isBlank()) {
             return Result.failure(
-                IllegalStateException(
-                    "External HIRAYA API server URL is not configured (HIRAYA_API_BASE_URL in Secrets panel)."
+                BackendBridgeException(
+                    failure = BackendFailureDetails(
+                        category = BackendFailureCategory.CONFIG_MISSING,
+                        path = cleanPath,
+                        backendErrorCode = "HIRAYA_API_BASE_URL_MISSING",
+                        sanitizedDetail = "HIRAYA_API_BASE_URL is blank or placeholder"
+                    ),
+                    message = "External HIRAYA API server URL is not configured (HIRAYA_API_BASE_URL in Secrets panel)."
                 )
             )
         }
         return withContext(Dispatchers.IO) {
             try {
                 val builder = Request.Builder().url("$targetBase$path").get()
-                if (requireAuth) {
-                    val user = auth.currentUser
-                        ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
-                    val idToken = user.getIdToken(false).await().token
-                        ?: return@withContext Result.failure(IllegalStateException("Unable to obtain auth token."))
-                    builder.addHeader("Authorization", "Bearer $idToken")
-                } else {
-                    auth.currentUser?.let { user ->
-                        runCatching { user.getIdToken(false).await().token }.getOrNull()?.let { tok ->
-                            builder.addHeader("Authorization", "Bearer $tok")
-                        }
-                    }
+                val tokenRes = resolveAuthToken(requireAuth)
+                if (tokenRes.isFailure) {
+                    return@withContext Result.failure(tokenRes.exceptionOrNull()!!)
+                }
+                tokenRes.getOrNull()?.takeIf { it.isNotBlank() }?.let { tok ->
+                    builder.addHeader("Authorization", "Bearer $tok")
                 }
                 httpClient.newCall(builder.build()).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        val msg = extractErrorMessage(resp.code, raw, path)
-                        Result.failure(IllegalStateException(msg))
+                        val parsed = parseHttpError(resp.code, raw, cleanPath)
+                        Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
                     } else {
                         Result.success(raw)
                     }
@@ -110,33 +303,63 @@ class BackendBridgeClient(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(IllegalStateException(e.localizedMessage ?: "Network request failed.", e))
+                Result.failure(classifyException(e, cleanPath))
             }
         }
     }
 
     suspend fun getJson(path: String, requireAuth: Boolean = true): Result<JSONObject> {
+        val cleanPath = path.substringBefore('?').ifBlank { "/" }
         return getRaw(path, requireAuth).mapCatching { raw ->
-            parseJsonPayload(raw, path)
+            parseJsonPayload(raw, cleanPath)
         }
     }
 
     suspend fun postJson(path: String, payload: JSONObject): Result<JSONObject> {
+        val cleanPath = path.substringBefore('?').ifBlank { "/" }
         val targetBase = baseUrl
         if (targetBase.isBlank()) {
             return Result.failure(
-                IllegalStateException(
-                    "External HIRAYA API server URL is not configured (HIRAYA_API_BASE_URL in Secrets panel). Configure the backend URL for PayMongo/LiveKit/Cloudinary/Server Economy actions."
+                BackendBridgeException(
+                    failure = BackendFailureDetails(
+                        category = BackendFailureCategory.CONFIG_MISSING,
+                        path = cleanPath,
+                        backendErrorCode = "HIRAYA_API_BASE_URL_MISSING",
+                        sanitizedDetail = "HIRAYA_API_BASE_URL is blank or placeholder"
+                    ),
+                    message = "External HIRAYA API server URL is not configured (HIRAYA_API_BASE_URL in Secrets panel). Configure the backend URL for PayMongo/LiveKit/Cloudinary/Server Economy actions."
                 )
             )
         }
-        val user = auth.currentUser
-            ?: return Result.failure(IllegalStateException("Sign in required."))
 
         return withContext(Dispatchers.IO) {
             try {
-                val idToken = user.getIdToken(false).await().token
-                    ?: return@withContext Result.failure(IllegalStateException("Unable to obtain auth token."))
+                val tokenRes = resolveAuthToken(requireAuth = true)
+                val idToken = tokenRes.getOrElse { err ->
+                    val bridgeErr = if (err is BackendBridgeException) {
+                        BackendBridgeException(
+                            failure = err.failure.copy(path = cleanPath),
+                            message = err.message ?: "Sign in required.",
+                            cause = err.cause
+                        )
+                    } else {
+                        classifyException(err, cleanPath)
+                    }
+                    return@withContext Result.failure(bridgeErr)
+                }
+                if (idToken.isNullOrBlank()) {
+                    return@withContext Result.failure(
+                        BackendBridgeException(
+                            failure = BackendFailureDetails(
+                                category = BackendFailureCategory.AUTH_REQUIRED,
+                                path = cleanPath,
+                                backendErrorCode = "AUTH_TOKEN_MISSING",
+                                sanitizedDetail = "Unable to obtain Firebase ID token"
+                            ),
+                            message = "Unable to obtain auth token."
+                        )
+                    )
+                }
                 val req = Request.Builder()
                     .url("$targetBase$path")
                     .addHeader("Authorization", "Bearer $idToken")
@@ -146,38 +369,83 @@ class BackendBridgeClient(
                 httpClient.newCall(req).execute().use { resp ->
                     val raw = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
-                        val msg = extractErrorMessage(resp.code, raw, path)
-                        Result.failure(IllegalStateException(msg))
+                        val parsed = parseHttpError(resp.code, raw, cleanPath)
+                        Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
                     } else {
-                        runCatching { parseJsonPayload(raw, path) }
+                        runCatching { parseJsonPayload(raw, cleanPath, httpStatus = resp.code) }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(IllegalStateException(e.localizedMessage ?: "Network request failed.", e))
+                Result.failure(classifyException(e, cleanPath))
             }
         }
     }
 
-    private fun extractErrorMessage(httpCode: Int, raw: String, path: String): String {
+    internal fun extractErrorMessage(httpCode: Int, raw: String, path: String): String =
+        parseHttpError(httpCode, raw, path.substringBefore('?').ifBlank { "/" }).userMessage
+
+    internal fun extractFailureDetails(httpCode: Int, raw: String, path: String): BackendFailureDetails =
+        parseHttpError(httpCode, raw, path.substringBefore('?').ifBlank { "/" }).failure
+
+    private fun parseHttpError(httpCode: Int, raw: String, cleanPath: String): ParsedHttpError {
         val errJson = runCatching { JSONObject(raw) }.getOrNull()
-        val rawErr = errJson?.optString("error").orEmpty().ifBlank {
+        val errorObj = errJson?.optJSONObject("error")
+        val rawErr = when {
+            errorObj != null -> errorObj.optString("message").ifBlank { errorObj.optString("error") }
+            else -> errJson?.optString("error").orEmpty()
+        }.ifBlank {
             errJson?.optString("message").orEmpty()
         }
-        if ((httpCode == 401 || httpCode == 403) &&
+        val rawCode = errJson?.optString("code")?.takeIf { it.isNotBlank() }
+            ?: errJson?.optString("errorCode")?.takeIf { it.isNotBlank() }
+            ?: errorObj?.optString("code")?.takeIf { it.isNotBlank() }
+
+        val isHtml = looksLikeHtml(raw)
+        val isDeploymentProtection = (httpCode == 401 || httpCode == 403) &&
             (rawErr.contains("Protected deployment", ignoreCase = true) ||
                 raw.contains("Protected deployment", ignoreCase = true) ||
                 raw.contains("vercel.com/sso-api", ignoreCase = true))
-        ) {
-            return "Backend URL blocked by Vercel Deployment Protection (HTTP $httpCode). Disable Deployment Protection in Vercel Project Settings -> Deployment Protection for HIRAYA_API_BASE_URL."
+
+        val category = classifyHttpStatus(httpCode)
+        val sanitizedCode = sanitizeBackendErrorCode(rawCode) ?: when {
+            isDeploymentProtection -> "VERCEL_DEPLOYMENT_PROTECTION"
+            isHtml -> "HTTP_${httpCode}_HTML"
+            else -> "HTTP_$httpCode"
         }
-        if (rawErr.isNotBlank()) return rawErr
-        return if (looksLikeHtml(raw)) {
-            "Server returned HTTP $httpCode HTML page instead of JSON for $path. Verify HIRAYA_API_BASE_URL."
-        } else {
-            "Server returned HTTP $httpCode"
+
+        val cleanErrMsg = StartupDiagnostics.sanitizeDiagnosticText(rawErr, maxLength = 200)
+        val userMessage = when {
+            isDeploymentProtection ->
+                "Backend URL blocked by Vercel Deployment Protection (HTTP $httpCode). Disable Deployment Protection in Vercel Project Settings -> Deployment Protection for HIRAYA_API_BASE_URL."
+            cleanErrMsg.isNotBlank() -> cleanErrMsg
+            isHtml ->
+                "Server returned HTTP $httpCode HTML page instead of JSON for $cleanPath. Verify HIRAYA_API_BASE_URL."
+            else ->
+                "Server returned HTTP $httpCode"
         }
+
+        val sanitizedDetail = when {
+            isDeploymentProtection -> "Vercel Deployment Protection blocked request (SSO HTML)"
+            cleanErrMsg.isNotBlank() -> cleanErrMsg.take(160)
+            isHtml -> "HTML error page returned instead of JSON"
+            raw.isNotBlank() -> StartupDiagnostics.sanitizeDiagnosticText(raw, maxLength = 160)
+            else -> "Empty response body"
+        }
+
+        return ParsedHttpError(
+            failure = BackendFailureDetails(
+                category = category,
+                path = cleanPath,
+                httpStatus = httpCode,
+                backendErrorCode = sanitizedCode,
+                sanitizedDetail = sanitizedDetail,
+                isHtmlResponse = isHtml,
+                isDeploymentProtection = isDeploymentProtection
+            ),
+            userMessage = userMessage
+        )
     }
 
     private fun looksLikeHtml(raw: String): Boolean {
@@ -185,17 +453,33 @@ class BackendBridgeClient(
         return t.startsWith("<!", ignoreCase = true) || t.startsWith("<html", ignoreCase = true)
     }
 
-    private fun parseJsonPayload(raw: String, path: String): JSONObject {
+    private fun parseJsonPayload(raw: String, path: String, httpStatus: Int? = null): JSONObject {
         val trimmed = raw.trim()
+        val cleanPath = path.substringBefore('?').ifBlank { "/" }
         return when {
             trimmed.isEmpty() -> JSONObject()
             trimmed.startsWith("[") -> JSONObject().put("items", JSONArray(trimmed))
             trimmed.startsWith("{") -> JSONObject(trimmed)
-            looksLikeHtml(trimmed) -> throw IllegalStateException(
-                "HIRAYA_API_BASE_URL returned an HTML page instead of JSON for $path. Make sure HIRAYA_API_BASE_URL points to your deployed public API server (not an auth-protected preview URL)."
+            looksLikeHtml(trimmed) -> throw BackendBridgeException(
+                failure = BackendFailureDetails(
+                    category = BackendFailureCategory.RESPONSE_PARSE,
+                    path = cleanPath,
+                    httpStatus = httpStatus,
+                    backendErrorCode = "UNEXPECTED_HTML_RESPONSE",
+                    sanitizedDetail = "2xx response returned HTML instead of JSON",
+                    isHtmlResponse = true
+                ),
+                message = "HIRAYA_API_BASE_URL returned an HTML page instead of JSON for $cleanPath. Make sure HIRAYA_API_BASE_URL points to your deployed public API server (not an auth-protected preview URL)."
             )
-            else -> throw IllegalStateException(
-                "HIRAYA_API_BASE_URL returned unexpected non-JSON response for $path."
+            else -> throw BackendBridgeException(
+                failure = BackendFailureDetails(
+                    category = BackendFailureCategory.RESPONSE_PARSE,
+                    path = cleanPath,
+                    httpStatus = httpStatus,
+                    backendErrorCode = "NON_JSON_RESPONSE",
+                    sanitizedDetail = "2xx response returned non-JSON payload"
+                ),
+                message = "HIRAYA_API_BASE_URL returned unexpected non-JSON response for $cleanPath."
             )
         }
     }

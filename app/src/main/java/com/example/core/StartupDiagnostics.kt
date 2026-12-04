@@ -92,7 +92,9 @@ data class DiagnosticSnapshot(
     val previousMediaError: String?,
     val previousNavigationFailure: String?,
     val previousExitTombstoneSnippet: String?,
-    val recentTraceLines: List<String>
+    val recentTraceLines: List<String>,
+    val currentBackendDiagnostic: String? = null,
+    val previousBackendDiagnostic: String? = null
 )
 
 /**
@@ -128,6 +130,7 @@ object StartupDiagnostics {
     private const val KEY_CUR_MEDIA_STATE = "cur_media_state"
     private const val KEY_CUR_MEDIA_ERROR = "cur_media_error"
     private const val KEY_CUR_NAV_FAILURE = "cur_nav_failure"
+    private const val KEY_CUR_BACKEND_DIAG = "cur_backend_diag"
     private const val KEY_CUR_LAST_TRIM_LEVEL = "cur_last_trim_level"
 
     private const val KEY_PREV_SESSION_ID = "prev_session_id"
@@ -143,12 +146,21 @@ object StartupDiagnostics {
     private const val KEY_PREV_JAVA_FATAL_STACK = "prev_java_fatal_stack"
     private const val KEY_PREV_MEDIA_ERROR = "prev_media_error"
     private const val KEY_PREV_NAV_FAILURE = "prev_nav_failure"
+    private const val KEY_PREV_BACKEND_DIAG = "prev_backend_diag"
     private const val KEY_PREV_EXIT_REASON = "prev_exit_reason"
     private const val KEY_PREV_EXIT_STATUS = "prev_exit_status"
     private const val KEY_PREV_EXIT_DESCRIPTION = "prev_exit_description"
     private const val KEY_PREV_EXIT_TOMBSTONE = "prev_exit_tombstone"
     private const val KEY_PREV_EXIT_TIMESTAMP = "prev_exit_timestamp"
     private const val KEY_LAST_INSPECTED_EXIT_TS = "last_inspected_exit_ts"
+
+    private val BEARER_REGEX = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+")
+    private val JWT_REGEX = Regex("\\b[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}\\b")
+    private val PEM_KEY_REGEX = Regex("-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\\s\\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|$)")
+    private val SECRET_KV_REGEX = Regex("(?i)(\"?(?:password|passwd|pwd|id_?token|access_?token|refresh_?token|auth_?token|token|secret|api_?key|private_?key|authorization|cookie|set-cookie|profilepicture)\"?\\s*[:=]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s,;}\\]]+)")
+    private val DATA_URL_REGEX = Regex("(?i)data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=]+")
+    private val EMAIL_REGEX = Regex("[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
 
     private val ioLock = Any()
     private val writerExecutor = Executors.newSingleThreadExecutor { r ->
@@ -182,6 +194,9 @@ object StartupDiagnostics {
 
     @Volatile
     private var currentNavigationFailure: String? = null
+
+    @Volatile
+    private var currentBackendDiagnostic: String? = null
 
     @Volatile
     private var currentMediaError: String? = null
@@ -265,6 +280,7 @@ object StartupDiagnostics {
         currentCompletedStage = StartupStage.NONE
         currentMediaState = "idle"
         currentNavigationFailure = null
+        currentBackendDiagnostic = null
         currentMediaError = null
 
         val p = prefs(appCtx)
@@ -291,6 +307,7 @@ object StartupDiagnostics {
             editor.putString(KEY_PREV_JAVA_FATAL_STACK, p.getString(KEY_CUR_JAVA_FATAL_STACK, null))
             editor.putString(KEY_PREV_MEDIA_ERROR, p.getString(KEY_CUR_MEDIA_ERROR, null))
             editor.putString(KEY_PREV_NAV_FAILURE, p.getString(KEY_CUR_NAV_FAILURE, null))
+            editor.putString(KEY_PREV_BACKEND_DIAG, p.getString(KEY_CUR_BACKEND_DIAG, null))
 
             // Reset OS exit snapshots before checking API 30+ historical reasons
             editor.remove(KEY_PREV_EXIT_REASON)
@@ -318,6 +335,7 @@ object StartupDiagnostics {
             .putString(KEY_CUR_MEDIA_STATE, "idle")
             .remove(KEY_CUR_MEDIA_ERROR)
             .remove(KEY_CUR_NAV_FAILURE)
+            .remove(KEY_CUR_BACKEND_DIAG)
             .remove(KEY_CUR_LAST_TRIM_LEVEL)
             .commit()
 
@@ -565,6 +583,42 @@ object StartupDiagnostics {
         appendTraceLineSync(ctx, formatTraceLine("NAV_FAILURE", "$msg$stackSuffix", nowEpoch))
     }
 
+    fun sanitizeDiagnosticText(raw: String, maxLength: Int = 240): String {
+        if (raw.isBlank()) return ""
+        val redacted = raw
+            .replace(PEM_KEY_REGEX, "[REDACTED_KEY]")
+            .replace(BEARER_REGEX, "Bearer [REDACTED]")
+            .replace(JWT_REGEX, "[REDACTED_JWT]")
+            .replace(DATA_URL_REGEX, "[REDACTED_DATA_URL]")
+            .replace(SECRET_KV_REGEX) { match -> "${match.groupValues[1]}[REDACTED]" }
+            .replace(EMAIL_REGEX, "[REDACTED_EMAIL]")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace('\t', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+        return if (redacted.length <= maxLength) {
+            redacted
+        } else {
+            redacted.take((maxLength - 3).coerceAtLeast(1)) + "..."
+        }
+    }
+
+    fun recordBackendDiagnostic(
+        stage: String = "Stage 7-Backend",
+        detail: String,
+        context: Context? = null
+    ) {
+        val ctx = context?.applicationContext ?: appContextRef ?: return
+        val nowEpoch = System.currentTimeMillis()
+        val cleanStage = sanitizeDiagnosticText(stage, maxLength = 48).ifBlank { "Stage 7-Backend" }
+        val cleanDetail = sanitizeDiagnosticText(detail, maxLength = 360).ifBlank { "unknown_backend_failure" }
+        val msg = "[$cleanStage] $cleanDetail"
+        currentBackendDiagnostic = msg
+        prefs(ctx).edit().putString(KEY_CUR_BACKEND_DIAG, msg.take(512)).commit()
+        appendTraceLineSync(ctx, formatTraceLine("STAGE_7_BACKEND", msg, nowEpoch))
+    }
+
     fun recordMemoryTrim(level: Int, isLowMemory: Boolean = false, context: Context? = null) {
         val ctx = context?.applicationContext ?: appContextRef ?: return
         val nowEpoch = System.currentTimeMillis()
@@ -694,7 +748,9 @@ object StartupDiagnostics {
             previousMediaError = p.getString(KEY_PREV_MEDIA_ERROR, null),
             previousNavigationFailure = p.getString(KEY_PREV_NAV_FAILURE, null),
             previousExitTombstoneSnippet = p.getString(KEY_PREV_EXIT_TOMBSTONE, null),
-            recentTraceLines = readRecentTraceLines(appCtx, maxLines = 180)
+            recentTraceLines = readRecentTraceLines(appCtx, maxLines = 180),
+            currentBackendDiagnostic = currentBackendDiagnostic ?: p.getString(KEY_CUR_BACKEND_DIAG, null),
+            previousBackendDiagnostic = p.getString(KEY_PREV_BACKEND_DIAG, null)
         )
     }
 
@@ -740,6 +796,7 @@ object StartupDiagnostics {
             appendLine("MediaPlayer State: ${snap.currentMediaState}")
             appendLine("MediaPlayer Error: ${currentMediaError ?: p.getString(KEY_CUR_MEDIA_ERROR, null) ?: "none"}")
             appendLine("Navigation Failure: ${snap.currentNavigationFailure ?: "none"}")
+            appendLine("Backend Diagnostic: ${snap.currentBackendDiagnostic ?: "none"}")
             appendLine()
             appendLine("--- PREVIOUS SESSION & CRASH ATTRIBUTION ---")
             appendLine("Previous Session ID: ${snap.previousSessionId ?: "none (first recorded launch)"}")
@@ -753,6 +810,7 @@ object StartupDiagnostics {
             snap.previousDiagnosis.signalDescription?.let { appendLine("OS Signal / Description: $it") }
             appendLine("Previous MediaPlayer Error: ${snap.previousMediaError ?: "none"}")
             appendLine("Previous Navigation Failure: ${snap.previousNavigationFailure ?: "none"}")
+            appendLine("Previous Backend Diagnostic: ${snap.previousBackendDiagnostic ?: "none"}")
             if (!snap.previousJavaFatalClass.isNullOrBlank()) {
                 appendLine()
                 appendLine("--- PREVIOUS JAVA / KOTLIN FATAL EXCEPTION ---")
@@ -1055,6 +1113,7 @@ object StartupDiagnostics {
         currentCompletedStage = StartupStage.NONE
         currentMediaState = "idle"
         currentNavigationFailure = null
+        currentBackendDiagnostic = null
         currentMediaError = null
     }
 }

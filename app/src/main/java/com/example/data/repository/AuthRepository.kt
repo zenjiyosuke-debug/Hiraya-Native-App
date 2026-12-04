@@ -23,6 +23,7 @@ import com.example.core.NetworkAppState
 import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
 import com.example.core.PendingSignupDraft
+import com.example.core.StartupDiagnostics
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.PrivacyPrefs
 import com.example.data.model.SocialLinks
@@ -106,6 +107,83 @@ class AuthRepository(
             "Your registration request was received, but your profile is still syncing. Please wait a moment and try again."
         private val USERNAME_RE = Regex("^[a-z0-9_.]{3,32}$")
         private val BIGO_ID_RE = Regex("^[a-z0-9_.\\-]{2,64}$")
+
+        fun formatBackendDiagnosticSummary(failure: BackendFailureDetails): String {
+            val statusPart = failure.httpStatus?.toString() ?: "none"
+            val codePart = failure.backendErrorCode ?: "none"
+            val detailPart = StartupDiagnostics.sanitizeDiagnosticText(failure.sanitizedDetail, maxLength = 160)
+                .ifBlank { "none" }
+            return "path=${failure.path} category=${failure.category.code} httpStatus=$statusPart " +
+                "backendCode=$codePart isHtml=${failure.isHtmlResponse} " +
+                "deploymentProtection=${failure.isDeploymentProtection} detail=$detailPart"
+        }
+
+        fun mapBackendRegistrationUserMessage(failure: BackendFailureDetails): String {
+            return when (failure.category) {
+                BackendFailureCategory.CONFIG_MISSING -> REGISTRATION_UNAVAILABLE_MESSAGE
+                BackendFailureCategory.AUTH_REQUIRED ->
+                    "Your sign-in session is missing or expired. Please sign in again and retry registration."
+                BackendFailureCategory.VALIDATION_400 -> {
+                    val hint = failure.sanitizedDetail
+                        .takeIf {
+                            it.isNotBlank() &&
+                                !failure.isHtmlResponse &&
+                                !it.startsWith("Empty response", ignoreCase = true) &&
+                                !it.startsWith("Server returned HTTP", ignoreCase = true)
+                        }
+                    if (hint != null) {
+                        "Please check your profile details and try again ($hint)."
+                    } else {
+                        "Please check your profile details and try again."
+                    }
+                }
+                BackendFailureCategory.AUTHENTICATION_401 -> {
+                    if (failure.isDeploymentProtection) {
+                        REGISTRATION_SERVER_ERROR_MESSAGE
+                    } else {
+                        "Your sign-in session could not be verified. Please sign in again and retry registration."
+                    }
+                }
+                BackendFailureCategory.ACCESS_DENIED_403,
+                BackendFailureCategory.NOT_FOUND_404,
+                BackendFailureCategory.SERVER_5XX,
+                BackendFailureCategory.CLIENT_4XX,
+                BackendFailureCategory.RESPONSE_PARSE -> REGISTRATION_SERVER_ERROR_MESSAGE
+                BackendFailureCategory.CONFLICT_409 -> {
+                    val combined = "${failure.backendErrorCode.orEmpty()} ${failure.sanitizedDetail}"
+                    when {
+                        combined.contains("username", ignoreCase = true) ->
+                            "That username is already taken. Please choose a different username and try again."
+                        combined.contains("already", ignoreCase = true) ||
+                            combined.contains("exists", ignoreCase = true) ||
+                            combined.contains("duplicate", ignoreCase = true) ->
+                            "An account with these details already exists. Please sign in or choose a different username."
+                        else ->
+                            "This username or profile conflicts with an existing account. Please choose another username and try again."
+                    }
+                }
+                BackendFailureCategory.TIMEOUT ->
+                    "The registration request timed out. Please check your internet connection and try again."
+                BackendFailureCategory.NETWORK ->
+                    "Unable to reach the HIRAYA registration server. Please check your internet connection and try again."
+            }
+        }
+
+        internal fun recordAndMapBackendRegistrationFailure(
+            cause: Throwable?,
+            context: Context? = null,
+            path: String = BACKEND_REGISTER_PROFILE_PATH
+        ): IllegalStateException {
+            val failure = (cause as? BackendBridgeException)?.failure
+                ?: BackendBridgeClient.classifyException(cause, path).failure
+            val summary = formatBackendDiagnosticSummary(failure)
+            StartupDiagnostics.recordBackendDiagnostic(
+                stage = "Stage 7-Backend",
+                detail = summary,
+                context = context
+            )
+            return IllegalStateException(mapBackendRegistrationUserMessage(failure), cause)
+        }
     }
 
     val isBackendRegistrationConfigured: Boolean
@@ -889,6 +967,17 @@ class AuthRepository(
             // Never silently fall back to insecure client-side ID creation.
             val bridge = backendBridge
             if (bridge == null || !bridge.isConfigured) {
+                val missingDetails = BackendFailureDetails(
+                    category = BackendFailureCategory.CONFIG_MISSING,
+                    path = BACKEND_REGISTER_PROFILE_PATH,
+                    backendErrorCode = "HIRAYA_API_BASE_URL_MISSING",
+                    sanitizedDetail = "HIRAYA_API_BASE_URL is not configured"
+                )
+                StartupDiagnostics.recordBackendDiagnostic(
+                    stage = "Stage 7-Backend",
+                    detail = formatBackendDiagnosticSummary(missingDetails),
+                    context = context
+                )
                 Log.w(
                     DIAG_TAG,
                     "[Stage 7-Backend] Profile creation blocked for uid=$uid: trusted backend (HIRAYA_API_BASE_URL) is not configured."
@@ -913,13 +1002,18 @@ class AuthRepository(
             val backendRes = bridge.postJson(BACKEND_REGISTER_PROFILE_PATH, payload)
             if (backendRes.isFailure) {
                 val cause = backendRes.exceptionOrNull()
+                val mappedError = recordAndMapBackendRegistrationFailure(
+                    cause = cause,
+                    context = context,
+                    path = BACKEND_REGISTER_PROFILE_PATH
+                )
+                val failure = (cause as? BackendBridgeException)?.failure
+                    ?: BackendBridgeClient.classifyException(cause, BACKEND_REGISTER_PROFILE_PATH).failure
                 Log.w(
                     DIAG_TAG,
-                    "[Stage 7-Backend] Trusted backend registration failed for uid=$uid: ${cause?.message}"
+                    "[Stage 7-Backend] Trusted backend registration failed for uid=$uid: ${formatBackendDiagnosticSummary(failure)}"
                 )
-                return Result.failure(
-                    IllegalStateException(REGISTRATION_SERVER_ERROR_MESSAGE, cause)
-                )
+                return Result.failure(mappedError)
             }
 
             val body = backendRes.getOrNull()
