@@ -2,6 +2,7 @@ package com.example.core
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.LiveRoomSeat
 import com.example.data.repository.BackendBridgeClient
 import com.example.ui.screens.resolveOptimalCameraMaxFps
 import io.livekit.android.AudioOptions
@@ -17,6 +18,7 @@ import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.CameraPosition
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
+import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.room.track.VideoEncoding
@@ -73,7 +75,12 @@ class LiveKitRoomController(
     private var lastReportedSpeakersFromEvent: Set<String> = emptySet()
     private val recentSpeakerTimestamps = HashMap<String, Long>()
     private var swapFallbackTracks: Map<String, VideoTrack> = emptyMap()
+    private var currentRoomSeats: List<LiveRoomSeat> = emptyList()
     private val attemptTracker = LiveKitAttemptTracker()
+    private val subscriptionDeduplicator = TrackSubscriptionDeduplicator()
+
+    private val _activeRoomId = MutableStateFlow<String?>(null)
+    val activeRoomId: StateFlow<String?> = _activeRoomId.asStateFlow()
 
     private val _status = MutableStateFlow(LiveKitStatus.IDLE)
     val status: StateFlow<LiveKitStatus> = _status.asStateFlow()
@@ -90,8 +97,44 @@ class LiveKitRoomController(
     private val _remoteMutedAudioUids = MutableStateFlow<Set<String>>(emptySet())
     val remoteMutedAudioUids: StateFlow<Set<String>> = _remoteMutedAudioUids.asStateFlow()
 
+    private val _subscribedAudioUids = MutableStateFlow<Set<String>>(emptySet())
+    val subscribedAudioUids: StateFlow<Set<String>> = _subscribedAudioUids.asStateFlow()
+
+    private val _activeCameraParticipantUids = MutableStateFlow<Set<String>>(emptySet())
+    val activeCameraParticipantUids: StateFlow<Set<String>> = _activeCameraParticipantUids.asStateFlow()
+
+    private val _firstFrameRenderedUids = MutableStateFlow<Set<String>>(emptySet())
+    val firstFrameRenderedUids: StateFlow<Set<String>> = _firstFrameRenderedUids.asStateFlow()
+
+    private val _reconnectionGeneration = MutableStateFlow(0L)
+    val reconnectionGeneration: StateFlow<Long> = _reconnectionGeneration.asStateFlow()
+
     fun prewarm() {
         runCatching { sharedEglBase }
+    }
+
+    fun updateRoomSeats(roomId: String, seats: List<LiveRoomSeat>) {
+        if (roomId.isBlank()) return
+        if (currentRoomId != null && currentRoomId != roomId) return
+        val scoped = seats.asSequence()
+            .filter { it.roomId.isBlank() || it.roomId == roomId }
+            .sortedBy { it.seatIndex }
+            .toList()
+        if (currentRoomSeats == scoped) return
+        currentRoomSeats = scoped
+        val lkRoom = room
+        if (lkRoom != null && currentRoomId == roomId && _status.value == LiveKitStatus.CONNECTED) {
+            prioritizeRemoteSubscriptions(lkRoom)
+            refreshVideoTracks()
+        }
+    }
+
+    fun markFirstFrameRendered(roomId: String, uid: String) {
+        if (roomId.isBlank() || uid.isBlank() || currentRoomId != roomId) return
+        val existing = _firstFrameRenderedUids.value
+        if (uid !in existing) {
+            _firstFrameRenderedUids.value = existing + uid
+        }
     }
 
     suspend fun connectToRoom(
@@ -110,6 +153,8 @@ class LiveKitRoomController(
         currentUseFrontCamera = useFrontCamera
 
         if (currentRoomId == roomId && currentCanPublish == canPublish) {
+            if (hostUid.isNotBlank()) currentHostUid = hostUid
+            if (localUid.isNotBlank()) currentLocalUid = localUid
             if (_status.value == LiveKitStatus.CONNECTED) {
                 syncMediaControls(canPublish, cameraEnabled, micEnabled)
                 return
@@ -126,14 +171,23 @@ class LiveKitRoomController(
             _status.value == LiveKitStatus.CONNECTED
 
         if (!isSameRoomRoleSwitch) {
+            val retainedSeats = if (currentRoomId == roomId || currentRoomId == null) {
+                currentRoomSeats.filter { it.roomId.isBlank() || it.roomId == roomId }
+            } else {
+                emptyList()
+            }
             disconnectInternal(cancelInFlight = false)
             currentRoomId = roomId
+            _activeRoomId.value = roomId
             currentHostUid = hostUid
             currentLocalUid = localUid
             currentCanPublish = canPublish
+            currentRoomSeats = retainedSeats
+            subscriptionDeduplicator.resetForRoom(roomId)
         } else {
             currentHostUid = hostUid
             currentLocalUid = localUid
+            _activeRoomId.value = roomId
         }
 
         if (!backendBridge.isConfigured) {
@@ -279,15 +333,47 @@ class LiveKitRoomController(
                     if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom) return@collect
                     when (event) {
                         is RoomEvent.ParticipantConnected,
-                        is RoomEvent.TrackSubscribed,
-                        is RoomEvent.TrackUnsubscribed,
                         is RoomEvent.TrackPublished,
-                        is RoomEvent.TrackUnpublished,
+                        is RoomEvent.TrackUnmuted -> {
+                            prioritizeRemoteSubscriptions(lkRoom)
+                            refreshVideoTracks()
+                        }
+
+                        is RoomEvent.TrackUnsubscribed -> {
+                            listOf(Track.Source.MICROPHONE, Track.Source.CAMERA).forEach { source ->
+                                val pub = event.participant.getTrackPublication(source) as? RemoteTrackPublication
+                                if (pub != null && !pub.subscribed && pub.sid.isNotBlank()) {
+                                    subscriptionDeduplicator.markUnsubscribed(pub.sid)
+                                }
+                            }
+                            val camPub = event.participant.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
+                            if (camPub == null || !camPub.subscribed) {
+                                event.participant.identity?.value?.let { uid ->
+                                    if (uid in _firstFrameRenderedUids.value) {
+                                        _firstFrameRenderedUids.value = _firstFrameRenderedUids.value - uid
+                                    }
+                                }
+                            }
+                            refreshVideoTracks()
+                        }
+
+                        is RoomEvent.TrackUnpublished -> {
+                            subscriptionDeduplicator.markUnsubscribed(event.publication.sid)
+                            if (event.publication.source == Track.Source.CAMERA) {
+                                event.participant.identity?.value?.let { uid ->
+                                    if (uid in _firstFrameRenderedUids.value) {
+                                        _firstFrameRenderedUids.value = _firstFrameRenderedUids.value - uid
+                                    }
+                                }
+                            }
+                            refreshVideoTracks()
+                        }
+
+                        is RoomEvent.TrackSubscribed,
                         is RoomEvent.TrackStreamStateChanged,
                         is RoomEvent.TrackSubscriptionPermissionChanged,
                         is RoomEvent.ParticipantDisconnected,
-                        is RoomEvent.TrackMuted,
-                        is RoomEvent.TrackUnmuted -> refreshVideoTracks()
+                        is RoomEvent.TrackMuted -> refreshVideoTracks()
 
                         is RoomEvent.ActiveSpeakersChanged -> {
                             lastReportedSpeakersFromEvent = event.speakers
@@ -314,6 +400,9 @@ class LiveKitRoomController(
                             if (room === lkRoom) {
                                 _status.value = LiveKitStatus.CONNECTED
                                 _statusMessage.value = null
+                                subscriptionDeduplicator.markRoomReconnected(roomId)
+                                _reconnectionGeneration.value = _reconnectionGeneration.value + 1L
+                                prioritizeRemoteSubscriptions(lkRoom)
                                 refreshVideoTracks()
                             }
                         }
@@ -334,7 +423,8 @@ class LiveKitRoomController(
             }
             _status.value = LiveKitStatus.CONNECTED
             _statusMessage.value = null
-            // Surface already-subscribed remote camera tracks immediately before local hardware capture setup
+            // Priority 1 & 2: prioritize active speaker audio and already-active cameras concurrently
+            prioritizeRemoteSubscriptions(lkRoom)
             refreshVideoTracks()
             syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
             startSpeakerMonitor(lkRoom)
@@ -456,7 +546,18 @@ class LiveKitRoomController(
 
         val currentMicPub = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
         val isMicCurrentlyPublished = currentMicPub != null && !currentMicPub.muted && currentMicPub.track != null
-        if (lastAppliedMic != effectiveMic || (effectiveMic && !isMicCurrentlyPublished)) {
+        val micNeedsUpdate = lastAppliedMic != effectiveMic || (effectiveMic && !isMicCurrentlyPublished)
+
+        val currentCamPub = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
+        val isCamCurrentlyPublished = currentCamPub != null && !currentCamPub.muted && currentCamPub.track is VideoTrack
+        val camNeedsUpdate = lastAppliedCam != effectiveCam || (effectiveCam && !isCamCurrentlyPublished)
+
+        if (!micNeedsUpdate && !camNeedsUpdate) {
+            return
+        }
+
+        // Priority 1: sync microphone/audio first so voice starts without waiting for camera capture
+        if (micNeedsUpdate) {
             val applied = runCatching {
                 lkRoom.localParticipant.setMicrophoneEnabled(effectiveMic)
             }.getOrElse {
@@ -473,9 +574,7 @@ class LiveKitRoomController(
             }
         }
 
-        val currentCamPub = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
-        val isCamCurrentlyPublished = currentCamPub != null && !currentCamPub.muted && currentCamPub.track is VideoTrack
-        if (lastAppliedCam != effectiveCam || (effectiveCam && !isCamCurrentlyPublished)) {
+        if (camNeedsUpdate) {
             val applied = runCatching {
                 lkRoom.localParticipant.setCameraEnabled(effectiveCam)
             }.getOrElse {
@@ -486,7 +585,16 @@ class LiveKitRoomController(
             runCatching { refreshVideoTracks() }
         }
 
-        scheduleMediaEnsure(lkRoom)
+        val micPubAfter = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
+        val camPubAfter = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
+        val micPending = effectiveMic && (micPubAfter == null || micPubAfter.muted || micPubAfter.track == null)
+        val camPending = effectiveCam && (camPubAfter == null || camPubAfter.muted || camPubAfter.track !is VideoTrack)
+        if (micPending || camPending) {
+            scheduleMediaEnsure(lkRoom)
+        } else {
+            mediaEnsureJob?.cancel()
+            mediaEnsureJob = null
+        }
     }
 
     private fun scheduleMediaEnsure(lkRoom: Room) {
@@ -575,9 +683,12 @@ class LiveKitRoomController(
         eventJob?.cancel()
         eventJob = null
         currentRoomId = null
+        _activeRoomId.value = null
         currentHostUid = null
         currentLocalUid = null
         currentCanPublish = false
+        currentRoomSeats = emptyList()
+        subscriptionDeduplicator.resetForRoom(null)
         desiredCanPublish = false
         desiredCameraEnabled = false
         desiredMicEnabled = false
@@ -594,14 +705,70 @@ class LiveKitRoomController(
         if (_videoTracksByUid.value.isNotEmpty()) _videoTracksByUid.value = emptyMap()
         if (_activeSpeakerUids.value.isNotEmpty()) _activeSpeakerUids.value = emptySet()
         if (_remoteMutedAudioUids.value.isNotEmpty()) _remoteMutedAudioUids.value = emptySet()
+        if (_subscribedAudioUids.value.isNotEmpty()) _subscribedAudioUids.value = emptySet()
+        if (_activeCameraParticipantUids.value.isNotEmpty()) _activeCameraParticipantUids.value = emptySet()
+        if (_firstFrameRenderedUids.value.isNotEmpty()) _firstFrameRenderedUids.value = emptySet()
         _status.value = LiveKitStatus.IDLE
         _statusMessage.value = null
+    }
+
+    /**
+     * Enforces audio-first, active-camera-next remote track subscription without issuing
+     * duplicate subscription requests for already-subscribed or in-flight track SIDs.
+     */
+    private fun prioritizeRemoteSubscriptions(lkRoom: Room) {
+        val roomId = currentRoomId ?: return
+        val pubBySid = HashMap<String, RemoteTrackPublication>()
+        val candidates = ArrayList<ParticipantMediaCandidate>()
+        lkRoom.remoteParticipants.values.forEach { participant ->
+            val uid = participant.identity?.value ?: return@forEach
+            val audioPub = participant.getTrackPublication(Track.Source.MICROPHONE) as? RemoteTrackPublication
+            if (audioPub != null && audioPub.sid.isNotBlank()) {
+                pubBySid[audioPub.sid] = audioPub
+                candidates.add(
+                    ParticipantMediaCandidate(
+                        uid = uid,
+                        trackSid = audioPub.sid,
+                        kind = MediaSubscriptionKind.AUDIO,
+                        isMuted = audioPub.muted,
+                        isSubscribed = audioPub.subscribed
+                    )
+                )
+            }
+            val camPub = participant.getTrackPublication(Track.Source.CAMERA) as? RemoteTrackPublication
+            if (camPub != null && camPub.sid.isNotBlank()) {
+                pubBySid[camPub.sid] = camPub
+                candidates.add(
+                    ParticipantMediaCandidate(
+                        uid = uid,
+                        trackSid = camPub.sid,
+                        kind = MediaSubscriptionKind.VIDEO,
+                        isMuted = camPub.muted,
+                        isSubscribed = camPub.subscribed
+                    )
+                )
+            }
+        }
+        val ordered = LiveRoomStageCoordinator.prioritizeRemoteSubscriptions(
+            candidates = candidates,
+            hostUid = currentHostUid,
+            seats = currentRoomSeats,
+            activeSpeakerUids = _activeSpeakerUids.value
+        )
+        ordered.forEach { candidate ->
+            if (subscriptionDeduplicator.shouldSubscribe(roomId, candidate.trackSid, candidate.isSubscribed)) {
+                runCatching { pubBySid[candidate.trackSid]?.setSubscribed(true) }
+                    .onFailure { subscriptionDeduplicator.markUnsubscribed(candidate.trackSid) }
+            }
+        }
     }
 
     private fun refreshVideoTracks() {
         val lkRoom = room ?: return
         val tracks = linkedMapOf<String, VideoTrack>()
         val mutedAudio = linkedSetOf<String>()
+        val subscribedAudio = linkedSetOf<String>()
+        val activeCameras = linkedSetOf<String>()
 
         val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
         val localCamPub = lkRoom.localParticipant.getTrackPublication(Track.Source.CAMERA)
@@ -612,6 +779,11 @@ class LiveKitRoomController(
         }
         if (!localId.isNullOrBlank() && localCam != null) {
             tracks[localId] = localCam
+            activeCameras.add(localId)
+        }
+        val localMicPub = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
+        if (!localId.isNullOrBlank() && localMicPub != null && !localMicPub.muted && localMicPub.track != null) {
+            subscribedAudio.add(localId)
         }
 
         lkRoom.remoteParticipants.values.forEach { participant ->
@@ -623,6 +795,9 @@ class LiveKitRoomController(
                 null
             }
             if (!id.isNullOrBlank()) {
+                if (remoteCamPub != null && !remoteCamPub.muted) {
+                    activeCameras.add(id)
+                }
                 if (remoteCam != null) {
                     tracks[id] = remoteCam
                 } else if (remoteCamPub == null && swapFallbackTracks.containsKey(id)) {
@@ -632,8 +807,12 @@ class LiveKitRoomController(
                 }
             }
             val audioPub = participant.getTrackPublication(Track.Source.MICROPHONE)
-            if (!id.isNullOrBlank() && (audioPub == null || audioPub.muted)) {
-                mutedAudio.add(id)
+            if (!id.isNullOrBlank()) {
+                if (audioPub == null || audioPub.muted) {
+                    mutedAudio.add(id)
+                } else if (audioPub.track != null || (audioPub as? RemoteTrackPublication)?.subscribed == true) {
+                    subscribedAudio.add(id)
+                }
             }
         }
 
@@ -644,6 +823,7 @@ class LiveKitRoomController(
             swapFallbackTracks.forEach { (uid, fallbackTrack) ->
                 if (uid != localId && uid !in tracks && uid !in connectedRemoteIds) {
                     tracks[uid] = fallbackTrack
+                    activeCameras.add(uid)
                 }
             }
         }
@@ -651,10 +831,21 @@ class LiveKitRoomController(
         val prioritizedTracks = LiveRoomStageCoordinator.prioritizeVideoTracks(
             rawTracks = tracks,
             hostUid = currentHostUid,
-            seats = emptyList()
+            seats = currentRoomSeats,
+            activeSpeakerUids = _activeSpeakerUids.value
         )
         if (_videoTracksByUid.value != prioritizedTracks) {
             _videoTracksByUid.value = prioritizedTracks
+        }
+        val prunedFirstFrames = _firstFrameRenderedUids.value.filterTo(LinkedHashSet()) { it in prioritizedTracks }
+        if (_firstFrameRenderedUids.value != prunedFirstFrames) {
+            _firstFrameRenderedUids.value = prunedFirstFrames
+        }
+        if (_subscribedAudioUids.value != subscribedAudio) {
+            _subscribedAudioUids.value = subscribedAudio
+        }
+        if (_activeCameraParticipantUids.value != activeCameras) {
+            _activeCameraParticipantUids.value = activeCameras
         }
         if (_remoteMutedAudioUids.value != mutedAudio) {
             _remoteMutedAudioUids.value = mutedAudio

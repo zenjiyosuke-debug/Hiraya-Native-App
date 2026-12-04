@@ -922,7 +922,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isGuestAccount(acc) -> _guestSeatsByRoom.map { it[id].orEmpty() }
                 else -> {
                     val cached = liveRepo.getCachedSeats(id).orEmpty()
-                    liveRepo.observeSeats(id).onStart { emit(cached) }
+                    liveRepo.observeSeats(id)
+                        .onStart { emit(cached) }
+                        .onEach { seatList ->
+                            if (container.isLiveKitInitialized()) {
+                                liveKitController.updateRoomSeats(id, seatList)
+                            }
+                        }
                 }
             }
         }
@@ -934,7 +940,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> flowOf(DebugGuestPreviewData.sampleViewersFor(id))
-                else -> liveRepo.observeViewers(id)
+                else -> liveRepo.observeViewers(id).onStart { emit(emptyList()) }
             }
         }
         .distinctUntilChanged()
@@ -945,7 +951,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestRoomMessagesByRoom.map { it[id].orEmpty() }
-                else -> liveRepo.observeRoomMessages(id)
+                else -> liveRepo.observeRoomMessages(id).onStart { emit(emptyList()) }
             }
         }
         .distinctUntilChanged()
@@ -955,7 +961,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { (acc, id) ->
             when {
                 id.isNullOrBlank() || isGuestAccount(acc) -> flowOf(emptyList())
-                else -> liveRepo.observeSeatRequests(id)
+                else -> liveRepo.observeSeatRequests(id).onStart { emit(emptyList()) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -965,7 +971,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
                 isGuestAccount(acc) -> _guestSeatReactionsByRoom.map { it[id].orEmpty() }
-                else -> liveRepo.observeSeatReactions(id)
+                else -> liveRepo.observeSeatReactions(id).onStart { emit(emptyList()) }
             }
         }
         .distinctUntilChanged()
@@ -1645,6 +1651,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (knownRoom != null && _activeRoomId.value == roomId) {
+                if (initialCachedSeats.isNotEmpty()) {
+                    liveKitController.updateRoomSeats(knownRoom.id, initialCachedSeats)
+                }
                 val joinPolicy = LiveRoomStageCoordinator.resolveInitialJoinMediaPolicy(
                     room = knownRoom,
                     localUid = acc.uid,
@@ -1832,6 +1841,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchLiveKitCamera() {
         liveKitController.switchCamera()
+    }
+
+    fun markLiveKitFirstFrameRendered(roomId: String, uid: String) {
+        if (container.isLiveKitInitialized()) {
+            liveKitController.markFirstFrameRendered(roomId, uid)
+        }
     }
 
     fun createLiveRoom(

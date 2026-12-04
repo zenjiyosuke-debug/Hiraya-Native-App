@@ -121,9 +121,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -155,7 +157,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.AppContainer
+import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
+import com.example.core.LiveRoomRenderPhase
+import com.example.core.LiveRoomStageCoordinator
 import com.example.core.PermissionUtils
 import com.example.core.rememberNetworkSignalInfo
 import com.example.data.catalog.HirayaCatalogs
@@ -357,7 +362,9 @@ fun LiveStageScreen(
     youtubeResults: List<YouTubeSearchResult>,
     isSearchingYoutube: Boolean,
     youtubeError: String? = null,
+    reconnectionGeneration: Long = 0L,
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: (roomId: String, uid: String) -> Unit = { _, _ -> },
     onConnectLiveKit: (LiveRoom, Boolean, Boolean, Boolean, Boolean) -> Unit,
     onSyncLiveKitControls: (Boolean, Boolean, Boolean) -> Unit,
     onSwitchLiveKitCamera: () -> Unit,
@@ -927,8 +934,56 @@ fun LiveStageScreen(
         }
     }
 
-    LaunchedEffect(room.id) {
-        HirayaYouTubeWarmer.prewarm(context.applicationContext)
+    val deviceTier = remember(context) { DevicePerformance.tier(context) }
+    val renderBudget = remember(deviceTier, room.typeEnum.isVoiceOnly) {
+        LiveRoomStageCoordinator.renderBudgetFor(deviceTier, room.typeEnum.isVoiceOnly)
+    }
+    // Priority 1 & 2 start immediately on Frame 1 (shell, LiveKit audio/video, and already-active cameras)
+    var renderPhase by remember(room.id) {
+        mutableStateOf(LiveRoomRenderPhase.ACTIVE_CAMERAS)
+    }
+    var anyCameraFirstFrameArrived by remember(room.id) { mutableStateOf(false) }
+    val handleCameraFirstFrame = remember(room.id, onCameraFirstFrameRendered) {
+        { uid: String ->
+            anyCameraFirstFrameArrived = true
+            onCameraFirstFrameRendered(room.id, uid)
+        }
+    }
+
+    LaunchedEffect(room.id, renderBudget) {
+        // Yield the first Compose frame so shell + active camera renderers attach without blocking
+        withFrameNanos { }
+        if (renderBudget.seatGridDelayMs > 0L) {
+            delay(renderBudget.seatGridDelayMs)
+        }
+        if (!renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)) {
+            renderPhase = LiveRoomRenderPhase.COMPLETE_SEAT_GRID
+        }
+        if (!anyCameraFirstFrameArrived) {
+            delay(renderBudget.secondaryUiMaxDelayMs)
+        }
+        if (!renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)) {
+            renderPhase = LiveRoomRenderPhase.SECONDARY_UI
+        }
+    }
+
+    LaunchedEffect(room.id, anyCameraFirstFrameArrived, renderPhase) {
+        if (anyCameraFirstFrameArrived && renderPhase == LiveRoomRenderPhase.COMPLETE_SEAT_GRID) {
+            renderPhase = LiveRoomRenderPhase.SECONDARY_UI
+        }
+    }
+
+    val currentYouTubeId = room.youtubeVideo?.videoId.orEmpty()
+    // Defer WebView prewarm off Frame 1 so it never blocks camera attachment, audio, or navigation slide
+    LaunchedEffect(room.id, currentYouTubeId.isNotBlank(), renderPhase) {
+        if (currentYouTubeId.isNotBlank()) {
+            if (renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)) {
+                HirayaYouTubeWarmer.prewarm(context.applicationContext)
+            }
+        } else if (renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)) {
+            delay(renderBudget.youtubePrewarmDelayMs)
+            HirayaYouTubeWarmer.prewarm(context.applicationContext)
+        }
     }
 
     LaunchedEffect(room.id, isHost, canPublishLive) {
@@ -941,22 +996,25 @@ fun LiveStageScreen(
         )
     }
 
-    LaunchedEffect(liveKitStatus, canPublishLive, cameraEnabled, micEnabled, hasCameraPermission, hasAudioPermission) {
-        onSyncLiveKitControls(
-            canPublishLive,
-            !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-            micEnabled && hasAudioPermission
-        )
-    }
-
-    val currentYouTubeId = room.youtubeVideo?.videoId.orEmpty()
-    LaunchedEffect(currentYouTubeId, canPublishLive, cameraEnabled, micEnabled) {
-        if (canPublishLive) {
-            onSyncLiveKitControls(
-                true,
-                !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission,
-                micEnabled && hasAudioPermission
-            )
+    // Deduplicated media-control sync (merged previous dual LaunchedEffects to avoid double-sync on entry)
+    val lastSyncedMediaTuple = remember(room.id) { arrayOfNulls<String>(1) }
+    LaunchedEffect(
+        room.id,
+        liveKitStatus,
+        canPublishLive,
+        cameraEnabled,
+        micEnabled,
+        hasCameraPermission,
+        hasAudioPermission,
+        currentYouTubeId
+    ) {
+        val wantCam = !room.typeEnum.isVoiceOnly && cameraEnabled && hasCameraPermission
+        val wantMic = micEnabled && hasAudioPermission
+        val syncKey = "$liveKitStatus|$canPublishLive|$wantCam|$wantMic|$currentYouTubeId"
+        if (lastSyncedMediaTuple[0] == syncKey) return@LaunchedEffect
+        lastSyncedMediaTuple[0] = syncKey
+        if (liveKitStatus == LiveKitStatus.CONNECTED) {
+            onSyncLiveKitControls(canPublishLive, wantCam, wantMic)
         }
     }
 
@@ -1005,16 +1063,41 @@ fun LiveStageScreen(
             )
     }
 
-    val roomGiftTransactions = remember(room.id, giftTransactions) {
-        giftTransactions.filter { it.roomId == room.id }
+    val isSecondaryUiReady = renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)
+    val roomGiftTransactions by produceState<List<GiftTransaction>>(
+        initialValue = emptyList(),
+        key1 = room.id,
+        key2 = isSecondaryUiReady,
+        key3 = giftTransactions
+    ) {
+        value = if (!isSecondaryUiReady || giftTransactions.isEmpty()) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                giftTransactions.filter { it.roomId == room.id }
+            }
+        }
     }
     val seatReactionsSnapshot by remember(room.id) {
         derivedStateOf {
             if (visibleSeatReactionsByUid.isEmpty()) emptyMap() else visibleSeatReactionsByUid.toMap()
         }
     }
-    val topSupporters = remember(room.id, roomGiftTransactions, members, viewers) {
-        computeRoomSupporters(room.id, roomGiftTransactions, members, viewers)
+    val topSupporters by produceState<List<TopRoomSupporter>>(
+        initialValue = emptyList(),
+        room.id,
+        isSecondaryUiReady,
+        roomGiftTransactions,
+        members,
+        viewers
+    ) {
+        value = if (!isSecondaryUiReady) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.Default) {
+                computeRoomSupporters(room.id, roomGiftTransactions, members, viewers)
+            }
+        }
     }
     val hostMember = remember(members, room.hostUid) {
         members.firstOrNull { it.uid == room.hostUid }
@@ -1319,14 +1402,17 @@ fun LiveStageScreen(
                 hostVideoTrack != null &&
                 (liveKitStatus == LiveKitStatus.CONNECTED || liveKitStatus == LiveKitStatus.CONNECTING)
             if (showSoloLiveKitVideo && hostVideoTrack != null) {
-                androidx.compose.runtime.key(room.hostUid) {
+                androidx.compose.runtime.key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostVideoTrack,
                         mirror = isHost && useFrontCamera,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
+                        participantUid = room.hostUid,
+                        reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
+                        onFirstFrameRendered = handleCameraFirstFrame,
                         placeholder = {
                             Box(modifier = Modifier.fillMaxSize()) {
                                 HirayaImage(
@@ -1401,16 +1487,10 @@ fun LiveStageScreen(
                 room.maxSeats > 0 -> (screenHeight * 0.37f).coerceIn(205.dp, 305.dp)
                 else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
-            var hudChromeVisible by remember(room.id) { mutableStateOf(isHost) }
-            LaunchedEffect(room.id, isHost) {
-                if (!hudChromeVisible) {
-                    delay(95L)
-                    hudChromeVisible = true
-                }
-            }
+            val hudChromeVisible = isHost || isSecondaryUiReady
             val hudChromeAlpha by animateFloatAsState(
                 targetValue = if (hudChromeVisible) 1f else 0f,
-                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
                 label = "bigo_staged_hud_alpha"
             )
 
@@ -1522,9 +1602,9 @@ fun LiveStageScreen(
                     }
                 }
 
-                // Gift Celebration Pill
+                // Gift Celebration Pill (Priority 4 — secondary UI)
                 AnimatedVisibility(
-                    visible = bannerGiftMessage != null,
+                    visible = isSecondaryUiReady && bannerGiftMessage != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -1553,9 +1633,9 @@ fun LiveStageScreen(
                     }
                 }
 
-                // Milestone Completion Celebration Pill
+                // Milestone Completion Celebration Pill (Priority 4 — secondary UI)
                 AnimatedVisibility(
-                    visible = milestoneCelebrationLevel != null,
+                    visible = isSecondaryUiReady && milestoneCelebrationLevel != null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier.padding(horizontal = 12.dp)
@@ -1662,7 +1742,10 @@ fun LiveStageScreen(
                                 onLeaveSeat = onLeaveSeat,
                                 onTapOwnSeat = onGridTapOwnSeat,
                                 onTapGuestForGift = onGridTapGuestForGift,
-                                isYouTubeOpen = true
+                                isYouTubeOpen = true,
+                                renderPhase = renderPhase,
+                                reconnectionGeneration = reconnectionGeneration,
+                                onCameraFirstFrameRendered = handleCameraFirstFrame
                             )
                         }
                     }
@@ -1710,7 +1793,10 @@ fun LiveStageScreen(
                                     onJoinSeat = onGridJoinSeat,
                                     onLeaveSeat = onLeaveSeat,
                                     onTapOwnSeat = onGridTapOwnSeat,
-                                    onTapGuestForGift = onGridTapGuestForGift
+                                    onTapGuestForGift = onGridTapGuestForGift,
+                                    renderPhase = renderPhase,
+                                    reconnectionGeneration = reconnectionGeneration,
+                                    onCameraFirstFrameRendered = handleCameraFirstFrame
                                 )
                             }
                         }
@@ -1742,7 +1828,10 @@ fun LiveStageScreen(
                             onJoinSeat = onGridJoinSeat,
                             onLeaveSeat = onLeaveSeat,
                             onTapOwnSeat = onGridTapOwnSeat,
-                            onTapGuestForGift = onGridTapGuestForGift
+                            onTapGuestForGift = onGridTapGuestForGift,
+                            renderPhase = renderPhase,
+                            reconnectionGeneration = reconnectionGeneration,
+                            onCameraFirstFrameRendered = handleCameraFirstFrame
                         )
                     }
                 }
@@ -1849,17 +1938,25 @@ fun LiveStageScreen(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.Bottom
                     ) {
-                        LiveChatMessageList(
-                            room = room,
-                            messages = messages,
-                            viewers = viewers,
-                            members = members,
-                            topSupporters = topSupporters,
-                            chatScroll = chatScroll,
-                            modifier = Modifier
-                                .widthIn(max = 288.dp)
-                                .height(chatMaxHeight)
-                        )
+                        if (isSecondaryUiReady) {
+                            LiveChatMessageList(
+                                room = room,
+                                messages = messages,
+                                viewers = viewers,
+                                members = members,
+                                topSupporters = topSupporters,
+                                chatScroll = chatScroll,
+                                modifier = Modifier
+                                    .widthIn(max = 288.dp)
+                                    .height(chatMaxHeight)
+                            )
+                        } else {
+                            Spacer(
+                                modifier = Modifier
+                                    .widthIn(max = 288.dp)
+                                    .height(chatMaxHeight)
+                            )
+                        }
                         // Empty right-side tap zone beside chat bubbles -> spawns consecutive animated hearts (viewers/guests only)
                         Box(
                             modifier = Modifier
@@ -1877,7 +1974,7 @@ fun LiveStageScreen(
                         )
                     }
 
-                    if (!isComposerExpanded) {
+                    if (!isComposerExpanded && isSecondaryUiReady) {
                         val isPartyStage = room.typeEnum == LiveRoomType.MULTI_GUEST || room.typeEnum == LiveRoomType.VOICE
                         LiveRightFloatingRail(
                             isHost = isHost,
@@ -1929,14 +2026,16 @@ fun LiveStageScreen(
                 }
             }
 
-            // Full-Stage Consecutive Floating Hearts Layer (spawned when tapping empty right side)
-            LiveFloatingHeartsOverlay(
-                hearts = floatingHearts,
-                onHeartFinished = { finishedId ->
-                    floatingHearts.removeAll { it.id == finishedId }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+            // Full-Stage Consecutive Floating Hearts Layer (Priority 4 — secondary UI)
+            if (isSecondaryUiReady && floatingHearts.isNotEmpty()) {
+                LiveFloatingHeartsOverlay(
+                    hearts = floatingHearts,
+                    onHeartFinished = { finishedId ->
+                        floatingHearts.removeAll { it.id == finishedId }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             // Open Mode Join Video Room / Join Voice Room / Reject Card (rendered ABOVE chat & toolbar)
             val resolvedJoinSeatIdx = promptTargetSeatIndex ?: firstOpenSeatIndex
@@ -2577,7 +2676,9 @@ private fun LiveFloatingHeartsOverlay(
 
 private class AttachedTrackHolder(
     var track: VideoTrack? = null,
-    var mirror: Boolean? = null
+    var mirror: Boolean? = null,
+    var reportedGeneration: Long = -1L,
+    var lastReconnectGen: Long = 0L
 )
 
 @Composable
@@ -2587,23 +2688,36 @@ internal fun LiveKitVideoRendererView(
     filterId: String = "none",
     beautyAdjust: BeautyAdjustState = BeautyAdjustState(),
     fillLightMode: String = "off",
+    participantUid: String = "",
+    reconnectionGeneration: Long = 0L,
     onInitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onFirstFrameRendered: ((String) -> Unit)? = null,
     placeholder: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     var rendererRef by remember { mutableStateOf<TextureViewRenderer?>(null) }
     var rendererInitialized by remember { mutableStateOf(false) }
-    // Keep rendered state across track swaps on the same participant renderer to prevent 500ms black/spinner flicker
+    // Keep rendered state across track swaps on the same participant renderer to prevent black/spinner flicker
     var firstFrameRendered by remember { mutableStateOf(false) }
     val attachedHolder = remember { AttachedTrackHolder() }
-    val onFirstFrameCallback = androidx.compose.runtime.rememberUpdatedState {
-        mainHandler.post { firstFrameRendered = true }
+    val latestParticipantUid = androidx.compose.runtime.rememberUpdatedState(participantUid)
+    val latestOnFirstFrame = androidx.compose.runtime.rememberUpdatedState(onFirstFrameRendered)
+    val latestReconnectGen = androidx.compose.runtime.rememberUpdatedState(reconnectionGeneration)
+    val notifyFirstFrame = androidx.compose.runtime.rememberUpdatedState {
+        mainHandler.post {
+            firstFrameRendered = true
+            val gen = latestReconnectGen.value
+            if (attachedHolder.reportedGeneration != gen) {
+                attachedHolder.reportedGeneration = gen
+                latestOnFirstFrame.value?.invoke(latestParticipantUid.value)
+            }
+        }
     }
     val rendererEvents = remember {
         object : RendererCommon.RendererEvents {
             override fun onFirstFrameRendered() {
-                onFirstFrameCallback.value.invoke()
+                notifyFirstFrame.value.invoke()
             }
 
             override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {}
@@ -2611,19 +2725,27 @@ internal fun LiveKitVideoRendererView(
     }
     val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
 
-    LaunchedEffect(track, rendererInitialized) {
+    LaunchedEffect(track, rendererInitialized, reconnectionGeneration) {
         if (rendererInitialized && !firstFrameRendered) {
             delay(400L)
-            firstFrameRendered = true
+            if (attachedHolder.track === track) {
+                firstFrameRendered = true
+                if (attachedHolder.reportedGeneration != reconnectionGeneration) {
+                    attachedHolder.reportedGeneration = reconnectionGeneration
+                    latestOnFirstFrame.value?.invoke(latestParticipantUid.value)
+                }
+            }
         }
     }
 
-    DisposableEffect(track, rendererRef, rendererInitialized) {
+    DisposableEffect(track, rendererRef, rendererInitialized, reconnectionGeneration) {
         val renderer = rendererRef
         var attachedTrack: VideoTrack? = null
         if (renderer != null && rendererInitialized) {
+            val reconnected = attachedHolder.lastReconnectGen != reconnectionGeneration
+            attachedHolder.lastReconnectGen = reconnectionGeneration
             attachedHolder.track?.let { prev ->
-                if (prev !== track) {
+                if (prev !== track || reconnected) {
                     runCatching { prev.removeRenderer(renderer) }
                     attachedHolder.track = null
                 }
@@ -2723,8 +2845,11 @@ internal fun LiveKitVideoRendererView(
                     }
                     runCatching { renderer.release() }
                 }
+                mainHandler.removeCallbacksAndMessages(null)
                 attachedHolder.track = null
                 attachedHolder.mirror = null
+                attachedHolder.reportedGeneration = -1L
+                attachedHolder.lastReconnectGen = 0L
                 rendererRef = null
                 rendererInitialized = false
                 firstFrameRendered = false

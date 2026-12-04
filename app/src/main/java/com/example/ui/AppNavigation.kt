@@ -9,12 +9,9 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -81,6 +78,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.R
+import com.example.core.DevicePerformance
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.PermissionUtils
 import com.example.core.StartupDiagnostics
@@ -111,6 +109,7 @@ import com.example.ui.components.ReportDialog
 import com.example.ui.components.SearchOverlayDialog
 import com.example.ui.components.StartupDiagnosticsDialog
 import com.example.ui.components.StatusBanner
+import com.example.ui.navigation.HirayaNavigationTransitions
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ChatsScreen
@@ -506,15 +505,23 @@ private fun AuthenticatedAppShell(
         }
     }
 
+    val deviceTier = remember(context) { DevicePerformance.tier(context) }
+    val pushDurationMs = remember(deviceTier) { HirayaNavigationTransitions.pushDurationMs(deviceTier) }
+    val tabDurationMs = remember(deviceTier) { HirayaNavigationTransitions.tabDurationMs(deviceTier) }
+
     CompositionLocalProvider(LocalImmersiveFullscreen provides isImmersiveLiveRoute) {
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(HirayaVoid)
+    ) {
         NavHost(
             navController = navController,
             startDestination = HomeRoute,
-            enterTransition = { fadeIn(animationSpec = tween(180)) },
-            exitTransition = { fadeOut(animationSpec = tween(140)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(180)) },
-            popExitTransition = { fadeOut(animationSpec = tween(140)) }
+            enterTransition = { HirayaNavigationTransitions.pushEnter(pushDurationMs) },
+            exitTransition = { HirayaNavigationTransitions.pushExit(pushDurationMs) },
+            popEnterTransition = { HirayaNavigationTransitions.popEnter(pushDurationMs) },
+            popExitTransition = { HirayaNavigationTransitions.popExit(pushDurationMs) }
         ) {
             composable<HomeRoute> {
                 val discoveryTab by viewModel.discoveryTab.collectAsStateWithLifecycle()
@@ -565,7 +572,19 @@ private fun AuthenticatedAppShell(
                                     .fillMaxSize()
                                     .padding(bottom = innerPadding.calculateBottomPadding())
                             ) {
-                                when (activeTab) {
+                                AnimatedContent(
+                                    targetState = activeTab,
+                                    transitionSpec = {
+                                        HirayaNavigationTransitions.tabContentTransform(
+                                            scope = this,
+                                            indexOf = { it.ordinal },
+                                            durationMs = tabDurationMs
+                                        )
+                                    },
+                                    label = "hiraya_home_tab_slide",
+                                    modifier = Modifier.fillMaxSize()
+                                ) { currentTab ->
+                                when (currentTab) {
                                     HirayaMainTab.LIVE -> {
                                         val selectedCountry by viewModel.selectedCountry.collectAsStateWithLifecycle()
                                         val selectedCity by viewModel.selectedCity.collectAsStateWithLifecycle()
@@ -797,6 +816,7 @@ private fun AuthenticatedAppShell(
                                         }
                                     }
                                 }
+                                }
 
                                 Column(
                                     modifier = Modifier
@@ -853,10 +873,7 @@ private fun AuthenticatedAppShell(
                 }
             }
 
-            composable<LiveSetupRoute>(
-                exitTransition = { ExitTransition.None },
-                popExitTransition = { fadeOut(animationSpec = tween(140)) }
-            ) { entry ->
+            composable<LiveSetupRoute> { entry ->
                 val args = entry.toRoute<LiveSetupRoute>()
                 val initialType = LiveRoomType.fromString(args.roomType)
                 val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
@@ -888,7 +905,26 @@ private fun AuthenticatedAppShell(
             }
 
             composable<LiveStageRoute>(
-                enterTransition = { EnterTransition.None }
+                enterTransition = {
+                    val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
+                        targetState.destination.hasRoute<LiveStageRoute>()
+                    HirayaNavigationTransitions.liveStageEnter(isRoomToRoom, pushDurationMs)
+                },
+                exitTransition = {
+                    val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
+                        targetState.destination.hasRoute<LiveStageRoute>()
+                    HirayaNavigationTransitions.liveStageExit(isRoomToRoom, pushDurationMs)
+                },
+                popEnterTransition = {
+                    val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
+                        targetState.destination.hasRoute<LiveStageRoute>()
+                    HirayaNavigationTransitions.liveStagePopEnter(isRoomToRoom, pushDurationMs)
+                },
+                popExitTransition = {
+                    val isRoomToRoom = initialState.destination.hasRoute<LiveStageRoute>() &&
+                        targetState.destination.hasRoute<LiveStageRoute>()
+                    HirayaNavigationTransitions.liveStagePopExit(isRoomToRoom, pushDurationMs)
+                }
             ) { entry ->
                 val args = entry.toRoute<LiveStageRoute>()
                 val activeRoom by viewModel.activeRoom.collectAsStateWithLifecycle()
@@ -1083,9 +1119,11 @@ private fun AuthenticatedAppShell(
                     val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
                     val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
                     val hostInitialMediaByRoom by viewModel.hostInitialMediaByRoom.collectAsStateWithLifecycle()
+                    val liveKitConnectedRoomId by viewModel.liveKitController.activeRoomId.collectAsStateWithLifecycle()
                     val liveKitStatus by viewModel.liveKitController.status.collectAsStateWithLifecycle()
                     val liveKitMessage by viewModel.liveKitController.statusMessage.collectAsStateWithLifecycle()
-                    val liveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
+                    val rawLiveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
+                    val liveKitReconnectGen by viewModel.liveKitController.reconnectionGeneration.collectAsStateWithLifecycle()
                     val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
                     val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
                     val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
@@ -1116,6 +1154,25 @@ private fun AuthenticatedAppShell(
                             cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
                         )
                     }
+                    val scopedLiveKitTracks = remember(args.roomId, liveKitConnectedRoomId, rawLiveKitTracks) {
+                        LiveRoomStageCoordinator.resolveRoomScopedTracks(
+                            expectedRoomId = args.roomId,
+                            connectedRoomId = liveKitConnectedRoomId,
+                            rawTracks = rawLiveKitTracks
+                        )
+                    }
+                    val scopedRoomViewers = remember(args.roomId, activeRoomViewers) {
+                        LiveRoomStageCoordinator.resolveRoomScopedViewers(args.roomId, activeRoomViewers)
+                    }
+                    val scopedRoomMessages = remember(args.roomId, activeRoomMessages) {
+                        LiveRoomStageCoordinator.resolveRoomScopedMessages(args.roomId, activeRoomMessages)
+                    }
+                    val scopedSeatRequests = remember(args.roomId, activeRoomSeatRequests) {
+                        LiveRoomStageCoordinator.resolveRoomScopedSeatRequests(args.roomId, activeRoomSeatRequests)
+                    }
+                    val scopedSeatReactions = remember(args.roomId, activeRoomSeatReactions) {
+                        LiveRoomStageCoordinator.resolveRoomScopedSeatReactions(args.roomId, activeRoomSeatReactions)
+                    }
                     val onInitLiveKitRenderer = remember(viewModel) {
                         viewModel.liveKitController::initRenderer
                     }
@@ -1123,9 +1180,9 @@ private fun AuthenticatedAppShell(
                         room = room,
                         account = account,
                         seats = scopedRoomSeats,
-                        viewers = activeRoomViewers,
-                        messages = activeRoomMessages,
-                        seatRequests = activeRoomSeatRequests,
+                        viewers = scopedRoomViewers,
+                        messages = scopedRoomMessages,
+                        seatRequests = scopedSeatRequests,
                         dailyTask = activeRoomDailyTask,
                         otherLiveRooms = liveRooms,
                         pkBattles = pkBattles,
@@ -1135,13 +1192,15 @@ private fun AuthenticatedAppShell(
                         initialHostMedia = hostInitialMediaByRoom[room.id],
                         liveKitStatus = liveKitStatus,
                         liveKitMessage = liveKitMessage,
-                        liveKitTracks = liveKitTracks,
+                        liveKitTracks = scopedLiveKitTracks,
                         activeSpeakerUids = activeSpeakerUids,
                         remoteMutedAudioUids = remoteMutedAudioUids,
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
                         youtubeError = youtubeError,
+                        reconnectionGeneration = liveKitReconnectGen,
                         onInitLiveKitRenderer = onInitLiveKitRenderer,
+                        onCameraFirstFrameRendered = viewModel::markLiveKitFirstFrameRendered,
                         onConnectLiveKit = viewModel::connectLiveKitForRoom,
                         onSyncLiveKitControls = viewModel::syncLiveKitControls,
                         onSwitchLiveKitCamera = viewModel::switchLiveKitCamera,
@@ -1168,13 +1227,13 @@ private fun AuthenticatedAppShell(
                         onToggleSeatLock = viewModel::toggleSeatLock,
                         onRequestSeat = viewModel::requestSeat,
                         onSendChat = viewModel::sendRoomChat,
-                        seatReactions = activeRoomSeatReactions,
+                        seatReactions = scopedSeatReactions,
                         onSendSeatEmoji = { preset -> viewModel.sendSeatReaction(room, preset.id) },
                         onSendGift = viewModel::sendVirtualGift,
                         onCreatePkChallenge = viewModel::createPkChallenge,
                         onRespondPk = viewModel::respondToPkBattle,
                         onEndPk = viewModel::endPkBattle,
-                        onOpenRecharge = { navController.navigate(WalletRoute) },
+                        onOpenRecharge = { navController.safeNavigate(WalletRoute, "liveStageRecharge") },
                         onRecordWatchMinute = viewModel::recordRoomWatchMinute,
                         members = members,
                         giftTransactions = giftTransactions,
@@ -1186,7 +1245,7 @@ private fun AuthenticatedAppShell(
                         onDeclineSeatRequest = viewModel::declineSeatRequest,
                         onNavigateToRoom = { target ->
                             if (viewModel.enterRoom(target.id)) {
-                                navController.navigate(LiveStageRoute(target.id)) {
+                                navController.safeNavigate(LiveStageRoute(target.id), "liveStageSwipeRoom") {
                                     popUpTo(LiveStageRoute(room.id)) { inclusive = true }
                                     launchSingleTop = true
                                 }
@@ -1347,7 +1406,7 @@ private fun AuthenticatedAppShell(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 58.dp, bottom = 8.dp)
             )
         }
     }

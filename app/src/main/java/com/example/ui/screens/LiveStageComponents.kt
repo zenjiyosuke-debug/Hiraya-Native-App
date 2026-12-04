@@ -162,6 +162,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
+import com.example.core.LiveRoomRenderPhase
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.NetworkKind
 import com.example.core.NetworkSignalInfo
@@ -1246,11 +1247,18 @@ internal fun StageMultiGuestGrid(
     onTapOwnSeat: (LiveRoomSeat) -> Unit = { onLeaveSeat(room.id, it.seatIndex) },
     onTapGuestForGift: (LiveRoomSeat) -> Unit = {},
     isYouTubeOpen: Boolean = false,
+    renderPhase: LiveRoomRenderPhase = LiveRoomRenderPhase.SECONDARY_UI,
+    reconnectionGeneration: Long = 0L,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val micDecorId = room.setupConfig?.micDecorId ?: "plus"
     val voiceWaveId = room.setupConfig?.voiceWaveId ?: "violet_pulse"
-    val seatByIndex = remember(seats) { seats.associateBy { it.seatIndex } }
+    val seatByIndex = remember(room.id, seats) {
+        seats.asSequence()
+            .filter { it.roomId.isBlank() || it.roomId == room.id }
+            .associateBy { it.seatIndex }
+    }
 
     if (isYouTubeOpen && room.maxSeats > 0) {
         YouTubeStageSeatGrid(
@@ -1276,7 +1284,10 @@ internal fun StageMultiGuestGrid(
             fillLightMode = fillLightMode,
             micDecorId = micDecorId,
             voiceWaveId = voiceWaveId,
+            renderPhase = renderPhase,
+            reconnectionGeneration = reconnectionGeneration,
             onInitLiveKitRenderer = onInitLiveKitRenderer,
+            onCameraFirstFrameRendered = onCameraFirstFrameRendered,
             onToggleSeatLock = onToggleSeatLock,
             onJoinSeat = onJoinSeat,
             onTapOwnSeat = onTapOwnSeat,
@@ -1297,31 +1308,56 @@ internal fun StageMultiGuestGrid(
 
         @Composable
         fun renderSeat(seatIdx: Int, cellWidth: Dp = 68.dp, compactSeat: Boolean = false) {
-            val occupant = seatByIndex[seatIdx]
-            VoiceStageSeatCell(
-                room = room,
-                seatIdx = seatIdx,
-                account = account,
-                isHost = isHost,
-                occupant = occupant,
-                activeReaction = occupant?.uid?.let { seatReactionsByUid[it] },
-                giftTransactions = giftTransactions,
-                liveKitStatus = liveKitStatus,
-                activeSpeakerUids = activeSpeakerUids,
-                remoteMutedAudioUids = remoteMutedAudioUids,
-                localMicEnabled = localMicEnabled,
-                hasAudioPermission = hasAudioPermission,
-                micDecorId = micDecorId,
-                voiceWaveId = voiceWaveId,
-                cellWidth = cellWidth,
-                avatarSize = if (compactSeat) 36.dp else 42.dp,
-                ringSize = if (compactSeat) 42.dp else 48.dp,
-                decorSize = if (compactSeat) 38.dp else 44.dp,
-                onToggleSeatLock = onToggleSeatLock,
-                onJoinSeat = onJoinSeat,
-                onTapOwnSeat = onTapOwnSeat,
-                onTapGuestForGift = onTapGuestForGift
-            )
+            key(room.id, seatIdx) {
+                val occupant = seatByIndex[seatIdx]
+                val isSeatSpeaking = occupant != null && occupant.uid in activeSpeakerUids
+                val isSlotActive = LiveRoomStageCoordinator.isSeatSlotActiveForPhase(
+                    phase = renderPhase,
+                    occupant = occupant,
+                    hasActiveTrack = false,
+                    isSpeaking = isSeatSpeaking
+                )
+                if (!isSlotActive) {
+                    Box(
+                        modifier = Modifier
+                            .width(cellWidth)
+                            .height(if (compactSeat) 58.dp else 66.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (compactSeat) 38.dp else 44.dp)
+                                .background(Color.White.copy(alpha = 0.08f), CircleShape)
+                                .border(0.6.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        )
+                    }
+                } else {
+                    VoiceStageSeatCell(
+                        room = room,
+                        seatIdx = seatIdx,
+                        account = account,
+                        isHost = isHost,
+                        occupant = occupant,
+                        activeReaction = occupant?.uid?.let { seatReactionsByUid[it] },
+                        giftTransactions = giftTransactions,
+                        liveKitStatus = liveKitStatus,
+                        activeSpeakerUids = activeSpeakerUids,
+                        remoteMutedAudioUids = remoteMutedAudioUids,
+                        localMicEnabled = localMicEnabled,
+                        hasAudioPermission = hasAudioPermission,
+                        micDecorId = micDecorId,
+                        voiceWaveId = voiceWaveId,
+                        cellWidth = cellWidth,
+                        avatarSize = if (compactSeat) 36.dp else 42.dp,
+                        ringSize = if (compactSeat) 42.dp else 48.dp,
+                        decorSize = if (compactSeat) 38.dp else 44.dp,
+                        onToggleSeatLock = onToggleSeatLock,
+                        onJoinSeat = onJoinSeat,
+                        onTapOwnSeat = onTapOwnSeat,
+                        onTapGuestForGift = onTapGuestForGift
+                    )
+                }
+            }
         }
 
         Column(
@@ -1569,39 +1605,64 @@ internal fun StageMultiGuestGrid(
                     .background(Color(0xFF1A0F2E).copy(alpha = 0.24f))
                     .border(0.5.dp, Color.White.copy(alpha = 0.16f))
             ) {
-                when (totalBoxes) {
-                    4 -> {
-                        // 2x2 grid: Host + 3 guest slots
-                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            StageHostVideoTile(
-                                room = room,
-                                isHost = isHost,
-                                isHostSpeaking = room.hostUid in activeSpeakerUids,
-                                hostTrack = liveKitTracks[room.hostUid],
-                                liveKitStatus = liveKitStatus,
-                                hostCameraEnabled = hostCameraEnabled,
-                                hostMicEnabled = hostMicEnabled,
-                                hasCameraPermission = hasCameraPermission,
-                                useFrontCamera = useFrontCamera,
-                                filterId = filterId,
-                                beautyAdjust = beautyAdjust,
-                                fillLightMode = fillLightMode,
-                                hostLevel = hostLevel,
-                                voiceWaveId = voiceWaveId,
-                                compact = false,
-                                activeReaction = seatReactionsByUid[room.hostUid],
-                                onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                @Composable
+                fun renderHostVideo(compact: Boolean, tileModifier: Modifier) {
+                    key(room.id, room.hostUid) {
+                        StageHostVideoTile(
+                            room = room,
+                            isHost = isHost,
+                            isHostSpeaking = room.hostUid in activeSpeakerUids,
+                            hostTrack = liveKitTracks[room.hostUid],
+                            liveKitStatus = liveKitStatus,
+                            hostCameraEnabled = hostCameraEnabled,
+                            hostMicEnabled = hostMicEnabled,
+                            hasCameraPermission = hasCameraPermission,
+                            useFrontCamera = useFrontCamera,
+                            filterId = filterId,
+                            beautyAdjust = beautyAdjust,
+                            fillLightMode = fillLightMode,
+                            hostLevel = hostLevel,
+                            voiceWaveId = voiceWaveId,
+                            compact = compact,
+                            activeReaction = seatReactionsByUid[room.hostUid],
+                            reconnectionGeneration = reconnectionGeneration,
+                            onInitLiveKitRenderer = onInitLiveKitRenderer,
+                            onCameraFirstFrameRendered = onCameraFirstFrameRendered,
+                            modifier = tileModifier
+                        )
+                    }
+                }
+
+                @Composable
+                fun renderGuestVideo(seatIdx: Int, tileModifier: Modifier) {
+                    key(room.id, seatIdx) {
+                        val occupant = seatByIndex[seatIdx]
+                        val hasTrack = occupant?.uid?.let { liveKitTracks.containsKey(it) } == true
+                        val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
+                        val isSlotActive = LiveRoomStageCoordinator.isSeatSlotActiveForPhase(
+                            phase = renderPhase,
+                            occupant = occupant,
+                            hasActiveTrack = hasTrack,
+                            isSpeaking = isSpeaking
+                        )
+                        if (!isSlotActive) {
+                            // Zero-shift lightweight shell rendered on Frame 1 for inactive/empty slots
+                            // while active participant cameras and audio attach first.
+                            Box(
+                                modifier = tileModifier
+                                    .background(Color.Black.copy(alpha = 0.20f))
+                                    .border(0.5.dp, Color.White.copy(alpha = 0.14f))
                             )
+                        } else {
                             StageMultiGuestSeatCard(
                                 room = room,
-                                seatIdx = 0,
+                                seatIdx = seatIdx,
                                 account = account,
                                 isHost = isHost,
-                                occupant = seatByIndex[0],
+                                occupant = occupant,
                                 seatReactionsByUid = seatReactionsByUid,
                                 giftTransactions = giftTransactions,
-                                isLocked = 0 in room.lockedSeats,
+                                isLocked = seatIdx in room.lockedSeats,
                                 liveKitStatus = liveKitStatus,
                                 liveKitTracks = liveKitTracks,
                                 activeSpeakerUids = activeSpeakerUids,
@@ -1617,143 +1678,46 @@ internal fun StageMultiGuestGrid(
                                 micDecorId = micDecorId,
                                 voiceWaveId = voiceWaveId,
                                 sofaIconSize = sofaIconSize,
+                                reconnectionGeneration = reconnectionGeneration,
                                 onInitLiveKitRenderer = onInitLiveKitRenderer,
+                                onCameraFirstFrameRendered = onCameraFirstFrameRendered,
                                 onToggleSeatLock = onToggleSeatLock,
                                 onJoinSeat = onJoinSeat,
                                 onTapOwnSeat = onTapOwnSeat,
                                 onTapGuestForGift = onTapGuestForGift,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                modifier = tileModifier
                             )
+                        }
+                    }
+                }
+
+                when (totalBoxes) {
+                    4 -> {
+                        // 2x2 grid: Host + 3 guest slots
+                        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            renderHostVideo(compact = false, tileModifier = Modifier.weight(1f).fillMaxHeight())
+                            renderGuestVideo(seatIdx = 0, tileModifier = Modifier.weight(1f).fillMaxHeight())
                         }
                         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             (1..2).forEach { seatIdx ->
-                                StageMultiGuestSeatCard(
-                                    room = room,
-                                    seatIdx = seatIdx,
-                                    account = account,
-                                    isHost = isHost,
-                                    occupant = seatByIndex[seatIdx],
-                                    seatReactionsByUid = seatReactionsByUid,
-                                    giftTransactions = giftTransactions,
-                                    isLocked = seatIdx in room.lockedSeats,
-                                    liveKitStatus = liveKitStatus,
-                                    liveKitTracks = liveKitTracks,
-                                    activeSpeakerUids = activeSpeakerUids,
-                                    remoteMutedAudioUids = remoteMutedAudioUids,
-                                    localCameraEnabled = localCameraEnabled,
-                                    localMicEnabled = localMicEnabled,
-                                    hasCameraPermission = hasCameraPermission,
-                                    hasAudioPermission = hasAudioPermission,
-                                    useFrontCamera = useFrontCamera,
-                                    filterId = filterId,
-                                    beautyAdjust = beautyAdjust,
-                                    fillLightMode = fillLightMode,
-                                    micDecorId = micDecorId,
-                                    voiceWaveId = voiceWaveId,
-                                    sofaIconSize = sofaIconSize,
-                                    onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                    onToggleSeatLock = onToggleSeatLock,
-                                    onJoinSeat = onJoinSeat,
-                                    onTapOwnSeat = onTapOwnSeat,
-                                    onTapGuestForGift = onTapGuestForGift,
-                                    modifier = Modifier.weight(1f).fillMaxHeight()
-                                )
+                                renderGuestVideo(seatIdx = seatIdx, tileModifier = Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
 
                     6 -> {
-                        // Exact 6-box layout from screenshot: 2x2 Hero Host + Slots 1,2 right + Slots 3,4,5 bottom
+                        // Exact 6-box layout: 2x2 Hero Host + Slots 1,2 right + Slots 3,4,5 bottom
                         Row(modifier = Modifier.weight(2f).fillMaxWidth()) {
-                            StageHostVideoTile(
-                                room = room,
-                                isHost = isHost,
-                                isHostSpeaking = room.hostUid in activeSpeakerUids,
-                                hostTrack = liveKitTracks[room.hostUid],
-                                liveKitStatus = liveKitStatus,
-                                hostCameraEnabled = hostCameraEnabled,
-                                hostMicEnabled = hostMicEnabled,
-                                hasCameraPermission = hasCameraPermission,
-                                useFrontCamera = useFrontCamera,
-                                filterId = filterId,
-                                beautyAdjust = beautyAdjust,
-                                fillLightMode = fillLightMode,
-                                hostLevel = hostLevel,
-                                voiceWaveId = voiceWaveId,
-                                compact = false,
-                                activeReaction = seatReactionsByUid[room.hostUid],
-                                onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                modifier = Modifier.weight(2f).fillMaxHeight()
-                            )
+                            renderHostVideo(compact = false, tileModifier = Modifier.weight(2f).fillMaxHeight())
                             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                 (0..1).forEach { seatIdx ->
-                                    StageMultiGuestSeatCard(
-                                        room = room,
-                                        seatIdx = seatIdx,
-                                        account = account,
-                                        isHost = isHost,
-                                        occupant = seatByIndex[seatIdx],
-                                        seatReactionsByUid = seatReactionsByUid,
-                                        giftTransactions = giftTransactions,
-                                        isLocked = seatIdx in room.lockedSeats,
-                                        liveKitStatus = liveKitStatus,
-                                        liveKitTracks = liveKitTracks,
-                                        activeSpeakerUids = activeSpeakerUids,
-                                        remoteMutedAudioUids = remoteMutedAudioUids,
-                                        localCameraEnabled = localCameraEnabled,
-                                        localMicEnabled = localMicEnabled,
-                                        hasCameraPermission = hasCameraPermission,
-                                        hasAudioPermission = hasAudioPermission,
-                                        useFrontCamera = useFrontCamera,
-                                        filterId = filterId,
-                                        beautyAdjust = beautyAdjust,
-                                        fillLightMode = fillLightMode,
-                                        micDecorId = micDecorId,
-                                        voiceWaveId = voiceWaveId,
-                                        sofaIconSize = sofaIconSize,
-                                        onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                        onToggleSeatLock = onToggleSeatLock,
-                                        onJoinSeat = onJoinSeat,
-                                        onTapOwnSeat = onTapOwnSeat,
-                                        onTapGuestForGift = onTapGuestForGift,
-                                        modifier = Modifier.weight(1f).fillMaxWidth()
-                                    )
+                                    renderGuestVideo(seatIdx = seatIdx, tileModifier = Modifier.weight(1f).fillMaxWidth())
                                 }
                             }
                         }
                         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             (2..4).forEach { seatIdx ->
-                                StageMultiGuestSeatCard(
-                                    room = room,
-                                    seatIdx = seatIdx,
-                                    account = account,
-                                    isHost = isHost,
-                                    occupant = seatByIndex[seatIdx],
-                                    seatReactionsByUid = seatReactionsByUid,
-                                    giftTransactions = giftTransactions,
-                                    isLocked = seatIdx in room.lockedSeats,
-                                    liveKitStatus = liveKitStatus,
-                                    liveKitTracks = liveKitTracks,
-                                    activeSpeakerUids = activeSpeakerUids,
-                                    remoteMutedAudioUids = remoteMutedAudioUids,
-                                    localCameraEnabled = localCameraEnabled,
-                                    localMicEnabled = localMicEnabled,
-                                    hasCameraPermission = hasCameraPermission,
-                                    hasAudioPermission = hasAudioPermission,
-                                    useFrontCamera = useFrontCamera,
-                                    filterId = filterId,
-                                    beautyAdjust = beautyAdjust,
-                                    fillLightMode = fillLightMode,
-                                    micDecorId = micDecorId,
-                                    voiceWaveId = voiceWaveId,
-                                    sofaIconSize = sofaIconSize,
-                                    onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                    onToggleSeatLock = onToggleSeatLock,
-                                    onJoinSeat = onJoinSeat,
-                                    onTapOwnSeat = onTapOwnSeat,
-                                    onTapGuestForGift = onTapGuestForGift,
-                                    modifier = Modifier.weight(1f).fillMaxHeight()
-                                )
+                                renderGuestVideo(seatIdx = seatIdx, tileModifier = Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
@@ -1767,58 +1731,14 @@ internal fun StageMultiGuestGrid(
                                 for (c in 0 until cols) {
                                     val tileIdx = r * cols + c
                                     if (tileIdx == 0) {
-                                        StageHostVideoTile(
-                                            room = room,
-                                            isHost = isHost,
-                                            isHostSpeaking = room.hostUid in activeSpeakerUids,
-                                            hostTrack = liveKitTracks[room.hostUid],
-                                            liveKitStatus = liveKitStatus,
-                                            hostCameraEnabled = hostCameraEnabled,
-                                            hostMicEnabled = hostMicEnabled,
-                                            hasCameraPermission = hasCameraPermission,
-                                            useFrontCamera = useFrontCamera,
-                                            filterId = filterId,
-                                            beautyAdjust = beautyAdjust,
-                                            fillLightMode = fillLightMode,
-                                            hostLevel = hostLevel,
-                                            voiceWaveId = voiceWaveId,
+                                        renderHostVideo(
                                             compact = compactHostTile,
-                                            activeReaction = seatReactionsByUid[room.hostUid],
-                                            onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                            tileModifier = Modifier.weight(1f).fillMaxHeight()
                                         )
                                     } else {
-                                        val seatIdx = tileIdx - 1
-                                        StageMultiGuestSeatCard(
-                                            room = room,
-                                            seatIdx = seatIdx,
-                                            account = account,
-                                            isHost = isHost,
-                                            occupant = seatByIndex[seatIdx],
-                                            seatReactionsByUid = seatReactionsByUid,
-                                            giftTransactions = giftTransactions,
-                                            isLocked = seatIdx in room.lockedSeats,
-                                            liveKitStatus = liveKitStatus,
-                                            liveKitTracks = liveKitTracks,
-                                            activeSpeakerUids = activeSpeakerUids,
-                                            remoteMutedAudioUids = remoteMutedAudioUids,
-                                            localCameraEnabled = localCameraEnabled,
-                                            localMicEnabled = localMicEnabled,
-                                            hasCameraPermission = hasCameraPermission,
-                                            hasAudioPermission = hasAudioPermission,
-                                            useFrontCamera = useFrontCamera,
-                                            filterId = filterId,
-                                            beautyAdjust = beautyAdjust,
-                                            fillLightMode = fillLightMode,
-                                            micDecorId = micDecorId,
-                                            voiceWaveId = voiceWaveId,
-                                            sofaIconSize = sofaIconSize,
-                                            onInitLiveKitRenderer = onInitLiveKitRenderer,
-                                            onToggleSeatLock = onToggleSeatLock,
-                                            onJoinSeat = onJoinSeat,
-                                            onTapOwnSeat = onTapOwnSeat,
-                                            onTapGuestForGift = onTapGuestForGift,
-                                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                        renderGuestVideo(
+                                            seatIdx = tileIdx - 1,
+                                            tileModifier = Modifier.weight(1f).fillMaxHeight()
                                         )
                                     }
                                 }
@@ -1855,7 +1775,10 @@ private fun YouTubeStageSeatGrid(
     fillLightMode: String,
     micDecorId: String,
     voiceWaveId: String,
+    renderPhase: LiveRoomRenderPhase = LiveRoomRenderPhase.SECONDARY_UI,
+    reconnectionGeneration: Long = 0L,
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
     onTapOwnSeat: (LiveRoomSeat) -> Unit,
@@ -1892,36 +1815,52 @@ private fun YouTubeStageSeatGrid(
 
         @Composable
         fun renderGuestTile(seatIdx: Int) {
-            YouTubeStageGuestTile(
-                room = room,
-                seatIdx = seatIdx,
-                account = account,
-                isHost = isHost,
-                occupant = seatByIndex[seatIdx],
-                seatReactionsByUid = seatReactionsByUid,
-                giftTransactions = giftTransactions,
-                isLocked = seatIdx in room.lockedSeats,
-                liveKitStatus = liveKitStatus,
-                liveKitTracks = liveKitTracks,
-                activeSpeakerUids = activeSpeakerUids,
-                remoteMutedAudioUids = remoteMutedAudioUids,
-                localCameraEnabled = localCameraEnabled,
-                localMicEnabled = localMicEnabled,
-                hasCameraPermission = hasCameraPermission,
-                hasAudioPermission = hasAudioPermission,
-                useFrontCamera = useFrontCamera,
-                filterId = filterId,
-                beautyAdjust = beautyAdjust,
-                fillLightMode = fillLightMode,
-                micDecorId = micDecorId,
-                voiceWaveId = voiceWaveId,
-                tileSize = tileSize,
-                onInitLiveKitRenderer = onInitLiveKitRenderer,
-                onToggleSeatLock = onToggleSeatLock,
-                onJoinSeat = onJoinSeat,
-                onTapOwnSeat = onTapOwnSeat,
-                onTapGuestForGift = onTapGuestForGift
-            )
+            key(room.id, seatIdx) {
+                val occupant = seatByIndex[seatIdx]
+                val hasTrack = occupant?.uid?.let { liveKitTracks.containsKey(it) } == true
+                val isSpeaking = occupant != null && occupant.uid in activeSpeakerUids
+                if (!LiveRoomStageCoordinator.isSeatSlotActiveForPhase(renderPhase, occupant, hasTrack, isSpeaking)) {
+                    Box(
+                        modifier = Modifier
+                            .size(tileSize)
+                            .background(Color.Black.copy(alpha = 0.20f))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.14f))
+                    )
+                } else {
+                    YouTubeStageGuestTile(
+                        room = room,
+                        seatIdx = seatIdx,
+                        account = account,
+                        isHost = isHost,
+                        occupant = occupant,
+                        seatReactionsByUid = seatReactionsByUid,
+                        giftTransactions = giftTransactions,
+                        isLocked = seatIdx in room.lockedSeats,
+                        liveKitStatus = liveKitStatus,
+                        liveKitTracks = liveKitTracks,
+                        activeSpeakerUids = activeSpeakerUids,
+                        remoteMutedAudioUids = remoteMutedAudioUids,
+                        localCameraEnabled = localCameraEnabled,
+                        localMicEnabled = localMicEnabled,
+                        hasCameraPermission = hasCameraPermission,
+                        hasAudioPermission = hasAudioPermission,
+                        useFrontCamera = useFrontCamera,
+                        filterId = filterId,
+                        beautyAdjust = beautyAdjust,
+                        fillLightMode = fillLightMode,
+                        micDecorId = micDecorId,
+                        voiceWaveId = voiceWaveId,
+                        tileSize = tileSize,
+                        reconnectionGeneration = reconnectionGeneration,
+                        onInitLiveKitRenderer = onInitLiveKitRenderer,
+                        onCameraFirstFrameRendered = onCameraFirstFrameRendered,
+                        onToggleSeatLock = onToggleSeatLock,
+                        onJoinSeat = onJoinSeat,
+                        onTapOwnSeat = onTapOwnSeat,
+                        onTapGuestForGift = onTapGuestForGift
+                    )
+                }
+            }
         }
 
         Column(
@@ -1934,24 +1873,28 @@ private fun YouTubeStageSeatGrid(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                YouTubeStageHostTile(
-                    room = room,
-                    isHost = isHost,
-                    isHostSpeaking = room.hostUid in activeSpeakerUids,
-                    hostTrack = liveKitTracks[room.hostUid],
-                    liveKitStatus = liveKitStatus,
-                    hostCameraEnabled = hostCameraEnabled,
-                    hostMicEnabled = hostMicEnabled,
-                    hasCameraPermission = hasCameraPermission,
-                    useFrontCamera = useFrontCamera,
-                    filterId = filterId,
-                    beautyAdjust = beautyAdjust,
-                    fillLightMode = fillLightMode,
-                    voiceWaveId = voiceWaveId,
-                    tileSize = tileSize,
-                    activeReaction = seatReactionsByUid[room.hostUid],
-                    onInitLiveKitRenderer = onInitLiveKitRenderer
-                )
+                key(room.id, room.hostUid) {
+                    YouTubeStageHostTile(
+                        room = room,
+                        isHost = isHost,
+                        isHostSpeaking = room.hostUid in activeSpeakerUids,
+                        hostTrack = liveKitTracks[room.hostUid],
+                        liveKitStatus = liveKitStatus,
+                        hostCameraEnabled = hostCameraEnabled,
+                        hostMicEnabled = hostMicEnabled,
+                        hasCameraPermission = hasCameraPermission,
+                        useFrontCamera = useFrontCamera,
+                        filterId = filterId,
+                        beautyAdjust = beautyAdjust,
+                        fillLightMode = fillLightMode,
+                        voiceWaveId = voiceWaveId,
+                        tileSize = tileSize,
+                        activeReaction = seatReactionsByUid[room.hostUid],
+                        reconnectionGeneration = reconnectionGeneration,
+                        onInitLiveKitRenderer = onInitLiveKitRenderer,
+                        onCameraFirstFrameRendered = onCameraFirstFrameRendered
+                    )
+                }
                 for (seatIdx in 0 until (row1Cols - 1)) {
                     renderGuestTile(seatIdx)
                 }
@@ -2000,7 +1943,9 @@ private fun YouTubeStageHostTile(
     voiceWaveId: String,
     tileSize: Dp,
     activeReaction: LiveSeatReaction?,
-    onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean
+    reconnectionGeneration: Long = 0L,
+    onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null
 ) {
     val tileScale = (tileSize.value / 72f).coerceIn(0.68f, 1.24f)
     val effectiveHostSpeaking = isHostSpeaking && hostMicEnabled
@@ -2029,14 +1974,17 @@ private fun YouTubeStageHostTile(
     ) {
         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
             if (showHostLiveKitVideo && hostTrack != null) {
-                key(room.hostUid) {
+                key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostTrack,
                         mirror = isHost && useFrontCamera,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
+                        participantUid = room.hostUid,
+                        reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
+                        onFirstFrameRendered = onCameraFirstFrameRendered,
                         placeholder = {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -2226,7 +2174,9 @@ private fun YouTubeStageGuestTile(
     micDecorId: String,
     voiceWaveId: String,
     tileSize: Dp,
+    reconnectionGeneration: Long = 0L,
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
     onTapOwnSeat: (LiveRoomSeat) -> Unit,
@@ -2290,14 +2240,17 @@ private fun YouTubeStageGuestTile(
         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
             if (occupant != null) {
                 if (showLiveKitVideo && guestTrack != null) {
-                    key(occupant.uid) {
+                    key(room.id, occupant.uid) {
                         LiveKitVideoRendererView(
                             track = guestTrack,
                             mirror = isLocalGuest && useFrontCamera,
                             filterId = if (isLocalGuest) filterId else "none",
                             beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                             fillLightMode = if (isLocalGuest) fillLightMode else "off",
+                            participantUid = occupant.uid,
+                            reconnectionGeneration = reconnectionGeneration,
                             onInitRenderer = onInitLiveKitRenderer,
+                            onFirstFrameRendered = onCameraFirstFrameRendered,
                             placeholder = {
                                 Box(
                                     modifier = Modifier.fillMaxSize(),
@@ -2729,7 +2682,9 @@ private fun StageHostVideoTile(
     voiceWaveId: String,
     compact: Boolean,
     activeReaction: LiveSeatReaction? = null,
+    reconnectionGeneration: Long = 0L,
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val effectiveHostSpeaking = isHostSpeaking && hostMicEnabled
@@ -2768,14 +2723,17 @@ private fun StageHostVideoTile(
             val micIconSize = (12.5f * tileScale).coerceIn(10f, 14.5f).dp
 
             if (showHostLiveKitVideo && hostTrack != null) {
-                key(room.hostUid) {
+                key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostTrack,
                         mirror = isHost && useFrontCamera,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
+                        participantUid = room.hostUid,
+                        reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
+                        onFirstFrameRendered = onCameraFirstFrameRendered,
                         placeholder = {
                             Box(
                                 modifier = Modifier.fillMaxSize(),
@@ -3088,7 +3046,9 @@ private fun StageMultiGuestSeatCard(
     micDecorId: String,
     voiceWaveId: String,
     sofaIconSize: Dp,
+    reconnectionGeneration: Long = 0L,
     onInitLiveKitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
+    onCameraFirstFrameRendered: ((String) -> Unit)? = null,
     onToggleSeatLock: (LiveRoom, Int) -> Unit,
     onJoinSeat: (LiveRoom, Int, Boolean) -> Unit,
     onTapOwnSeat: (LiveRoomSeat) -> Unit,
@@ -3162,14 +3122,17 @@ private fun StageMultiGuestSeatCard(
             if (showLiveKitVideo || showLocalFallbackCamera) {
                 Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     if (showLiveKitVideo && guestTrack != null) {
-                        key(occupant?.uid ?: seatIdx) {
+                        key(room.id, occupant?.uid ?: seatIdx) {
                             LiveKitVideoRendererView(
                                 track = guestTrack,
                                 mirror = isLocalGuest && useFrontCamera,
                                 filterId = if (isLocalGuest) filterId else "none",
                                 beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                                 fillLightMode = if (isLocalGuest) fillLightMode else "off",
+                                participantUid = occupant?.uid.orEmpty(),
+                                reconnectionGeneration = reconnectionGeneration,
                                 onInitRenderer = onInitLiveKitRenderer,
+                                onFirstFrameRendered = onCameraFirstFrameRendered,
                                 placeholder = if (occupant != null) {
                                     {
                                         Box(
