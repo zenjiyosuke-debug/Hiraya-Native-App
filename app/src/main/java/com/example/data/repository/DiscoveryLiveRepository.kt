@@ -9,6 +9,7 @@ import com.example.core.FirestoreRestClient
 import com.example.core.FirestoreRestWrite
 import com.example.core.OperationType
 import com.example.core.SecretsConfig
+import com.example.core.StartupDiagnostics
 import com.example.core.TimeUtils
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
@@ -70,7 +71,10 @@ class DiscoveryLiveRepository(
     private val backendBridge: BackendBridgeClient,
     private val restClient: FirestoreRestClient? = null
 ) {
-    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val backgroundScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO +
+            StartupDiagnostics.coroutineExceptionHandler("DiscoveryLiveRepository", context)
+    )
     private val androidCertSha1: String? by lazy {
         runCatching {
             val pm = context.packageManager

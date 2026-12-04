@@ -7,11 +7,27 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.core.AppContainer
 import com.example.core.DevicePerformance
+import com.example.core.StartupDiagnostics
+import com.example.core.StartupStage
 import java.util.concurrent.TimeUnit
 
 class HirayaApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
+        StartupDiagnostics.beginSession(this)
+        StartupDiagnostics.installUncaughtExceptionHandler(this)
+        StartupDiagnostics.recordStageStarted(StartupStage.PROCESS_INIT, context = this)
         super.onCreate()
+        StartupDiagnostics.recordStageCompleted(StartupStage.PROCESS_INIT, context = this)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        StartupDiagnostics.recordMemoryTrim(level = level, isLowMemory = false, context = this)
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        StartupDiagnostics.recordMemoryTrim(level = 0, isLowMemory = true, context = this)
     }
 
     override fun newImageLoader(): ImageLoader {

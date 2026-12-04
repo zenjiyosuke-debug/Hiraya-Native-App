@@ -16,6 +16,8 @@ import com.example.core.LocationDetectionException
 import com.example.core.LocationErrorKind
 import com.example.core.LocationHelper
 import com.example.core.PermissionUtils
+import com.example.core.StartupDiagnostics
+import com.example.core.StartupStage
 import com.example.core.TimeUtils
 import com.example.data.catalog.DebugGuestPreviewData
 import com.example.data.catalog.HirayaCatalogs
@@ -323,21 +325,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 AccountStreamState.Unauthenticated -> {
                     lastObservedReadyUid = null
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Unauthenticated (AuthScreen)")
+                    StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "Unauthenticated")
                 }
                 is AccountStreamState.NeedsProfile -> {
                     lastObservedReadyUid = null
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> NeedsProfile(uid=${state.firebaseUser.uid})")
+                    StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "NeedsProfile")
                 }
                 is AccountStreamState.Ready -> {
                     val isNewReadySession = lastObservedReadyUid != state.account.uid
                     lastObservedReadyUid = state.account.uid
                     Log.i(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Ready(uid=${state.account.uid}, username=${state.account.username})")
+                    StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_OBSERVER_ACTIVE, detail = "Ready")
                     if (isNewReadySession && _statusIsError.value) {
                         _statusMessage.value = null
                     }
                 }
-                is AccountStreamState.Error ->
+                is AccountStreamState.Error -> {
                     Log.e(AuthRepository.DIAG_TAG, "[Stage 8] Navigation state -> Error(msg=${state.message})")
+                    StartupDiagnostics.recordNavigationFailure("MainViewModel.accountState", state.message)
+                }
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, AccountStreamState.Loading)
@@ -350,14 +357,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     private var dnsWarmedUp = false
 
-    init {
-        observeRealtimePhoneAlerts()
-        observeReadyAccountBootstrap()
-        observeSeatPrefetchWarmup()
-    }
-
     private fun observeSeatPrefetchWarmup() {
-        viewModelScope.launch {
+        viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.seatPrefetchWarmup", getApplication())) {
             combine(readyAccountFlow, liveRooms) { acc, rooms -> acc to rooms }
                 .collect { (acc, rooms) ->
                     if (acc == null || isGuestAccount(acc)) return@collect
@@ -378,7 +379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun observeReadyAccountBootstrap() {
-        viewModelScope.launch {
+        viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.readyAccountBootstrap", getApplication())) {
             readyAccountFlow
                 .distinctUntilChangedBy { it?.uid }
                 .collect { acc ->
@@ -408,7 +409,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun observeRealtimePhoneAlerts() {
-        viewModelScope.launch {
+        viewModelScope.launch(StartupDiagnostics.coroutineExceptionHandler("MainViewModel.realtimePhoneAlerts", getApplication())) {
             readyAccountFlow
                 .distinctUntilChangedBy { it?.uid }
                 .collectLatest { acc ->
@@ -1273,6 +1274,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    init {
+        observeRealtimePhoneAlerts()
+        observeReadyAccountBootstrap()
+        observeSeatPrefetchWarmup()
+        StartupDiagnostics.recordStageCompleted(StartupStage.VIEWMODEL_INITIALIZED, context = getApplication())
+    }
 
     fun selectTab(tab: HirayaMainTab) {
         _activeTab.value = tab

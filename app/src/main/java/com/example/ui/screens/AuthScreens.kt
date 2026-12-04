@@ -41,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Visibility
@@ -54,6 +55,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -88,6 +90,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.repository.AuthRepository
 import com.example.ui.components.NeonCorners
+import com.example.ui.components.StartupDiagnosticsDialog
 import com.example.ui.components.StatusBanner
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
@@ -179,6 +182,8 @@ fun AuthScreen(
     showDebugGuestButton: Boolean = BuildConfig.DEBUG,
     onDebugGuestSignIn: () -> Unit = {}
 ) {
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
+
     LaunchedEffect(attemptSilentSignInOnEnter) {
         if (attemptSilentSignInOnEnter) {
             Log.i(AuthRepository.DIAG_TAG, "[Stage 8] AuthScreen entered; triggering silent sign-in check")
@@ -535,7 +540,32 @@ fun AuthScreen(
                             )
                     )
                 }
+
+                TextButton(
+                    onClick = { showDiagnosticsDialog = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("auth_diagnostics_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BugReport,
+                        contentDescription = null,
+                        tint = HirayaChampagneGold.copy(alpha = 0.8f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.startup_diagnostics_open_button),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            color = HirayaTextSecondary
+                        )
+                    )
+                }
             }
+        }
+
+        if (showDiagnosticsDialog) {
+            StartupDiagnosticsDialog(onDismiss = { showDiagnosticsDialog = false })
         }
     }
 }

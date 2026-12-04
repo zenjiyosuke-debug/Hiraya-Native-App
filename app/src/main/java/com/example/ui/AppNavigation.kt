@@ -22,18 +22,26 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,6 +64,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -63,13 +73,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
+import androidx.navigation.NavOptionsBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.R
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.PermissionUtils
+import com.example.core.StartupDiagnostics
+import com.example.core.StartupStage
 import com.example.data.domain.GlobalRankingEngine
 import com.example.data.model.DiscoveryTab
 import com.example.data.model.GlobalRankCategory
@@ -94,6 +109,7 @@ import com.example.ui.components.MinimizedRoomPipBar
 import com.example.ui.components.NotificationCenterSheet
 import com.example.ui.components.ReportDialog
 import com.example.ui.components.SearchOverlayDialog
+import com.example.ui.components.StartupDiagnosticsDialog
 import com.example.ui.components.StatusBanner
 import com.example.ui.screens.AdminDashboardScreen
 import com.example.ui.screens.AuthScreen
@@ -182,6 +198,21 @@ fun HirayaAppRoot(
         is AccountStreamState.Ready -> AccountShellTarget.Ready(s.account.uid)
     }
 
+    LaunchedEffect(Unit) {
+        StartupDiagnostics.recordStageCompleted(StartupStage.NAVIGATION_ROOT_RENDERED, context = context)
+    }
+
+    LaunchedEffect(shellTarget) {
+        if (shellTarget == AccountShellTarget.Loading) {
+            delay(8_000L)
+            StartupDiagnostics.recordNavigationFailure(
+                stage = "HirayaAppRoot.LoadingStall",
+                detail = "Account stream remained in Loading state > 8000ms",
+                context = context
+            )
+        }
+    }
+
     Crossfade(
         targetState = shellTarget,
         animationSpec = tween(durationMillis = 120),
@@ -204,6 +235,9 @@ fun HirayaAppRoot(
             }
 
             AccountShellTarget.Unauthenticated -> {
+                LaunchedEffect(Unit) {
+                    StartupDiagnostics.recordStageCompleted(StartupStage.AUTH_SCREEN_READY, context = context)
+                }
                 AuthScreen(
                     isSigningIn = isSigningIn,
                     statusMessage = statusMessage,
@@ -231,10 +265,26 @@ fun HirayaAppRoot(
                         onSubmitProfile = viewModel::completeProfile,
                         onSignOut = viewModel::signOut
                     )
+                } else {
+                    LaunchedEffect(target.uid) {
+                        StartupDiagnostics.recordNavigationFailure(
+                            stage = "HirayaAppRoot.NeedsProfile",
+                            detail = "Missing FirebaseUser for uid=${target.uid}",
+                            context = context
+                        )
+                    }
                 }
             }
 
             is AccountShellTarget.Error -> {
+                var showDiagnosticsDialog by remember { mutableStateOf(false) }
+                LaunchedEffect(target.message) {
+                    StartupDiagnostics.recordNavigationFailure(
+                        stage = "HirayaAppRoot.AccountError",
+                        detail = target.message,
+                        context = context
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -257,6 +307,26 @@ fun HirayaAppRoot(
                             onClick = viewModel::signOut,
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { showDiagnosticsDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("error_export_diagnostics_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BugReport,
+                                contentDescription = null,
+                                tint = HirayaChampagneGold,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.startup_diagnostics_open_button))
+                        }
+                    }
+                    if (showDiagnosticsDialog) {
+                        StartupDiagnosticsDialog(onDismiss = { showDiagnosticsDialog = false })
                     }
                 }
             }
@@ -267,15 +337,46 @@ fun HirayaAppRoot(
                     ?.takeIf { it.uid == target.uid }
                     ?: cachedReadyAccount?.takeIf { it.uid == target.uid }
                 if (resolvedAccount != null) {
+                    LaunchedEffect(resolvedAccount.uid) {
+                        StartupDiagnostics.recordStageCompleted(
+                            StartupStage.MAIN_SHELL_READY,
+                            detail = "uid=${resolvedAccount.uid}",
+                            context = context
+                        )
+                    }
                     key(target.uid) {
                         AuthenticatedAppShell(
                             account = resolvedAccount,
                             viewModel = viewModel
                         )
                     }
+                } else {
+                    LaunchedEffect(target.uid) {
+                        StartupDiagnostics.recordNavigationFailure(
+                            stage = "HirayaAppRoot.Ready",
+                            detail = "Missing UserAccount for uid=${target.uid}",
+                            context = context
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+private fun NavHostController.safeNavigate(
+    route: Any,
+    sourceTag: String,
+    builder: NavOptionsBuilder.() -> Unit = {}
+) {
+    runCatching {
+        navigate(route, builder)
+    }.onFailure { err ->
+        StartupDiagnostics.recordNavigationFailure(
+            stage = "navController.navigate($sourceTag)",
+            detail = "Failed navigating to ${route::class.simpleName}",
+            throwable = err
+        )
     }
 }
 
@@ -361,7 +462,7 @@ private fun AuthenticatedAppShell(
         val roomId = pendingRoomNavigationId
         if (!roomId.isNullOrBlank()) {
             viewModel.consumePendingRoomNavigation()
-            navController.navigate(LiveStageRoute(roomId)) {
+            navController.safeNavigate(LiveStageRoute(roomId), "pendingRoomNavigation") {
                 launchSingleTop = true
             }
         }
@@ -491,17 +592,17 @@ private fun AuthenticatedAppShell(
                                             onDetectGpsLocation = viewModel::detectCurrentCity,
                                             onEnterRoom = { room ->
                                                 if (viewModel.enterRoom(room.id)) {
-                                                    navController.navigate(LiveStageRoute(room.id)) {
+                                                    navController.safeNavigate(LiveStageRoute(room.id), "discoveryEnterRoom") {
                                                         launchSingleTop = true
                                                     }
                                                 }
                                             },
                                             onOpenLiveSetup = {
-                                                navController.navigate(LiveSetupRoute()) {
+                                                navController.safeNavigate(LiveSetupRoute(), "discoveryLiveSetup") {
                                                     launchSingleTop = true
                                                 }
                                             },
-                                            onOpenEvents = { navController.navigate(EventsRoute) },
+                                            onOpenEvents = { navController.safeNavigate(EventsRoute, "discoveryEvents") },
                                             showInlineTabs = useRail,
                                             nonFeaturedTopPadding = topChromeHeightDp,
                                             discoveryRecommendations = discoveryRecommendations
@@ -520,13 +621,13 @@ private fun AuthenticatedAppShell(
                                                 discoveryRecommendations = discoveryRecommendations,
                                                 onEnterRoom = { room ->
                                                     if (viewModel.enterRoom(room.id)) {
-                                                        navController.navigate(LiveStageRoute(room.id)) {
+                                                        navController.safeNavigate(LiveStageRoute(room.id), "partyEnterRoom") {
                                                             launchSingleTop = true
                                                         }
                                                     }
                                                 },
                                                 onStartPartyRoom = { t ->
-                                                    navController.navigate(LiveSetupRoute(t.value)) {
+                                                    navController.safeNavigate(LiveSetupRoute(t.value), "partyStartRoom") {
                                                         launchSingleTop = true
                                                     }
                                                 }
@@ -674,13 +775,13 @@ private fun AuthenticatedAppShell(
                                                 myGifts = giftTransactions.filter {
                                                     it.receiverUid == account.uid || it.senderUid == account.uid
                                                 },
-                                                onOpenWallet = { navController.navigate(WalletRoute) },
-                                                onOpenEvents = { navController.navigate(EventsRoute) },
-                                                onOpenSettings = { navController.navigate(SettingsRoute) },
-                                                onOpenAdmin = { navController.navigate(AdminRoute) },
+                                                onOpenWallet = { navController.safeNavigate(WalletRoute, "profileWallet") },
+                                                onOpenEvents = { navController.safeNavigate(EventsRoute, "profileEvents") },
+                                                onOpenSettings = { navController.safeNavigate(SettingsRoute, "profileSettings") },
+                                                onOpenAdmin = { navController.safeNavigate(AdminRoute, "profileAdmin") },
                                                 onEnterRoom = { room ->
                                                     if (viewModel.enterRoom(room.id)) {
-                                                        navController.navigate(LiveStageRoute(room.id)) {
+                                                        navController.safeNavigate(LiveStageRoute(room.id), "profileEnterRoom") {
                                                             launchSingleTop = true
                                                         }
                                                     }
@@ -711,13 +812,13 @@ private fun AuthenticatedAppShell(
                                             unreadNotifications = unreadNotifications,
                                             onOpenSearch = { showSearch = true },
                                             onOpenNotifications = { showNotifications = true },
-                                            onOpenWallet = { navController.navigate(WalletRoute) },
+                                            onOpenWallet = { navController.safeNavigate(WalletRoute, "topBarWallet") },
                                             isDiscoveryHome = isDiscoveryHome,
                                             isFeaturedMode = isFeaturedDiscoveryMode,
                                             useRail = useRail,
                                             activeDiscoveryTab = discoveryTab,
                                             onSelectDiscoveryTab = viewModel::selectDiscoveryTab,
-                                            onOpenEvents = { navController.navigate(EventsRoute) },
+                                            onOpenEvents = { navController.safeNavigate(EventsRoute, "topBarEvents") },
                                             activeCategory = discoveryCategory,
                                             onSelectCategory = viewModel::selectDiscoveryCategory
                                         )
@@ -738,7 +839,7 @@ private fun AuthenticatedAppShell(
                                             room = minimizedRoom,
                                             onRestore = {
                                                 viewModel.restoreMinimizedRoom()
-                                                navController.navigate(LiveStageRoute(minimizedRoom.id)) {
+                                                navController.safeNavigate(LiveStageRoute(minimizedRoom.id), "restoreMinimizedRoom") {
                                                     launchSingleTop = true
                                                 }
                                             },
@@ -777,7 +878,7 @@ private fun AuthenticatedAppShell(
                             setupConfig = setup,
                             initialMedia = initialMedia
                         ) { roomId ->
-                            navController.navigate(LiveStageRoute(roomId)) {
+                            navController.safeNavigate(LiveStageRoute(roomId), "goLiveCreated") {
                                 popUpTo<LiveSetupRoute> { inclusive = true }
                                 launchSingleTop = true
                             }

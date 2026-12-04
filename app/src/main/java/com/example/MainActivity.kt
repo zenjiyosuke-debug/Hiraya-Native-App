@@ -32,6 +32,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.example.core.StartupDiagnostics
+import com.example.core.StartupStage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -112,6 +114,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         val activityCreateElapsedMs = SystemClock.elapsedRealtime()
         super.onCreate(savedInstanceState)
+        StartupDiagnostics.recordStageStarted(
+            StartupStage.ACTIVITY_CREATED,
+            detail = "introCompletedInProcess=$introCompletedInProcess",
+            context = applicationContext
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             splashScreen.setOnExitAnimationListener { splashScreenView ->
                 splashScreenView.remove()
@@ -154,6 +161,11 @@ class MainActivity : ComponentActivity() {
             composeContainer.visibility = View.VISIBLE
             warmUpInBackground()
             mountComposeHost(introFinished = true)
+            StartupDiagnostics.recordStageCompleted(
+                StartupStage.ACTIVITY_CREATED,
+                detail = "warmReentry=true",
+                context = applicationContext
+            )
             return
         }
 
@@ -181,6 +193,7 @@ class MainActivity : ComponentActivity() {
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
                 surfaceReady = true
+                StartupDiagnostics.recordMediaPlayerEvent("surface_created", context = applicationContext)
                 runCatching { mediaPlayer?.setDisplay(holder) }
                 updateSurfaceCenterCropLayout()
             }
@@ -191,6 +204,7 @@ class MainActivity : ComponentActivity() {
 
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 surfaceReady = false
+                StartupDiagnostics.recordMediaPlayerEvent("surface_destroyed", context = applicationContext)
                 runCatching { mediaPlayer?.setDisplay(null) }
             }
         })
@@ -227,6 +241,7 @@ class MainActivity : ComponentActivity() {
         splashOverlay.post {
             if (isFinishing || isDestroyed) return@post
 
+            StartupDiagnostics.recordStageCompleted(StartupStage.SPLASH_SHOWN, context = applicationContext)
             warmUpInBackground()
             preparePromoMediaPlayer()
 
@@ -247,9 +262,11 @@ class MainActivity : ComponentActivity() {
             val delayMs = (targetWaitAfterCreateMs - postCreateElapsed).coerceIn(240L, targetWaitAfterCreateMs)
             mainHandler.postDelayed(checkAndPlayRunnable, delayMs)
         }
+        StartupDiagnostics.recordStageCompleted(StartupStage.ACTIVITY_CREATED, context = applicationContext)
     }
 
     private fun preparePromoMediaPlayer() {
+        StartupDiagnostics.recordStageStarted(StartupStage.MEDIA_PLAYER_PREPARING, context = applicationContext)
         try {
             val mp = MediaPlayer()
             mediaPlayer = mp
@@ -263,6 +280,7 @@ class MainActivity : ComponentActivity() {
             resources.openRawResourceFd(R.raw.promo_intro).use { afd ->
                 mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
             }
+            StartupDiagnostics.recordMediaPlayerEvent("data_source_set", "raw/promo_intro", applicationContext)
             promoSurfaceView?.holder?.let { holder ->
                 if (surfaceReady && holder.surface?.isValid == true) {
                     runCatching { mp.setDisplay(holder) }
@@ -276,7 +294,8 @@ class MainActivity : ComponentActivity() {
                     updateSurfaceCenterCropLayout()
                 }
             }
-            mp.setOnInfoListener { _, what, _ ->
+            mp.setOnInfoListener { _, what, extra ->
+                StartupDiagnostics.recordMediaPlayerInfo(what, extra, applicationContext)
                 if (what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START && !firstVideoFrameRendered) {
                     firstVideoFrameRendered = true
                     if (videoStarted && !splashRevealStarted && !videoExiting) {
@@ -287,6 +306,11 @@ class MainActivity : ComponentActivity() {
             }
             mp.setOnPreparedListener { preparedPlayer ->
                 videoPrepared = true
+                StartupDiagnostics.recordStageCompleted(
+                    StartupStage.MEDIA_PLAYER_PREPARED,
+                    detail = "${preparedPlayer.videoWidth}x${preparedPlayer.videoHeight}",
+                    context = applicationContext
+                )
                 if (preparedPlayer.videoWidth > 0 && preparedPlayer.videoHeight > 0) {
                     videoWidth = preparedPlayer.videoWidth
                     videoHeight = preparedPlayer.videoHeight
@@ -297,16 +321,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
             mp.setOnCompletionListener {
+                StartupDiagnostics.recordMediaPlayerEvent("completed", context = applicationContext)
                 beginVideoExit()
             }
             mp.setOnErrorListener { _, what, extra ->
                 Log.w(TAG, "Promo MediaPlayer error what=$what extra=$extra")
+                StartupDiagnostics.recordMediaPlayerError(
+                    what = what,
+                    extra = extra,
+                    stateSnapshot = "prepared=$videoPrepared started=$videoStarted surface=$surfaceReady exiting=$videoExiting",
+                    context = applicationContext
+                )
                 beginVideoExit()
                 true
             }
             mp.prepareAsync()
+            StartupDiagnostics.recordMediaPlayerEvent("prepare_async_called", context = applicationContext)
         } catch (e: Exception) {
             Log.w(TAG, "Failed preparing promo MediaPlayer", e)
+            StartupDiagnostics.recordMediaPlayerException("preparePromoMediaPlayer", e, applicationContext)
             beginVideoExit()
         }
     }
@@ -342,12 +375,15 @@ class MainActivity : ComponentActivity() {
 
     private fun startMediaPlayback(mp: MediaPlayer) {
         if (!videoPrepared || videoExiting) return
+        StartupDiagnostics.recordStageStarted(StartupStage.INTRO_VIDEO_STARTED, context = applicationContext)
         runCatching {
             currentVolume = 0f
             mp.setVolume(0f, 0f)
             if (!mp.isPlaying) {
                 mp.start()
             }
+            StartupDiagnostics.recordStageCompleted(StartupStage.INTRO_VIDEO_STARTED, context = applicationContext)
+            StartupDiagnostics.recordMediaPlayerEvent("playback_started", context = applicationContext)
             audioFadeAnimator?.cancel()
             audioFadeAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = 220L
@@ -362,15 +398,25 @@ class MainActivity : ComponentActivity() {
             }
         }.onFailure {
             Log.w(TAG, "Failed starting promo video", it)
+            StartupDiagnostics.recordMediaPlayerException("startMediaPlayback", it, applicationContext)
             beginVideoExit()
         }
     }
 
     private fun warmUpInBackground() {
-        lifecycleScope.launch(Dispatchers.IO) {
+        StartupDiagnostics.recordStageStarted(StartupStage.BACKGROUND_WARMUP, context = applicationContext)
+        val diagHandler = StartupDiagnostics.coroutineExceptionHandler("MainActivity.warmUpInBackground", applicationContext)
+        lifecycleScope.launch(Dispatchers.IO + diagHandler) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
             runCatching { ComposeAppHost.warmAppCheck(this@MainActivity, intent) }
+                .onFailure { StartupDiagnostics.recordNonFatalException(applicationContext, "warmAppCheck", it) }
             runCatching { com.example.core.AppContainer.getOrCreate(applicationContext) }
+                .onSuccess {
+                    StartupDiagnostics.recordStageCompleted(StartupStage.BACKGROUND_WARMUP, context = applicationContext)
+                }
+                .onFailure {
+                    StartupDiagnostics.recordNonFatalException(applicationContext, "AppContainer.getOrCreate", it)
+                }
         }
     }
 
@@ -449,10 +495,85 @@ class MainActivity : ComponentActivity() {
         if (composeMounted || isFinishing || isDestroyed) return
         val container = composeHostContainer ?: return
         composeMounted = true
+        if (!introFinished) {
+            StartupDiagnostics.recordStageStarted(StartupStage.COMPOSE_PREMOUNT, context = applicationContext)
+        }
+        StartupDiagnostics.recordStageStarted(
+            StartupStage.COMPOSE_MOUNTED,
+            detail = "introFinished=$introFinished",
+            context = applicationContext
+        )
         runCatching {
             ComposeAppHost.mount(this, container, intent, introFinished)
+        }.onSuccess {
+            if (!introFinished) {
+                StartupDiagnostics.recordStageCompleted(StartupStage.COMPOSE_PREMOUNT, context = applicationContext)
+            }
+            StartupDiagnostics.recordStageCompleted(
+                StartupStage.COMPOSE_MOUNTED,
+                detail = "introFinished=$introFinished",
+                context = applicationContext
+            )
         }.onFailure { err ->
             Log.e(TAG, "Failed mounting ComposeAppHost", err)
+            composeMounted = false
+            StartupDiagnostics.recordNavigationFailure(
+                stage = "ComposeAppHost.mount",
+                detail = "Compose mount threw exception (introFinished=$introFinished)",
+                throwable = err,
+                context = applicationContext
+            )
+            showComposeMountRecovery(container, introFinished, err)
+        }
+    }
+
+    private fun showComposeMountRecovery(container: ViewGroup, introFinished: Boolean, error: Throwable) {
+        runCatching {
+            container.removeAllViews()
+            container.alpha = 1f
+            container.visibility = View.VISIBLE
+            val dp = resources.displayMetrics.density
+            val layout = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setBackgroundColor(AndroidColor.parseColor("#171B2B"))
+                val pad = (24 * dp).toInt()
+                setPadding(pad, pad, pad, pad)
+            }
+            val title = android.widget.TextView(this).apply {
+                text = getString(R.string.startup_diagnostics_title)
+                setTextColor(AndroidColor.parseColor("#E6C068"))
+                textSize = 20f
+                gravity = Gravity.CENTER
+            }
+            val msg = android.widget.TextView(this).apply {
+                text = "Unable to initialize interface: ${error.javaClass.simpleName}: ${error.message ?: "unknown error"}"
+                setTextColor(AndroidColor.WHITE)
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(0, (12 * dp).toInt(), 0, (18 * dp).toInt())
+            }
+            val exportBtn = android.widget.Button(this).apply {
+                text = getString(R.string.startup_diagnostics_share_button)
+                minimumHeight = (48 * dp).toInt()
+                setOnClickListener {
+                    runCatching {
+                        startActivity(StartupDiagnostics.createShareIntent(this@MainActivity))
+                    }
+                }
+            }
+            val retryBtn = android.widget.Button(this).apply {
+                text = "Retry Launch"
+                minimumHeight = (48 * dp).toInt()
+                setOnClickListener {
+                    mountComposeHost(introFinished = introFinished)
+                }
+            }
+            layout.addView(title)
+            layout.addView(msg)
+            layout.addView(exportBtn)
+            layout.addView(retryBtn)
+            container.addView(layout)
         }
     }
 
@@ -461,6 +582,12 @@ class MainActivity : ComponentActivity() {
             ComposeAppHost.setIntroFinished(true)
         }.onFailure { err ->
             Log.w(TAG, "Failed updating ComposeAppHost intro state", err)
+            StartupDiagnostics.recordNavigationFailure(
+                stage = "ComposeAppHost.setIntroFinished",
+                detail = "Failed updating intro completion state",
+                throwable = err,
+                context = applicationContext
+            )
         }
     }
 
@@ -523,6 +650,7 @@ class MainActivity : ComponentActivity() {
                         splashOverlayContainer?.visibility = View.GONE
                         releasePromoMediaPlayer()
                         introCompletedInProcess = true
+                        StartupDiagnostics.recordStageCompleted(StartupStage.INTRO_VIDEO_EXITED, context = applicationContext)
                     }
                     .start()
             }
@@ -538,10 +666,12 @@ class MainActivity : ComponentActivity() {
             releasePromoMediaPlayer()
             introCompletedInProcess = true
             notifyComposeIntroFinished()
+            StartupDiagnostics.recordStageCompleted(StartupStage.INTRO_VIDEO_EXITED, context = applicationContext)
         }
     }
 
     private fun releasePromoMediaPlayer() {
+        StartupDiagnostics.recordMediaPlayerEvent("releasing", context = applicationContext)
         audioFadeAnimator?.cancel()
         audioFadeAnimator = null
         mediaPlayer?.let { mp ->
@@ -596,7 +726,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        StartupDiagnostics.markForegroundState(inForeground = true, context = applicationContext)
+    }
+
+    override fun onStop() {
+        StartupDiagnostics.markForegroundState(inForeground = false, context = applicationContext)
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        if (isFinishing) {
+            StartupDiagnostics.markCleanExit(applicationContext)
+        }
         pendingVideoRunnable?.let { mainHandler.removeCallbacks(it) }
         firstFrameFallbackRunnable?.let { mainHandler.removeCallbacks(it) }
         preloadClassesRunnable?.let { mainHandler.removeCallbacks(it) }

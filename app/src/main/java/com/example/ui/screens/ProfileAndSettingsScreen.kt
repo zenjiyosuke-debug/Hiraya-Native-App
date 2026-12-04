@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -80,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +93,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.PermissionUtils
 import com.example.core.TimeUtils
 import com.example.data.model.FollowRelation
@@ -112,6 +116,7 @@ import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.StartupDiagnosticsDialog
 import com.example.ui.components.formatCompactCount
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaAmber
@@ -1449,6 +1454,7 @@ fun SettingsScreen(
     var coverUri by remember { mutableStateOf<Uri?>(null) }
     var appealSubject by remember { mutableStateOf("") }
     var appealMessage by remember { mutableStateOf("") }
+    var showDiagnosticsDialog by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) avatarUri = uri
@@ -1620,6 +1626,20 @@ fun SettingsScreen(
                 Text("Submit Appeal")
             }
 
+            Text("Diagnostics & Support", style = MaterialTheme.typography.titleSmall.copy(color = HirayaGold))
+            OutlinedButton(
+                onClick = { showDiagnosticsDialog = true },
+                border = BorderStroke(1.dp, HirayaBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_export_diagnostics_button")
+            ) {
+                Icon(Icons.Rounded.BugReport, contentDescription = null, tint = HirayaGold, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.startup_diagnostics_open_button))
+            }
+
             Spacer(Modifier.height(6.dp))
             Button(
                 onClick = onSignOut,
@@ -1632,6 +1652,9 @@ fun SettingsScreen(
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+    if (showDiagnosticsDialog) {
+        StartupDiagnosticsDialog(onDismiss = { showDiagnosticsDialog = false })
     }
     }
 }

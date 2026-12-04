@@ -11,4 +11,13 @@
     <string name="nav_me">Me</string>
     <string name="continue_guest_debug">Continue as Guest (Debug)</string>
     <string name="debug_guest_hint">Debug preview only · Disabled in release builds</string>
+    <string name="startup_diagnostics_title">Startup Diagnostics</string>
+    <string name="startup_diagnostics_subtitle">Inspect last completed stage, crash type, MediaPlayer status, and export logs</string>
+    <string name="startup_diagnostics_open_button">Startup Diagnostics &amp; Export Logs</string>
+    <string name="startup_diagnostics_share_button">Share Log File</string>
+    <string name="startup_diagnostics_save_button">Save to Device</string>
+    <string name="startup_diagnostics_copy_button">Copy Logs</string>
+    <string name="startup_diagnostics_close_button">Close</string>
+    <string name="startup_diagnostics_copied_hint">Diagnostic report copied to clipboard</string>
+    <string name="startup_diagnostics_saved_hint">Diagnostic report saved to device</string>
 </resources>

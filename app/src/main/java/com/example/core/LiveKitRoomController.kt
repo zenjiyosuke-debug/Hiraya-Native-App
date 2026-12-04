@@ -48,7 +48,10 @@ class LiveKitRoomController(
     private val appContext: Context,
     private val backendBridge: BackendBridgeClient
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            StartupDiagnostics.coroutineExceptionHandler("LiveKitRoomController", appContext)
+    )
     private val sharedEglBase: EglBase by lazy { EglBase.create() }
 
     private var room: Room? = null

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="hiraya_diagnostics"
+        path="hiraya_diagnostics/" />
+    <cache-path
+        name="hiraya_diag_cache"
+        path="hiraya_diagnostics/" />
+</paths>

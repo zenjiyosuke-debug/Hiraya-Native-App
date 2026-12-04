@@ -18,6 +18,8 @@ media3 = "1.9.0"
 okhttp = "4.12.0"
 playServicesLocation = "21.3.0"
 junit = "4.13.2"
+robolectric = "4.16.1"
+androidxTestCore = "1.7.0"
 secretsGradlePlugin = "2.0.1"
 livekit = "2.30.0"
 
@@ -63,6 +65,9 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core", version.ref = "androidxTestCore" }
+androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
