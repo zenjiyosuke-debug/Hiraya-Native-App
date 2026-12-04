@@ -261,22 +261,33 @@ object AuthValidation {
     fun mapFirebaseAuthError(
         errorCode: String?,
         fallbackMessage: String? = null,
-        isSignUp: Boolean = false
+        isSignUp: Boolean = false,
+        isGoogleSignIn: Boolean = false
     ): String {
         return when (errorCode?.uppercase(Locale.US)) {
             "ERROR_EMAIL_ALREADY_IN_USE",
             "EMAIL_EXISTS" ->
                 "An account with this email already exists. Try signing in instead."
 
+            "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL",
+            "ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL" ->
+                "An account already exists with this email using a different sign-in method. Sign in with your original method first."
+
             "ERROR_INVALID_EMAIL",
             "INVALID_EMAIL" ->
                 "Please enter a valid email address."
 
             "ERROR_WRONG_PASSWORD",
-            "ERROR_USER_NOT_FOUND",
+            "ERROR_USER_NOT_FOUND" ->
+                "Incorrect email or password. Please check your details and try again."
+
             "ERROR_INVALID_CREDENTIAL",
             "INVALID_LOGIN_CREDENTIALS" ->
-                "Incorrect email or password. Please check your details and try again."
+                if (isGoogleSignIn) {
+                    "Google Sign-In credentials could not be verified. Please try again."
+                } else {
+                    "Incorrect email or password. Please check your details and try again."
+                }
 
             "ERROR_WEAK_PASSWORD",
             "WEAK_PASSWORD" ->
@@ -286,16 +297,25 @@ object AuthValidation {
             "USER_DISABLED" ->
                 "This account has been disabled. Please contact HIRAYA support."
 
+            "ERROR_USER_TOKEN_EXPIRED",
+            "USER_TOKEN_EXPIRED",
+            "ERROR_INVALID_USER_TOKEN",
+            "INVALID_USER_TOKEN" ->
+                "Your sign-in session expired. Please sign in again."
+
             "ERROR_TOO_MANY_REQUESTS",
             "TOO_MANY_ATTEMPTS_TRY_LATER" ->
                 "Too many attempts right now. Please wait a moment and try again."
 
             "ERROR_OPERATION_NOT_ALLOWED",
             "OPERATION_NOT_ALLOWED" ->
-                if (isSignUp) {
-                    "Email/Password registration is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
-                } else {
-                    "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
+                when {
+                    isGoogleSignIn ->
+                        "Google Sign-In is not enabled in Firebase Authentication yet. Enable Google in Firebase Console or sign in with email and password."
+                    isSignUp ->
+                        "Email/Password registration is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
+                    else ->
+                        "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
                 }
 
             "ERROR_NETWORK_REQUEST_FAILED" ->
@@ -306,12 +326,18 @@ object AuthValidation {
 
             else -> {
                 val clean = fallbackMessage?.trim().orEmpty()
-                if (clean.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true)) {
+                if (!isGoogleSignIn && clean.contains("INVALID_LOGIN_CREDENTIALS", ignoreCase = true)) {
                     "Incorrect email or password. Please check your details and try again."
                 } else if (clean.contains("OPERATION_NOT_ALLOWED", ignoreCase = true)) {
-                    "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
+                    if (isGoogleSignIn) {
+                        "Google Sign-In is not enabled in Firebase Authentication yet. Enable Google in Firebase Console or sign in with email and password."
+                    } else {
+                        "Email/Password sign-in is not enabled in Firebase Authentication yet. Enable Email/Password in Firebase Console or continue with Google."
+                    }
                 } else if (clean.isNotBlank()) {
                     clean
+                } else if (isGoogleSignIn) {
+                    "Unable to sign in with Google right now. Please try again."
                 } else if (isSignUp) {
                     "Unable to create your account right now. Please try again."
                 } else {

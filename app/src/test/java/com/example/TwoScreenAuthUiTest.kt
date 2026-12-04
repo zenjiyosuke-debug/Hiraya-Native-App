@@ -92,17 +92,21 @@ class TwoScreenAuthUiTest {
         composeRule.onNodeWithTag("signin_forgot_password_button").assertExists()
         composeRule.onNodeWithTag("signin_submit_button").assertExists()
         composeRule.onNodeWithTag("google_sign_in_button").assertExists()
+        composeRule.onNodeWithTag("navigate_to_signup_button").assertExists()
+        composeRule.onNodeWithText("Don't have an account?", substring = true).assertExists()
+        composeRule.onNodeWithText("Create Account", substring = true).assertExists()
         composeRule.onNodeWithTag("signup_screen").assertDoesNotExist()
         composeRule.onNodeWithTag("signup_confirm_password_input").assertDoesNotExist()
         composeRule.onNodeWithTag("signup_gender_male").assertDoesNotExist()
         composeRule.onNodeWithTag("signup_birthdate_field").assertDoesNotExist()
 
-        // Navigate via "Don't have an account? Sign Up" -> dedicated Sign Up screen
+        // Navigate via "Don't have an account? Create Account" -> dedicated Sign Up screen
         composeRule.onNodeWithTag("navigate_to_signup_button").performScrollTo().performClick()
         composeRule.mainClock.advanceTimeBy(350L)
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("signup_screen").assertExists()
+        composeRule.onNodeWithText("Back to Sign In").assertExists()
         composeRule.onNodeWithTag("signup_email_input").assertExists()
         composeRule.onNodeWithTag("signup_display_name_input").assertExists()
         composeRule.onNodeWithTag("signup_password_input").assertExists()
@@ -124,7 +128,7 @@ class TwoScreenAuthUiTest {
         composeRule.onNodeWithTag("signin_screen").assertExists()
         composeRule.onNodeWithTag("signup_screen").assertDoesNotExist()
 
-        // Navigate to Sign Up again and return via top Back arrow
+        // Navigate to Sign Up again and return via top Back to Sign In button
         composeRule.onNodeWithTag("navigate_to_signup_button").performScrollTo().performClick()
         composeRule.mainClock.advanceTimeBy(350L)
         composeRule.waitForIdle()

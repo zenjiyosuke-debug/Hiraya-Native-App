@@ -180,6 +180,19 @@ class AuthValidationAndIdTest {
 
         val networkErr = AuthValidation.mapFirebaseAuthError("ERROR_NETWORK_REQUEST_FAILED")
         assertTrue(networkErr.contains("internet", ignoreCase = true))
+
+        val googleInvalidCred = AuthValidation.mapFirebaseAuthError("ERROR_INVALID_CREDENTIAL", isGoogleSignIn = true)
+        assertFalse(googleInvalidCred.contains("Incorrect email or password", ignoreCase = true))
+        assertTrue(googleInvalidCred.contains("Google Sign-In", ignoreCase = true))
+
+        val googleConflict = AuthValidation.mapFirebaseAuthError(
+            "ERROR_ACCOUNT_EXISTS_WITH_DIFFERENT_CREDENTIAL",
+            isGoogleSignIn = true
+        )
+        assertTrue(googleConflict.contains("different sign-in method", ignoreCase = true))
+
+        val googleDisabled = AuthValidation.mapFirebaseAuthError("ERROR_OPERATION_NOT_ALLOWED", isGoogleSignIn = true)
+        assertTrue(googleDisabled.contains("Google Sign-In is not enabled", ignoreCase = true))
     }
 
     @Test

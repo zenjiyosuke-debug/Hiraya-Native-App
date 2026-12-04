@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -203,17 +204,28 @@ fun SignUpScreen(
                     .widthIn(max = 428.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
+                TextButton(
                     onClick = onNavigateToSignIn,
                     enabled = !isSigningUp,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     modifier = Modifier
-                        .size(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("signup_back_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.auth_back_to_signin),
-                        tint = HirayaTextPrimary
+                        tint = HirayaTextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.auth_back_to_signin),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            color = HirayaTextPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
                     )
                 }
                 Spacer(Modifier.weight(1f))

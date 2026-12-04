@@ -63,7 +63,7 @@
     <string name="auth_signing_in_button">Signing In…</string>
     <string name="auth_or_divider">or</string>
     <string name="auth_no_account_prompt">Don\'t have an account?</string>
-    <string name="auth_go_to_signup">Sign Up</string>
+    <string name="auth_go_to_signup">Create Account</string>
     <string name="auth_signup_title">Create Your Account</string>
     <string name="auth_signup_subtitle">Join HIRAYA and receive your permanent unique HIRAYA ID.</string>
     <string name="auth_display_name_label">Display Name</string>

@@ -517,8 +517,44 @@ fun SignInScreen(
                             }
                         }
 
+                        // Clearly visible Create Account navigation directly below Google Sign-In
+                        Surface(
+                            color = HirayaSurfaceElevated.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, HirayaBorder.copy(alpha = 0.9f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            TextButton(
+                                onClick = onNavigateToSignUp,
+                                enabled = !isSigningIn,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("navigate_to_signup_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.auth_no_account_prompt),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = HirayaTextSecondary,
+                                        fontSize = 13.sp
+                                    )
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.auth_go_to_signup),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = HirayaPinkSoft,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                )
+                            }
+                        }
+
                         // Debug-only Guest Preview button (strictly disabled in release builds)
                         if (showDebugGuestButton && BuildConfig.DEBUG) {
+                            HorizontalDivider(color = HirayaBorder.copy(alpha = 0.55f))
                             OutlinedButton(
                                 onClick = {
                                     Log.i(AuthRepository.DIAG_TAG, "[DebugGuest] Continue as Guest (Debug) tapped")
@@ -562,32 +598,6 @@ fun SignInScreen(
                             )
                         }
                     }
-                }
-
-                // Navigation link to dedicated Sign Up screen
-                TextButton(
-                    onClick = onNavigateToSignUp,
-                    enabled = !isSigningIn,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("navigate_to_signup_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.auth_no_account_prompt),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = HirayaTextSecondary,
-                            fontSize = 13.sp
-                        )
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.auth_go_to_signup),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = HirayaPinkSoft,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    )
                 }
 
                 HirayaCrownDivider()
