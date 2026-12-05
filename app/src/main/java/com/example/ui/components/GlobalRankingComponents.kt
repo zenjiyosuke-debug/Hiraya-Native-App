@@ -578,7 +578,7 @@ fun GlobalRankingRowCard(
                     }
                     if (entry.isTrending && !isRich) {
                         Surface(
-                            color = HirayaMagenta.copy(alpha = if (lightTheme) 0.14f else 0.25f),
+                            color = HirayaGold.copy(alpha = if (lightTheme) 0.14f else 0.25f),
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Row(

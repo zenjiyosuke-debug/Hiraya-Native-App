@@ -313,10 +313,10 @@ fun EventsMissionsScreen(
                             .then(
                                 if (selected) {
                                     Modifier.background(
-                                        Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                        Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                     )
                                 } else {
-                                    Modifier.background(HirayaSurface)
+                                    Modifier.background(Color(0xFF101014))
                                 }
                             )
                             .padding(horizontal = 15.dp, vertical = 10.dp),
@@ -326,13 +326,13 @@ fun EventsMissionsScreen(
                         Icon(
                             imageVector = icon,
                             contentDescription = null,
-                            tint = if (selected) Color.White else HirayaTextSecondary,
+                            tint = if (selected) Color(0xFF14110A) else HirayaTextSecondary,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                color = if (selected) Color.White else HirayaTextSecondary,
+                                color = if (selected) Color(0xFF14110A) else HirayaTextSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         )
@@ -552,7 +552,7 @@ fun EventsMissionsScreen(
                                                     if (claimed || isCompleted) {
                                                         Brush.horizontalGradient(listOf(HirayaEmerald, Color(0xFF10B981)))
                                                     } else {
-                                                        Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                                        Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                                     }
                                                 )
                                         )
@@ -724,10 +724,10 @@ fun EventsMissionsScreen(
                                             .then(
                                                 if (selected) {
                                                     Modifier.background(
-                                                        Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep))
+                                                        Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                                     )
                                                 } else {
-                                                    Modifier.background(HirayaSurface)
+                                                    Modifier.background(Color(0xFF101014))
                                                 }
                                             )
                                             .padding(vertical = 10.dp),
@@ -736,7 +736,7 @@ fun EventsMissionsScreen(
                                         Text(
                                             text = cat.label,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (selected) Color.White else HirayaTextSecondary,
+                                                color = if (selected) Color(0xFF14110A) else HirayaTextSecondary,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             maxLines = 1,

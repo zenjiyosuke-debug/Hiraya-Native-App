@@ -123,7 +123,7 @@ fun PartyRoomsScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(HirayaVoid)
+            .background(Color.Black)
     ) {
         HirayaAppBackdrop()
         val multiGuestCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
@@ -150,15 +150,15 @@ fun PartyRoomsScreen(
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.8.sp,
                             brush = Brush.horizontalGradient(
-                                listOf(Color(0xFFFFF7D6), Color(0xFFFDE047), HirayaMagenta)
+                                listOf(Color(0xFFFFF7D6), Color(0xFFF5CA69), Color(0xFFC58A2A))
                             )
                         )
                     )
 
                     Surface(
-                        color = HirayaSurface,
+                        color = Color(0xFF0A0A0D),
                         shape = RoundedCornerShape(999.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
+                        border = BorderStroke(1.dp, Color(0x2EE7C067))
                     ) {
                         Row(
                             modifier = Modifier.padding(3.dp),
@@ -173,7 +173,7 @@ fun PartyRoomsScreen(
                                         .then(
                                             if (active) {
                                                 Modifier.background(
-                                                    Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                                    Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                                 )
                                             } else {
                                                 Modifier
@@ -186,7 +186,7 @@ fun PartyRoomsScreen(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            color = if (active) Color.White else HirayaTextSecondary,
+                                            color = if (active) Color(0xFF14110A) else HirayaTextSecondary,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp
                                         )
@@ -236,9 +236,9 @@ fun PartyRoomsScreen(
                 } else {
                     item {
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFF101014),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            border = BorderStroke(1.dp, Color(0x28E7C067)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -259,7 +259,7 @@ fun PartyRoomsScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(
-                                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                            Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                         )
                                         .clickable { guardedStartPartyRoom(LiveRoomType.MULTI_GUEST) }
                                         .heightIn(min = 40.dp)
@@ -274,14 +274,14 @@ fun PartyRoomsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Videocam,
                                             contentDescription = null,
-                                            tint = Color.White,
+                                            tint = Color(0xFF14110A),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = "Go Multi-Guest",
                                             style = MaterialTheme.typography.labelLarge.copy(
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF14110A),
+                                                fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 12.sp
                                             )
                                         )
@@ -306,9 +306,9 @@ fun PartyRoomsScreen(
                 } else {
                     item {
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFF101014),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                            border = BorderStroke(1.dp, Color(0x28E7C067)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -330,7 +330,7 @@ fun PartyRoomsScreen(
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706))
+                                                listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))
                                             )
                                         )
                                         .clickable { guardedStartPartyRoom(LiveRoomType.VOICE) }
@@ -346,13 +346,13 @@ fun PartyRoomsScreen(
                                         Icon(
                                             imageVector = Icons.Rounded.Mic,
                                             contentDescription = null,
-                                            tint = HirayaVoid,
+                                            tint = Color(0xFF14110A),
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = "Open Voice Room",
                                             style = MaterialTheme.typography.labelLarge.copy(
-                                                color = HirayaVoid,
+                                                color = Color(0xFF14110A),
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontSize = 12.sp
                                             )
@@ -371,9 +371,9 @@ fun PartyRoomsScreen(
             visible = showBlurredLoading,
             label = loadingLabel,
             scrimColors = listOf(
-                Color(0xA6151125),
-                Color(0xC0100D1D),
-                Color(0xD20B0914)
+                Color(0xA6070709),
+                Color(0xC0050507),
+                Color(0xD2000000)
             ),
             testTag = "party_network_loading_overlay"
         )

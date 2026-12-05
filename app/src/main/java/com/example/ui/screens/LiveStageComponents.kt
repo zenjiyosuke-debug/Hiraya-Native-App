@@ -561,7 +561,7 @@ internal fun CompactLiveHostHeader(
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(
                                             Brush.horizontalGradient(
-                                                listOf(HirayaPkPink, HirayaMagenta, HirayaGold)
+                                                listOf(Color(0xFFFFF4D2), HirayaGold, Color(0xFFD97706))
                                             )
                                         )
                                 )
@@ -852,7 +852,7 @@ internal fun CompactLiveHostHeader(
                                     text = label,
                                     fontSize = 10.5.sp,
                                     fontWeight = if (taskMetrics.hasUnclaimedReward && idx == 2) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    color = if (taskMetrics.isDisabledByPunishment && idx == 2) Color(0xFFFDA4AF)
+                                    color = if (taskMetrics.isDisabledByPunishment && idx == 2) Color(0xFFFBBF24)
                                     else if (taskMetrics.hasUnclaimedReward && idx == 2) HirayaGoldLight
                                     else Color.White,
                                     maxLines = 1,
@@ -2516,7 +2516,7 @@ private fun YouTubeStageGuestTile(
                             Icon(
                                 imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                 contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
-                                tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.65f),
+                                tint = if (isLocked) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.65f),
                                 modifier = Modifier.size((11f * tileScale).coerceIn(9.5f, 13f).dp)
                             )
                         }
@@ -2614,7 +2614,7 @@ private fun VoiceStageHostCell(
                 Icon(
                     imageVector = if (hostMicEnabled) Icons.Rounded.Mic else Icons.Rounded.MicOff,
                     contentDescription = if (hostMicEnabled) "Host Mic On" else "Host Mic Muted",
-                    tint = if (hostMicEnabled) HirayaCyan else Color(0xFFFDA4AF),
+                    tint = if (hostMicEnabled) HirayaCyan else Color(0xFFFBBF24),
                     modifier = Modifier.size(9.dp)
                 )
                 Text(
@@ -2732,7 +2732,7 @@ private fun VoiceStageSeatCell(
                 Text(
                     text = if (isLocked) "Locked" else "${seatIdx + 1}",
                     fontSize = 9.sp,
-                    color = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                    color = if (isLocked) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.72f),
                     maxLines = 1
                 )
             }
@@ -2759,7 +2759,7 @@ private fun VoiceStageSeatCell(
                 Icon(
                     imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                     contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
-                    tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                    tint = if (isLocked) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.72f),
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -3428,7 +3428,7 @@ private fun StageMultiGuestSeatCard(
                                     Icon(
                                         imageVector = if (isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
                                         contentDescription = if (isLocked) "Unlock seat" else "Lock seat",
-                                        tint = if (isLocked) Color(0xFFFDA4AF) else Color.White.copy(alpha = 0.72f),
+                                        tint = if (isLocked) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.72f),
                                         modifier = Modifier.size((12f * tileScale).coerceIn(10f, 14f).dp)
                                     )
                                 }
@@ -3784,7 +3784,7 @@ internal fun LiveChatMessageList(
 
                 Surface(
                     color = when {
-                        msg.type == "gift" -> Color(0x52521C58)
+                        msg.type == "gift" -> Color(0x7A241B0D)
                         isGoldVipHighlight -> Color(0x4759421D)
                         else -> Color.Black.copy(alpha = 0.24f)
                     },
@@ -4479,7 +4479,7 @@ private fun AnimatedGiftBoxIcon(
                 val maxOrbit = size.minDimension * 0.42f
                 val fireflyColors = listOf(
                     Color(0xFFFEF08A),
-                    Color(0xFFFBCFE8),
+                    Color(0xFFF3C35F),
                     Color(0xFFA5F3FC),
                     Color(0xFFFDE047)
                 )
@@ -4547,7 +4547,7 @@ private fun AnimatedGiftBoxIcon(
             drawPath(
                 path = frontFace,
                 brush = Brush.linearGradient(
-                    listOf(Color(0xFFF43F5E), Color(0xFFDB2777), Color(0xFF9333EA))
+                    listOf(Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFF92400E))
                 )
             )
 
@@ -4562,7 +4562,7 @@ private fun AnimatedGiftBoxIcon(
             drawPath(
                 path = rightFace,
                 brush = Brush.linearGradient(
-                    listOf(Color(0xFF9333EA), Color(0xFF6B21A8), Color(0xFF4C1D95))
+                    listOf(Color(0xFF78350F), Color(0xFF451A03), Color(0xFF1C1208))
                 )
             )
 
@@ -4600,7 +4600,7 @@ private fun AnimatedGiftBoxIcon(
             }
             drawPath(
                 path = lidFrontRim,
-                brush = Brush.horizontalGradient(listOf(Color(0xFFFB7185), Color(0xFFEC4899)))
+                brush = Brush.horizontalGradient(listOf(Color(0xFFFDE047), Color(0xFFF59E0B)))
             )
 
             val lidRightRim = Path().apply {
@@ -4612,7 +4612,7 @@ private fun AnimatedGiftBoxIcon(
             }
             drawPath(
                 path = lidRightRim,
-                brush = Brush.horizontalGradient(listOf(Color(0xFFA855F7), Color(0xFF7E22CE)))
+                brush = Brush.horizontalGradient(listOf(Color(0xFFB45309), Color(0xFF78350F)))
             )
 
             val lidTopFace = Path().apply {
@@ -4625,7 +4625,7 @@ private fun AnimatedGiftBoxIcon(
             drawPath(
                 path = lidTopFace,
                 brush = Brush.linearGradient(
-                    listOf(Color(0xFFFDA4AF), Color(0xFFE879F9), Color(0xFFC084FC))
+                    listOf(Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFD97706))
                 )
             )
             drawPath(

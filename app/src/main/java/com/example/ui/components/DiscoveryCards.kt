@@ -86,11 +86,11 @@ private val ExploreScrimBrush = Brush.verticalGradient(
 private val CardBottomScrimBrush = Brush.verticalGradient(
     0.0f to Color.Transparent,
     0.48f to Color.Black.copy(alpha = 0.30f),
-    1.0f to Color(0xCC0D101B)
+    1.0f to Color(0xCC0D0C0F)
 )
 
-private val VoiceJoinGoldBrush = Brush.horizontalGradient(listOf(HirayaPink, HirayaSkyBlue))
-private val VoiceJoinBlueBrush = Brush.horizontalGradient(listOf(HirayaSkyBlue, HirayaPink))
+private val VoiceJoinGoldBrush = Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
+private val VoiceJoinBlueBrush = Brush.horizontalGradient(listOf(Color(0xFF4B96EB), Color(0xFF28559A)))
 
 fun formatCompactCount(value: Int): String {
     val safe = value.coerceAtLeast(0)
@@ -259,47 +259,47 @@ fun LiveStreamCard(
                     .background(CardBottomScrimBrush)
             )
 
-            // Top row: Mockup Dual-Layer Frosted Capsule + Circular Colored Icon Disc (Left) | Viewer Pill (Right)
-            val usePinkTheme: Boolean
+            // Top row: Dual-Layer Obsidian Frosted Capsule + Circular Discover-Matched Icon Disc (Left) | Viewer Pill (Right)
+            val useGoldTheme: Boolean
             val badgeText: String
             val badgeIcon: androidx.compose.ui.graphics.vector.ImageVector?
 
             when {
                 isInPk -> {
-                    usePinkTheme = true
+                    useGoldTheme = true
                     badgeText = "PK"
                     badgeIcon = Icons.Rounded.Bolt
                 }
                 showRankBadge && rankNumber != null -> {
-                    usePinkTheme = true
+                    useGoldTheme = true
                     badgeText = if (rankNumber == 1) "Hour Top10" else "Top $rankNumber"
                     badgeIcon = Icons.Rounded.Schedule
                 }
                 room.typeEnum == LiveRoomType.VIDEO -> {
-                    usePinkTheme = false
+                    useGoldTheme = false
                     badgeText = "Video Room"
                     badgeIcon = Icons.Rounded.Videocam
                 }
                 isChannel && variant == DiscoveryCardVariant.POPULAR -> {
-                    usePinkTheme = false
+                    useGoldTheme = false
                     badgeText = "Channel"
                     badgeIcon = null
                 }
                 room.typeEnum == LiveRoomType.MULTI_GUEST || room.typeEnum == LiveRoomType.VOICE -> {
-                    usePinkTheme = true
+                    useGoldTheme = true
                     badgeText = roomLabel
                     badgeIcon = null
                 }
                 else -> {
-                    usePinkTheme = abs(room.id.hashCode()) % 2 != 0
+                    useGoldTheme = abs(room.id.hashCode()) % 2 != 0
                     badgeText = if (room.typeEnum == LiveRoomType.GAME_LIVE) "Game LIVE" else "Live Room"
                     badgeIcon = null
                 }
             }
 
-            val badgeCapsuleColor = if (usePinkTheme) Color(0xAD68224A) else Color(0xAD213D6A)
-            val badgeCapsuleBorder = if (usePinkTheme) Color(0x4AF472B6) else Color(0x4A60A5FA)
-            val badgeDiscColor = if (usePinkTheme) Color(0xFFEC4899) else Color(0xFF3B92F6)
+            val badgeCapsuleColor = if (useGoldTheme) Color(0xCC1B160E) else Color(0xCC121722)
+            val badgeCapsuleBorder = if (useGoldTheme) Color(0x7AE7C067) else Color(0x5A60A5FA)
+            val badgeDiscColor = if (useGoldTheme) Color(0xFFD99A2E) else Color(0xFF3B82F6)
 
             Row(
                 modifier = Modifier
@@ -462,7 +462,7 @@ fun LiveStreamCard(
                         val pillTint = when {
                             isPrivate -> HirayaChampagneGold
                             showRisingPill -> HirayaSkyBlue
-                            else -> HirayaPink
+                            else -> Color(0xFFF3C35F)
                         }
                         val pillText = when {
                             isPrivate -> "Private party"
@@ -559,9 +559,9 @@ fun VoiceRoomCard(
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("party_room_${room.id}"),
-        color = HirayaSurface,
+        color = Color(0xFF111114),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, HirayaBorder)
+        border = BorderStroke(1.dp, Color(0xFF28241C))
     ) {
         Row(
             modifier = Modifier.padding(12.dp),
@@ -578,7 +578,7 @@ fun VoiceRoomCard(
                         .size(48.dp)
                         .clip(CircleShape)
                         .border(1.5.dp, HirayaChampagneGold, CircleShape)
-                        .background(HirayaVoid),
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     HirayaAvatar(
@@ -602,14 +602,14 @@ fun VoiceRoomCard(
                         .align(Alignment.BottomEnd)
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (isGoldVariant) HirayaSkyBlue else HirayaPink)
-                        .border(1.5.dp, HirayaSurface, CircleShape),
+                        .background(if (isGoldVariant) Color(0xFFE7B54F) else HirayaSkyBlue)
+                        .border(1.5.dp, Color(0xFF111114), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = room.maxSeats.coerceAtLeast(1).toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            color = Color.White,
+                            color = if (isGoldVariant) Color(0xFF14110A) else Color.White,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -690,7 +690,7 @@ fun VoiceRoomCard(
                             Text(
                                 text = "Join Room",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = Color.White,
+                                    color = if (isGoldVariant) Color(0xFF14110A) else Color.White,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -698,7 +698,7 @@ fun VoiceRoomCard(
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = if (isGoldVariant) Color(0xFF14110A) else Color.White,
                                 modifier = Modifier.size(11.dp)
                             )
                         }

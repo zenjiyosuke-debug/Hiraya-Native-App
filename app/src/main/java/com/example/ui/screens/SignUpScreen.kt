@@ -28,16 +28,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Cake
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.Female
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Male
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PersonOff
+import androidx.compose.material.icons.rounded.Transgender
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -51,10 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -69,25 +78,15 @@ import com.example.core.AuthGender
 import com.example.core.AuthValidation
 import com.example.core.PasswordStrength
 import com.example.ui.components.StatusBanner
-import com.example.ui.theme.HirayaBorder
-import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
-import com.example.ui.theme.HirayaInnerPanel
-import com.example.ui.theme.HirayaPinkSoft
-import com.example.ui.theme.HirayaSkyBlue
-import com.example.ui.theme.HirayaSurface
-import com.example.ui.theme.HirayaSurfaceElevated
-import com.example.ui.theme.HirayaTextPrimary
-import com.example.ui.theme.HirayaTextSecondary
-import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.PlayfairDisplayFamily
 import java.time.LocalDate
 
 /**
  * Dedicated Sign Up screen for HIRAYA.
- * Collects email, password, confirm password, display name, gender, and birthdate
- * with live automatic age calculation. Separate from SignInScreen.
+ * Matches the luxury black-and-metallic-gold glassmorphism design of SignInScreen,
+ * with streamlined copy and icon-based gender selection.
  */
 @Composable
 fun SignUpScreen(
@@ -107,7 +106,7 @@ fun SignUpScreen(
     todayProvider: () -> LocalDate = { LocalDate.now() }
 ) {
     val focusManager = LocalFocusManager.current
-    val fieldColors = hirayaAuthTextFieldColors()
+    val fieldColors = hirayaLuxuryAuthFieldColors()
 
     BackHandler(enabled = !isSigningUp) {
         onNavigateToSignIn()
@@ -182,10 +181,10 @@ fun SignUpScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(HirayaVoid)
+            .background(LuxuryBlack)
             .testTag("signup_screen")
     ) {
-        AuthAmbientBackground()
+        LoginLuxuryBackground()
 
         Column(
             modifier = Modifier
@@ -194,20 +193,20 @@ fun SignUpScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Top bar with Back arrow returning to Sign In
+            // Clean Top Navigation returning to Sign In
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 428.dp),
+                    .widthIn(max = 408.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TextButton(
                     onClick = onNavigateToSignIn,
                     enabled = !isSigningUp,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("signup_back_button")
@@ -215,44 +214,53 @@ fun SignUpScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.auth_back_to_signin),
-                        tint = HirayaTextPrimary,
+                        tint = LuxuryGoldBright,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.auth_back_to_signin),
                         style = MaterialTheme.typography.labelLarge.copy(
-                            color = HirayaTextPrimary,
-                            fontWeight = FontWeight.SemiBold,
+                            color = LuxuryTextLight,
+                            fontWeight = FontWeight.Medium,
                             fontSize = 13.sp
                         )
                     )
                 }
-                Spacer(Modifier.weight(1f))
+            }
+
+            // Clean HIRAYA Wordmark + Diamond Divider + Tagline (no crowns)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 360.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                LuxuryGoldWordmark(
+                    text = stringResource(R.string.app_name),
+                    fontSizeSp = 36f
+                )
+                Spacer(Modifier.height(6.dp))
+                LuxuryDiamondDivider()
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = stringResource(R.string.brand_tagline),
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = HirayaTextSecondary,
-                        fontSize = 9.5.sp,
-                        letterSpacing = 2.4.sp
-                    )
+                        color = LuxuryTextLight,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 3.6.sp
+                    ),
+                    textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.width(12.dp))
             }
 
-            Spacer(Modifier.height(4.dp))
-
-            // Compact HIRAYA Branding
-            HirayaCrownBadge(sizeDp = 46)
-            Spacer(Modifier.height(6.dp))
-            HirayaWordmark(fontSizeSp = 30f)
-
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 428.dp),
+                    .widthIn(max = 408.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -262,558 +270,560 @@ fun SignUpScreen(
                     onDismiss = onDismissBanner
                 )
 
-                Surface(
-                    color = HirayaSurface.copy(alpha = 0.95f),
-                    shape = RoundedCornerShape(24.dp),
-                    border = BorderStroke(1.dp, HirayaBorder),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                LuxuryGlassAuthCard {
+                    // Minimal Card Header
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 22.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.auth_signup_title),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = PlayfairDisplayFamily,
-                                    fontStyle = FontStyle.Italic,
-                                    fontWeight = FontWeight.Bold,
-                                    color = HirayaChampagneGold
-                                ),
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = stringResource(R.string.auth_signup_subtitle),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = HirayaTextSecondary,
-                                    fontSize = 12.sp
-                                ),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        // Email Address
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = stringResource(R.string.auth_email_label),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = HirayaTextPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            )
-                            OutlinedTextField(
-                                value = email,
-                                onValueChange = {
-                                    email = it
-                                    if (emailError != null) emailError = null
-                                },
-                                placeholder = {
-                                    Text(stringResource(R.string.auth_email_placeholder), fontSize = 13.sp)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Email,
-                                        contentDescription = null,
-                                        tint = HirayaChampagneGold,
-                                        modifier = Modifier.size(18.dp)
+                        Text(
+                            text = stringResource(R.string.auth_signup_title),
+                            style = TextStyle(
+                                fontFamily = PlayfairDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 25.sp,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        LuxuryGoldHighlight,
+                                        LuxuryGoldBright,
+                                        LuxuryGoldMid
                                     )
-                                },
-                                isError = emailError != null,
-                                supportingText = emailError?.let { err ->
-                                    {
-                                        Text(
-                                            text = err,
-                                            color = HirayaCrimson,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.testTag("signup_email_error")
-                                        )
-                                    }
-                                },
-                                singleLine = true,
-                                enabled = !isSigningUp,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Email,
-                                    imeAction = ImeAction.Next,
-                                    autoCorrectEnabled = false
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("signup_email_input")
-                            )
-                        }
-
-                        // Display Name
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(
-                                text = stringResource(R.string.auth_display_name_label),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    color = HirayaTextPrimary,
-                                    fontWeight = FontWeight.SemiBold
                                 )
-                            )
-                            OutlinedTextField(
-                                value = displayName,
-                                onValueChange = {
-                                    displayName = it.take(AuthValidation.MAX_DISPLAY_NAME_LENGTH)
-                                    if (displayNameError != null) displayNameError = null
-                                },
-                                placeholder = {
-                                    Text(stringResource(R.string.auth_display_name_placeholder), fontSize = 13.sp)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = HirayaChampagneGold,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                isError = displayNameError != null,
-                                supportingText = displayNameError?.let { err ->
-                                    {
-                                        Text(
-                                            text = err,
-                                            color = HirayaCrimson,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.testTag("signup_display_name_error")
-                                        )
-                                    }
-                                },
-                                singleLine = true,
-                                enabled = !isSigningUp,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Words,
-                                    imeAction = ImeAction.Next
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("signup_display_name_input")
-                            )
-                        }
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+                        LuxuryCleanGoldDivider()
+                    }
 
-                        // Password with visibility toggle & strength indicator
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                    // Email Address
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.auth_email_label),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = LuxuryTextLight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                        OutlinedTextField(
+                            value = email,
+                            onValueChange = {
+                                email = it
+                                if (emailError != null) emailError = null
+                            },
+                            placeholder = {
                                 Text(
-                                    text = stringResource(R.string.auth_password_label),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = HirayaTextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    text = stringResource(R.string.auth_email_placeholder),
+                                    fontSize = 13.5.sp,
+                                    color = LuxuryTextPlaceholder
                                 )
-                                if (passwordStrength != PasswordStrength.EMPTY) {
-                                    val strengthColor = when (passwordStrength) {
-                                        PasswordStrength.WEAK -> HirayaCrimson
-                                        PasswordStrength.FAIR -> HirayaChampagneGold
-                                        PasswordStrength.STRONG -> HirayaEmerald
-                                        PasswordStrength.EMPTY -> HirayaTextSecondary
-                                    }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Email,
+                                    contentDescription = null,
+                                    tint = LuxuryGoldBright,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            },
+                            isError = emailError != null,
+                            supportingText = emailError?.let { err ->
+                                {
                                     Text(
-                                        text = passwordStrength.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            color = strengthColor,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
-                                        ),
-                                        modifier = Modifier.testTag("signup_password_strength")
+                                        text = err,
+                                        color = HirayaCrimson,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.testTag("signup_email_error")
                                     )
                                 }
-                            }
-                            OutlinedTextField(
-                                value = password,
-                                onValueChange = {
-                                    password = it
-                                    if (passwordError != null) passwordError = null
-                                    if (confirmPasswordError != null && confirmPassword.isNotEmpty()) {
-                                        confirmPasswordError = AuthValidation.validateConfirmPassword(it, confirmPassword)
-                                    }
-                                },
-                                placeholder = {
-                                    Text(stringResource(R.string.auth_new_password_placeholder), fontSize = 12.5.sp)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = null,
-                                        tint = HirayaChampagneGold,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { passwordVisible = !passwordVisible },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("signup_password_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (passwordVisible) {
-                                                Icons.Rounded.VisibilityOff
-                                            } else {
-                                                Icons.Rounded.Visibility
-                                            },
-                                            contentDescription = stringResource(
-                                                if (passwordVisible) R.string.auth_hide_password
-                                                else R.string.auth_show_password
-                                            ),
-                                            tint = HirayaTextSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                visualTransformation = if (passwordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                isError = passwordError != null,
-                                supportingText = passwordError?.let { err ->
-                                    {
-                                        Text(
-                                            text = err,
-                                            color = HirayaCrimson,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.testTag("signup_password_error")
-                                        )
-                                    }
-                                },
-                                singleLine = true,
-                                enabled = !isSigningUp,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Next,
-                                    autoCorrectEnabled = false
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("signup_password_input")
-                            )
-                        }
+                            },
+                            singleLine = true,
+                            enabled = !isSigningUp,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = ImeAction.Next,
+                                autoCorrectEnabled = false
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_email_input")
+                        )
+                    }
 
-                        // Confirm Password
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    // Display Name
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.auth_display_name_label),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = LuxuryTextLight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                        OutlinedTextField(
+                            value = displayName,
+                            onValueChange = {
+                                displayName = it.take(AuthValidation.MAX_DISPLAY_NAME_LENGTH)
+                                if (displayNameError != null) displayNameError = null
+                            },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.auth_display_name_placeholder),
+                                    fontSize = 13.5.sp,
+                                    color = LuxuryTextPlaceholder
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = LuxuryGoldBright,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            },
+                            isError = displayNameError != null,
+                            supportingText = displayNameError?.let { err ->
+                                {
+                                    Text(
+                                        text = err,
+                                        color = HirayaCrimson,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.testTag("signup_display_name_error")
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isSigningUp,
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_display_name_input")
+                        )
+                    }
+
+                    // Password with visibility toggle & strength indicator
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = stringResource(R.string.auth_confirm_password_label),
+                                text = stringResource(R.string.auth_password_label),
                                 style = MaterialTheme.typography.labelMedium.copy(
-                                    color = HirayaTextPrimary,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = LuxuryTextLight,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             )
-                            OutlinedTextField(
-                                value = confirmPassword,
-                                onValueChange = {
-                                    confirmPassword = it
-                                    if (confirmPasswordError != null) confirmPasswordError = null
-                                },
-                                placeholder = {
-                                    Text(stringResource(R.string.auth_confirm_password_placeholder), fontSize = 13.sp)
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = null,
-                                        tint = HirayaChampagneGold,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    IconButton(
-                                        onClick = { confirmPasswordVisible = !confirmPasswordVisible },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("signup_confirm_password_toggle")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (confirmPasswordVisible) {
-                                                Icons.Rounded.VisibilityOff
-                                            } else {
-                                                Icons.Rounded.Visibility
-                                            },
-                                            contentDescription = stringResource(
-                                                if (confirmPasswordVisible) R.string.auth_hide_password
-                                                else R.string.auth_show_password
-                                            ),
-                                            tint = HirayaTextSecondary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                },
-                                visualTransformation = if (confirmPasswordVisible) {
-                                    VisualTransformation.None
-                                } else {
-                                    PasswordVisualTransformation()
-                                },
-                                isError = confirmPasswordError != null,
-                                supportingText = confirmPasswordError?.let { err ->
-                                    {
-                                        Text(
-                                            text = err,
-                                            color = HirayaCrimson,
-                                            fontSize = 11.sp,
-                                            modifier = Modifier.testTag("signup_confirm_password_error")
-                                        )
-                                    }
-                                },
-                                singleLine = true,
-                                enabled = !isSigningUp,
-                                keyboardOptions = KeyboardOptions(
-                                    keyboardType = KeyboardType.Password,
-                                    imeAction = ImeAction.Done,
-                                    autoCorrectEnabled = false
-                                ),
-                                keyboardActions = KeyboardActions(
-                                    onDone = { focusManager.clearFocus() }
-                                ),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = fieldColors,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("signup_confirm_password_input")
-                            )
+                            if (passwordStrength != PasswordStrength.EMPTY) {
+                                val strengthColor = when (passwordStrength) {
+                                    PasswordStrength.WEAK -> HirayaCrimson
+                                    PasswordStrength.FAIR -> LuxuryGoldBright
+                                    PasswordStrength.STRONG -> HirayaEmerald
+                                    PasswordStrength.EMPTY -> LuxuryTextSubtitle
+                                }
+                                Text(
+                                    text = passwordStrength.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = strengthColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    ),
+                                    modifier = Modifier.testTag("signup_password_strength")
+                                )
+                            }
                         }
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = {
+                                password = it
+                                if (passwordError != null) passwordError = null
+                                if (confirmPasswordError != null && confirmPassword.isNotEmpty()) {
+                                    confirmPasswordError = AuthValidation.validateConfirmPassword(it, confirmPassword)
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.auth_new_password_placeholder),
+                                    fontSize = 13.5.sp,
+                                    color = LuxuryTextPlaceholder
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = LuxuryGoldBright,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { passwordVisible = !passwordVisible },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("signup_password_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (passwordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(
+                                            if (passwordVisible) R.string.auth_hide_password
+                                            else R.string.auth_show_password
+                                        ),
+                                        tint = LuxuryTextLight.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            },
+                            visualTransformation = if (passwordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            isError = passwordError != null,
+                            supportingText = passwordError?.let { err ->
+                                {
+                                    Text(
+                                        text = err,
+                                        color = HirayaCrimson,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.testTag("signup_password_error")
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isSigningUp,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Next,
+                                autoCorrectEnabled = false
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_password_input")
+                        )
+                    }
 
-                        // Gender Selection (Male, Female, Other, Prefer not to say)
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Confirm Password
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.auth_confirm_password_label),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                color = LuxuryTextLight,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        )
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it
+                                if (confirmPasswordError != null) confirmPasswordError = null
+                            },
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.auth_confirm_password_placeholder),
+                                    fontSize = 13.5.sp,
+                                    color = LuxuryTextPlaceholder
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = LuxuryGoldBright,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = { confirmPasswordVisible = !confirmPasswordVisible },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("signup_confirm_password_toggle")
+                                ) {
+                                    Icon(
+                                        imageVector = if (confirmPasswordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(
+                                            if (confirmPasswordVisible) R.string.auth_hide_password
+                                            else R.string.auth_show_password
+                                        ),
+                                        tint = LuxuryTextLight.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            },
+                            visualTransformation = if (confirmPasswordVisible) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            isError = confirmPasswordError != null,
+                            supportingText = confirmPasswordError?.let { err ->
+                                {
+                                    Text(
+                                        text = err,
+                                        color = HirayaCrimson,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.testTag("signup_confirm_password_error")
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            enabled = !isSigningUp,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done,
+                                autoCorrectEnabled = false
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { focusManager.clearFocus() }
+                            ),
+                            shape = RoundedCornerShape(22.dp),
+                            colors = fieldColors,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("signup_confirm_password_input")
+                        )
+                    }
+
+                    // Icon-Only Gender Selector
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
                                 text = stringResource(R.string.auth_gender_label),
                                 style = MaterialTheme.typography.labelMedium.copy(
-                                    color = HirayaTextPrimary,
-                                    fontWeight = FontWeight.SemiBold
+                                    color = LuxuryTextLight,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
                                 )
                             )
-                            AuthGenderSelector(
-                                selected = selectedGender,
-                                enabled = !isSigningUp,
-                                testTagPrefix = "signup_gender",
-                                onSelect = { chosen ->
-                                    selectedGenderName = chosen.storageValue
-                                    genderError = null
-                                }
-                            )
-                            genderError?.let { err ->
+                            if (selectedGender != null) {
                                 Text(
-                                    text = err,
-                                    color = HirayaCrimson,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier
-                                        .padding(start = 4.dp)
-                                        .testTag("signup_gender_error")
-                                )
-                            }
-                        }
-
-                        // Birthdate Picker + Auto-Calculated Age Badge
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.auth_birthdate_label),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        color = HirayaTextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                )
-                                if (calculatedAge != null) {
-                                    val ageValid = calculatedAge >= AuthValidation.MIN_AGE_YEARS
-                                    Surface(
-                                        color = if (ageValid) {
-                                            HirayaChampagneGold.copy(alpha = 0.16f)
-                                        } else {
-                                            HirayaCrimson.copy(alpha = 0.18f)
-                                        },
-                                        shape = RoundedCornerShape(999.dp),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (ageValid) HirayaChampagneGold.copy(alpha = 0.55f)
-                                            else HirayaCrimson.copy(alpha = 0.65f)
-                                        )
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.auth_age_format, calculatedAge),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (ageValid) HirayaChampagneGold else HirayaCrimson,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 11.sp
-                                            ),
-                                            modifier = Modifier
-                                                .padding(horizontal = 10.dp, vertical = 3.dp)
-                                                .testTag("signup_calculated_age")
-                                        )
-                                    }
-                                }
-                            }
-
-                            Surface(
-                                color = HirayaInnerPanel,
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (birthdateError != null) HirayaCrimson else HirayaBorder
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 52.dp)
-                                    .clickable(enabled = !isSigningUp) { showBirthdatePicker = true }
-                                    .testTag("signup_birthdate_field")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Cake,
-                                        contentDescription = stringResource(R.string.auth_birthdate_label),
-                                        tint = HirayaChampagneGold,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = if (selectedBirthdate != null) {
-                                            AuthValidation.formatBirthdateDisplay(selectedBirthdate)
-                                        } else {
-                                            stringResource(R.string.auth_birthdate_placeholder)
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            color = if (selectedBirthdate != null) {
-                                                HirayaTextPrimary
-                                            } else {
-                                                HirayaTextSecondary.copy(alpha = 0.7f)
-                                            },
-                                            fontSize = 13.5.sp
-                                        ),
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (selectedBirthdate != null) {
-                                        Text(
-                                            text = AuthValidation.formatBirthdateIso(selectedBirthdate),
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                color = HirayaTextSecondary,
-                                                fontSize = 10.5.sp
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-
-                            birthdateError?.let { err ->
-                                Text(
-                                    text = err,
-                                    color = HirayaCrimson,
-                                    fontSize = 11.sp,
-                                    modifier = Modifier
-                                        .padding(start = 4.dp)
-                                        .testTag("signup_birthdate_error")
-                                )
-                            }
-                        }
-
-                        // Permanent HIRAYA ID info chip
-                        Surface(
-                            color = HirayaSurfaceElevated.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.3f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Badge,
-                                    contentDescription = null,
-                                    tint = HirayaSkyBlue,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.auth_hiraya_id_note),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        color = HirayaTextSecondary,
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp
+                                    text = selectedGender.label,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        color = LuxuryGoldBright,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 11.5.sp
                                     )
                                 )
                             }
                         }
 
-                        // Create Account CTA
-                        HirayaAuthGradientButton(
-                            text = if (isSigningUp) {
-                                stringResource(R.string.auth_creating_account_button)
-                            } else {
-                                stringResource(R.string.auth_create_account_button)
-                            },
-                            loading = isSigningUp,
+                        LuxuryGenderIconSelector(
+                            selected = selectedGender,
                             enabled = !isSigningUp,
-                            onClick = ::submitSignUp,
+                            testTagPrefix = "signup_gender",
+                            onSelect = { chosen ->
+                                selectedGenderName = chosen.storageValue
+                                genderError = null
+                            }
+                        )
+
+                        genderError?.let { err ->
+                            Text(
+                                text = err,
+                                color = HirayaCrimson,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("signup_gender_error")
+                            )
+                        }
+                    }
+
+                    // Birthdate Picker + Age Pill
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = stringResource(R.string.auth_birthdate_label),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    color = LuxuryTextLight,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
+                            if (calculatedAge != null) {
+                                val ageValid = calculatedAge >= AuthValidation.MIN_AGE_YEARS
+                                Surface(
+                                    color = if (ageValid) {
+                                        LuxuryGoldBright.copy(alpha = 0.16f)
+                                    } else {
+                                        HirayaCrimson.copy(alpha = 0.18f)
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (ageValid) LuxuryGoldBright.copy(alpha = 0.65f)
+                                        else HirayaCrimson.copy(alpha = 0.70f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.auth_age_format, calculatedAge),
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            color = if (ageValid) LuxuryGoldBright else HirayaCrimson,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        modifier = Modifier
+                                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                                            .testTag("signup_calculated_age")
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = LuxuryInputFill,
+                            shape = RoundedCornerShape(22.dp),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (birthdateError != null) {
+                                    HirayaCrimson
+                                } else {
+                                    LuxuryGoldMuted.copy(alpha = 0.78f)
+                                }
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("signup_submit_button")
+                                .heightIn(min = 54.dp)
+                                .clickable(enabled = !isSigningUp) { showBirthdatePicker = true }
+                                .testTag("signup_birthdate_field")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cake,
+                                    contentDescription = stringResource(R.string.auth_birthdate_label),
+                                    tint = LuxuryGoldBright,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = if (selectedBirthdate != null) {
+                                        AuthValidation.formatBirthdateDisplay(selectedBirthdate)
+                                    } else {
+                                        stringResource(R.string.auth_birthdate_placeholder)
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        color = if (selectedBirthdate != null) {
+                                            LuxuryTextLight
+                                        } else {
+                                            LuxuryTextPlaceholder
+                                        },
+                                        fontSize = 13.5.sp
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        birthdateError?.let { err ->
+                            Text(
+                                text = err,
+                                color = HirayaCrimson,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .padding(start = 4.dp)
+                                    .testTag("signup_birthdate_error")
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(2.dp))
+
+                    // Primary Metallic-Gold Pill Create Account Button
+                    LuxuryGoldPillButton(
+                        text = if (isSigningUp) {
+                            stringResource(R.string.auth_creating_account_button)
+                        } else {
+                            stringResource(R.string.auth_create_account_button)
+                        },
+                        loading = isSigningUp,
+                        enabled = !isSigningUp,
+                        onClick = ::submitSignUp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("signup_submit_button")
+                    )
+
+                    // Navigation link back to Sign In
+                    OutlinedButton(
+                        onClick = onNavigateToSignIn,
+                        enabled = !isSigningUp,
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, LuxuryGoldMuted.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = LuxuryInputFill.copy(alpha = 0.72f),
+                            contentColor = LuxuryTextSubtitle
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("navigate_to_signin_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.auth_have_account_prompt),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = LuxuryTextSubtitle,
+                                fontSize = 13.sp
+                            )
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.auth_go_to_signin),
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = LuxuryGoldBright,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
                         )
                     }
                 }
-
-                // Navigation link back to dedicated Sign In screen
-                TextButton(
-                    onClick = onNavigateToSignIn,
-                    enabled = !isSigningUp,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("navigate_to_signin_button")
-                ) {
-                    Text(
-                        text = stringResource(R.string.auth_have_account_prompt),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = HirayaTextSecondary,
-                            fontSize = 13.sp
-                        )
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.auth_go_to_signin),
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            color = HirayaPinkSoft,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                    )
-                }
-
-                HirayaCrownDivider()
-                Spacer(Modifier.height(12.dp))
             }
+
+            Spacer(Modifier.height(14.dp))
         }
 
         if (showBirthdatePicker) {
@@ -827,6 +837,68 @@ fun SignUpScreen(
                 },
                 onDismiss = { showBirthdatePicker = false }
             )
+        }
+    }
+}
+
+@Composable
+private fun LuxuryGenderIconSelector(
+    selected: AuthGender?,
+    enabled: Boolean,
+    testTagPrefix: String,
+    onSelect: (AuthGender) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AuthGender.entries.forEach { gender ->
+            val isSelected = selected == gender
+            val icon = when (gender) {
+                AuthGender.MALE -> Icons.Rounded.Male
+                AuthGender.FEMALE -> Icons.Rounded.Female
+                AuthGender.OTHER -> Icons.Rounded.Transgender
+                AuthGender.PREFER_NOT_TO_SAY -> Icons.Rounded.PersonOff
+            }
+
+            Surface(
+                color = if (isSelected) {
+                    LuxuryGoldBright.copy(alpha = 0.20f)
+                } else {
+                    LuxuryInputFill
+                },
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) {
+                        LuxuryGoldBright
+                    } else {
+                        LuxuryGoldMuted.copy(alpha = 0.65f)
+                    }
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 50.dp)
+                    .semantics { this.selected = isSelected }
+                    .clickable(
+                        enabled = enabled,
+                        role = Role.RadioButton
+                    ) { onSelect(gender) }
+                    .testTag("${testTagPrefix}_${gender.testTagKey}")
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = gender.label,
+                        tint = if (isSelected) LuxuryGoldHighlight else LuxuryTextSubtitle,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
         }
     }
 }

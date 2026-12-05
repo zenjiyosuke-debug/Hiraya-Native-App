@@ -312,7 +312,7 @@ fun LiveRankingBottomSheet(
                                     .width(18.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(if (active) HirayaPink else Color.Transparent)
+                                    .background(if (active) Color(0xFFD97706) else Color.Transparent)
                             )
                         }
                     }

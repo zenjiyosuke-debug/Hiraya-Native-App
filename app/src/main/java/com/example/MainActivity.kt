@@ -41,8 +41,7 @@ import kotlin.math.roundToInt
 class MainActivity : ComponentActivity() {
     companion object {
         private const val TAG = "HirayaLaunch"
-        private const val TARGET_COLD_SPLASH_TOTAL_MS = 900L
-        private const val WARM_SPLASH_DURATION_MS = 320L
+        private const val SPLASH_DURATION_MS = 3_000L
         private const val SPLASH_TO_VIDEO_FADE_MS = 380L
         private const val VIDEO_TO_APP_FADE_MS = 360L
 
@@ -209,25 +208,12 @@ class MainActivity : ComponentActivity() {
             }
         })
 
-        // Keep brand splash crisp and brief (matching BIGO LIVE): just long enough for Frame 1 + promo prepare
-        val rawProcessElapsed = (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()).coerceAtLeast(0L)
-        val isColdStart = rawProcessElapsed in 0L..12_000L
-        val targetWaitAfterCreateMs = if (isColdStart) {
-            (TARGET_COLD_SPLASH_TOTAL_MS - rawProcessElapsed).coerceIn(280L, 650L)
-        } else {
-            WARM_SPLASH_DURATION_MS
-        }
-        val initialScale = if (isColdStart) {
-            (rawProcessElapsed.toFloat() / TARGET_COLD_SPLASH_TOTAL_MS.toFloat()).coerceIn(0.15f, 0.78f)
-        } else {
-            0.25f
-        }
-
+        // Animate splash progress smoothly from 0% to 100% over an exact 3-second window
         progressTrack.post {
             progressFill.pivotX = 0f
-            progressFill.scaleX = initialScale
-            splashProgressAnimator = ObjectAnimator.ofFloat(progressFill, View.SCALE_X, initialScale, 1f).apply {
-                duration = (targetWaitAfterCreateMs - 40L).coerceAtLeast(240L)
+            progressFill.scaleX = 0f
+            splashProgressAnimator = ObjectAnimator.ofFloat(progressFill, View.SCALE_X, 0f, 1f).apply {
+                duration = SPLASH_DURATION_MS
                 interpolator = LinearInterpolator()
                 start()
             }
@@ -237,10 +223,11 @@ class MainActivity : ComponentActivity() {
             beginVideoExit()
         }
 
-        // Immediately warm AppCheck/Firebase/Compose off the main thread right after Frame 1 paints
+        // Warm AppCheck/Firebase/MediaPlayer in background while the 3-second splash completes
         splashOverlay.post {
             if (isFinishing || isDestroyed) return@post
 
+            val splashStartElapsedMs = SystemClock.elapsedRealtime()
             StartupDiagnostics.recordStageCompleted(StartupStage.SPLASH_SHOWN, context = applicationContext)
             warmUpInBackground()
             preparePromoMediaPlayer()
@@ -248,8 +235,9 @@ class MainActivity : ComponentActivity() {
             val checkAndPlayRunnable = object : Runnable {
                 override fun run() {
                     if (isFinishing || isDestroyed || videoStarted || videoExiting) return
-                    val waitSinceCreate = SystemClock.elapsedRealtime() - activityCreateElapsedMs
-                    if ((videoPrepared && surfaceReady) || waitSinceCreate >= targetWaitAfterCreateMs + 280L) {
+                    val waitSinceSplashStart = SystemClock.elapsedRealtime() - splashStartElapsedMs
+                    if ((videoPrepared && surfaceReady) || waitSinceSplashStart >= SPLASH_DURATION_MS + 280L) {
+                        progressFill.scaleX = 1f
                         transitionSplashToVideo()
                     } else {
                         mainHandler.postDelayed(this, 24L)
@@ -257,10 +245,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             pendingVideoRunnable = checkAndPlayRunnable
-
-            val postCreateElapsed = (SystemClock.elapsedRealtime() - activityCreateElapsedMs).coerceAtLeast(0L)
-            val delayMs = (targetWaitAfterCreateMs - postCreateElapsed).coerceIn(240L, targetWaitAfterCreateMs)
-            mainHandler.postDelayed(checkAndPlayRunnable, delayMs)
+            mainHandler.postDelayed(checkAndPlayRunnable, SPLASH_DURATION_MS)
         }
         StartupDiagnostics.recordStageCompleted(StartupStage.ACTIVITY_CREATED, context = applicationContext)
     }

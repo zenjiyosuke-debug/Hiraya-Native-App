@@ -137,14 +137,14 @@ enum class AuthScreenPage {
 fun HirayaLaunchSplashScreen(
     modifier: Modifier = Modifier,
     showProgress: Boolean = true,
-    durationMillis: Int = 3_200
+    durationMillis: Int = 3_000
 ) {
     val progress = remember { Animatable(0f) }
     LaunchedEffect(showProgress, durationMillis) {
         if (showProgress) {
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = durationMillis.coerceAtLeast(800), easing = LinearEasing)
+                animationSpec = tween(durationMillis = durationMillis.coerceAtLeast(300), easing = LinearEasing)
             )
         }
     }
@@ -152,7 +152,7 @@ fun HirayaLaunchSplashScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF292826))
+            .background(Color(0xFF0A0A0A))
             .testTag("launch_splash_screen")
     ) {
         Image(
@@ -162,7 +162,7 @@ fun HirayaLaunchSplashScreen(
             alignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.Center)
-                .size(224.dp)
+                .size(300.dp)
         )
 
         if (showProgress) {
@@ -170,15 +170,15 @@ fun HirayaLaunchSplashScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 22.dp)
-                    .fillMaxWidth(0.36f)
-                    .height(3.dp)
+                    .padding(bottom = 32.dp)
+                    .width(164.dp)
+                    .height(4.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color.White.copy(alpha = 0.16f))
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(progress.value.coerceIn(0.05f, 1f))
+                        .fillMaxWidth(progress.value.coerceIn(0f, 1f))
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(999.dp))
                         .background(
@@ -696,7 +696,7 @@ internal fun HirayaBirthdatePickerDialog(
 
     DatePickerDialog(
         onDismissRequest = onDismiss,
-        colors = DatePickerDefaults.colors(containerColor = HirayaSurface),
+        colors = DatePickerDefaults.colors(containerColor = Color(0xFF0D0B07)),
         modifier = Modifier.testTag("birthdate_picker_dialog"),
         confirmButton = {
             TextButton(
@@ -714,7 +714,7 @@ internal fun HirayaBirthdatePickerDialog(
             ) {
                 Text(
                     text = stringResource(R.string.auth_birthdate_confirm),
-                    color = HirayaChampagneGold,
+                    color = LuxuryGoldBright,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -728,7 +728,7 @@ internal fun HirayaBirthdatePickerDialog(
             ) {
                 Text(
                     text = stringResource(R.string.auth_birthdate_cancel),
-                    color = HirayaTextSecondary
+                    color = LuxuryTextSubtitle
                 )
             }
         }
@@ -739,29 +739,29 @@ internal fun HirayaBirthdatePickerDialog(
                 Text(
                     text = stringResource(R.string.auth_birthdate_dialog_title),
                     style = MaterialTheme.typography.titleMedium.copy(
-                        color = HirayaChampagneGold,
+                        color = LuxuryGoldBright,
                         fontWeight = FontWeight.Bold
                     ),
                     modifier = Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp)
                 )
             },
             colors = DatePickerDefaults.colors(
-                containerColor = HirayaSurface,
-                titleContentColor = HirayaChampagneGold,
-                headlineContentColor = HirayaTextPrimary,
-                weekdayContentColor = HirayaTextSecondary,
-                subheadContentColor = HirayaTextSecondary,
-                navigationContentColor = HirayaTextPrimary,
-                yearContentColor = HirayaTextPrimary,
-                currentYearContentColor = HirayaChampagneGold,
-                selectedYearContainerColor = HirayaPinkDeep,
-                selectedYearContentColor = Color.White,
-                dayContentColor = HirayaTextPrimary,
-                disabledDayContentColor = HirayaTextSecondary.copy(alpha = 0.35f),
-                selectedDayContainerColor = HirayaPinkDeep,
-                selectedDayContentColor = Color.White,
-                todayContentColor = HirayaChampagneGold,
-                todayDateBorderColor = HirayaChampagneGold
+                containerColor = Color(0xFF0D0B07),
+                titleContentColor = LuxuryGoldBright,
+                headlineContentColor = LuxuryTextLight,
+                weekdayContentColor = LuxuryTextSubtitle,
+                subheadContentColor = LuxuryTextSubtitle,
+                navigationContentColor = LuxuryTextLight,
+                yearContentColor = LuxuryTextLight,
+                currentYearContentColor = LuxuryGoldBright,
+                selectedYearContainerColor = LuxuryGoldBright,
+                selectedYearContentColor = LuxuryBlack,
+                dayContentColor = LuxuryTextLight,
+                disabledDayContentColor = LuxuryTextSubtitle.copy(alpha = 0.35f),
+                selectedDayContainerColor = LuxuryGoldBright,
+                selectedDayContentColor = LuxuryBlack,
+                todayContentColor = LuxuryGoldBright,
+                todayDateBorderColor = LuxuryGoldBright
             )
         )
     }

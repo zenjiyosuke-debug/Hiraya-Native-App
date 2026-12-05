@@ -259,7 +259,7 @@ fun HirayaAppRoot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(HirayaVoid),
+                        .background(Color.Black),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
@@ -350,7 +350,7 @@ fun HirayaAppRoot(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(HirayaVoid)
+                        .background(Color.Black)
                         .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -587,7 +587,7 @@ private fun AuthenticatedAppShell(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(HirayaVoid)
+            .background(Color.Black)
     ) {
         NavHost(
             navController = navController,
@@ -627,7 +627,7 @@ private fun AuthenticatedAppShell(
                         }
 
                         Scaffold(
-                            containerColor = if (isDiscoveryHome && !isFeaturedDiscoveryMode) Color(0xFF2E2E30) else HirayaVoid,
+                            containerColor = if (isDiscoveryHome && !isFeaturedDiscoveryMode) Color(0xFF141216) else Color.Black,
                             bottomBar = {
                                 if (!useRail && !isFeedFullscreen) {
                                     HirayaBottomNavBar(
@@ -1271,12 +1271,12 @@ private fun AuthenticatedAppShell(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(HirayaVoid)
+                            .background(Color.Black)
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFF111114),
                             shape = RoundedCornerShape(24.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                             modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth()

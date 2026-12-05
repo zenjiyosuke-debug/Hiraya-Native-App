@@ -89,12 +89,12 @@
         android:id="@+id/splash_overlay_container"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#292826">
+        android:background="#0A0A0A">
 
         <ImageView
             android:id="@+id/splash_hero_image"
-            android:layout_width="228dp"
-            android:layout_height="228dp"
+            android:layout_width="300dp"
+            android:layout_height="300dp"
             android:layout_gravity="center"
             android:contentDescription="HIRAYA — Live Connect Shine"
             android:scaleType="fitCenter"
@@ -102,10 +102,10 @@
 
         <FrameLayout
             android:id="@+id/splash_progress_track"
-            android:layout_width="136dp"
-            android:layout_height="3dp"
+            android:layout_width="164dp"
+            android:layout_height="4dp"
             android:layout_gravity="bottom|center_horizontal"
-            android:layout_marginBottom="24dp"
+            android:layout_marginBottom="32dp"
             android:background="@drawable/bg_progress_track"
             android:clipToOutline="true">
 
@@ -114,7 +114,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:background="@drawable/bg_progress_fill"
-                android:scaleX="0.08" />
+                android:scaleX="0" />
         </FrameLayout>
     </FrameLayout>
 

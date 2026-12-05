@@ -134,25 +134,25 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.PlayfairDisplayFamily
 
 private val BackdropVerticalBrush = Brush.verticalGradient(
-    0.0f to HirayaVoid,
-    0.45f to Color(0xFF191E30),
-    1.0f to HirayaObsidian
+    0.0f to Color.Black,
+    0.55f to Color(0xFF050507),
+    1.0f to Color(0xFF0A0A0D)
 )
 
 private val BackdropRadialBrush = Brush.radialGradient(
     colors = listOf(
-        HirayaPink.copy(alpha = 0.055f),
-        HirayaSkyBlue.copy(alpha = 0.03f),
+        HirayaChampagneGold.copy(alpha = 0.05f),
+        Color(0xFFC58A2A).copy(alpha = 0.025f),
         Color.Transparent
     ),
     center = Offset(780f, 120f),
     radius = 720f
 )
 
-private val PlaceholderSurfaceBrush = Brush.linearGradient(listOf(HirayaSurface, HirayaVoid))
-private val RingBrushRoyal = Brush.linearGradient(listOf(HirayaChampagneGold, HirayaPink, HirayaChampagneGold))
-private val RingBrushLeader = Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
-private val RingBrushMember = Brush.linearGradient(listOf(HirayaBorder, HirayaSurfaceElevated))
+private val PlaceholderSurfaceBrush = Brush.linearGradient(listOf(Color(0xFF141418), Color.Black))
+private val RingBrushRoyal = Brush.linearGradient(listOf(Color(0xFFFFF4D2), HirayaChampagneGold, Color(0xFFC58A2A)))
+private val RingBrushLeader = Brush.linearGradient(listOf(HirayaGoldLight, HirayaSkyBlue))
+private val RingBrushMember = Brush.linearGradient(listOf(Color(0xFF2E2E36), Color(0xFF1C1C22)))
 
 @Composable
 fun HirayaAppBackdrop(
@@ -498,9 +498,9 @@ fun HirayaLogoWordmark(
             val sx = size.width / 36f
             val sy = size.height / 30f
             val crownStrokeBrush = Brush.verticalGradient(
-                0.0f to Color(0xFF9CD4FF),
-                0.55f to Color(0xFFC5B8FA),
-                1.0f to HirayaPink
+                0.0f to Color(0xFFFFF4D2),
+                0.55f to Color(0xFFF3C35F),
+                1.0f to Color(0xFFC58A2A)
             )
             val crownPath = Path().apply {
                 moveTo(5f * sx, 10f * sy)
@@ -522,7 +522,7 @@ fun HirayaLogoWordmark(
             drawPath(
                 path = crownPath,
                 brush = Brush.verticalGradient(
-                    listOf(Color(0xFF8EC5FC).copy(alpha = 0.22f), HirayaPink.copy(alpha = 0.30f))
+                    listOf(Color(0xFFFFF4D2).copy(alpha = 0.25f), Color(0xFFC58A2A).copy(alpha = 0.35f))
                 )
             )
             drawPath(
@@ -536,29 +536,29 @@ fun HirayaLogoWordmark(
                 style = Stroke(width = 1.25.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawLine(
-                brush = Brush.horizontalGradient(listOf(HirayaPinkSoft, HirayaPink, Color(0xFF8EC5FC))),
+                brush = Brush.horizontalGradient(listOf(Color(0xFFC58A2A), Color(0xFFF3C35F), Color(0xFFFFF4D2))),
                 start = Offset(8.5f * sx, 26.2f * sy),
                 end = Offset(27.5f * sx, 26.2f * sy),
                 strokeWidth = 2.0.dp.toPx(),
                 cap = StrokeCap.Round
             )
             // Crown tip jewels & 4-point mini sparkles
-            drawCircle(Color(0xFFB5E0FF), radius = 1.7f * sx, center = Offset(18f * sx, 5.2f * sy))
-            drawCircle(Color(0xFFB5E0FF), radius = 1.4f * sx, center = Offset(4.8f * sx, 9.2f * sy))
-            drawCircle(Color(0xFFB5E0FF), radius = 1.4f * sx, center = Offset(31.2f * sx, 9.2f * sy))
+            drawCircle(Color(0xFFFFF4D2), radius = 1.7f * sx, center = Offset(18f * sx, 5.2f * sy))
+            drawCircle(Color(0xFFF3C35F), radius = 1.4f * sx, center = Offset(4.8f * sx, 9.2f * sy))
+            drawCircle(Color(0xFFF3C35F), radius = 1.4f * sx, center = Offset(31.2f * sx, 9.2f * sy))
             drawFourPointStar(
                 center = Offset(4.5f * sx, 4.8f * sy),
                 outerRadius = 2.4f * sx,
-                color = Color(0xFFFFE4F0)
+                color = Color(0xFFFFF4D2)
             )
             drawFourPointStar(
                 center = Offset(24.5f * sx, 4.2f * sy),
                 outerRadius = 1.8f * sx,
-                color = Color(0xFFFFD8A8)
+                color = Color(0xFFF3C35F)
             )
         }
         Box {
-            // Arching pink-to-gold swoosh ending in a crisp 4-point sparkle star & lower pink accent
+            // Arching champagne-gold swoosh ending in a crisp 4-point sparkle star
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
@@ -569,17 +569,17 @@ fun HirayaLogoWordmark(
                 drawPath(
                     path = topArc,
                     brush = Brush.horizontalGradient(
-                        0.0f to HirayaPink.copy(alpha = 0.0f),
-                        0.32f to HirayaPink,
-                        0.75f to Color(0xFFF5B67C),
-                        1.0f to HirayaChampagneGold
+                        0.0f to Color(0xFFC58A2A).copy(alpha = 0.0f),
+                        0.32f to Color(0xFFE7B54F),
+                        0.75f to Color(0xFFF5CA69),
+                        1.0f to Color(0xFFFFF4D2)
                     ),
                     style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
                 )
                 drawFourPointStar(
                     center = Offset(w * 0.87f, h * 0.05f),
                     outerRadius = 4.5.dp.toPx(),
-                    color = Color(0xFFFFD67E)
+                    color = Color(0xFFFFE599)
                 )
                 val bottomArc = Path().apply {
                     moveTo(-w * 0.04f, h * 0.94f)
@@ -589,8 +589,8 @@ fun HirayaLogoWordmark(
                     path = bottomArc,
                     brush = Brush.horizontalGradient(
                         listOf(
-                            HirayaPink.copy(alpha = 0.72f),
-                            HirayaPinkSoft.copy(alpha = 0.12f)
+                            Color(0xFFE7B54F).copy(alpha = 0.72f),
+                            Color(0xFFFFF4D2).copy(alpha = 0.12f)
                         )
                     ),
                     style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
@@ -606,10 +606,10 @@ fun HirayaLogoWordmark(
                     fontSize = fontSizeSp.sp,
                     letterSpacing = 0.9.sp,
                     brush = Brush.horizontalGradient(
-                        0.0f to Color(0xFFF990C9),
-                        0.38f to Color(0xFFE79CE8),
-                        0.72f to Color(0xFFA4B8FB),
-                        1.0f to Color(0xFF72B5FF)
+                        0.0f to Color(0xFFFFF6DA),
+                        0.38f to Color(0xFFF5CA69),
+                        0.72f to Color(0xFFE7B54F),
+                        1.0f to Color(0xFFC58A2A)
                     )
                 )
             )
@@ -654,11 +654,11 @@ fun RoleBadge(
             fg = HirayaSkyBlue
         }
         "editor", "bigo host", "official host" -> {
-            bg = Color(0xFF361F33)
-            fg = HirayaPinkSoft
+            bg = Color(0xFF282012)
+            fg = HirayaGoldLight
         }
         else -> {
-            bg = HirayaSurfaceHighlightFallback
+            bg = Color(0xFF1D1D24)
             fg = HirayaTextSecondary
         }
     }
@@ -892,7 +892,7 @@ fun HirayaGradientButton(
                 .fillMaxSize()
                 .background(
                     if (enabled) {
-                        Brush.horizontalGradient(listOf(HirayaPink, HirayaSkyBlue))
+                        Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                     } else {
                         Brush.horizontalGradient(listOf(HirayaSurfaceElevated, HirayaSurfaceElevated))
                     }
@@ -902,7 +902,7 @@ fun HirayaGradientButton(
             Text(
                 text = if (isLoading) "Please wait..." else text,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    color = Color.White,
+                    color = if (enabled) Color(0xFF14110A) else HirayaTextMuted,
                     fontWeight = FontWeight.Bold
                 )
             )
@@ -1081,9 +1081,9 @@ fun GiftPickerSheet(
                         val (uid, name) = recipients[idx]
                         val selected = uid == selectedRecipientUid
                         Surface(
-                            color = if (selected) HirayaPink else Color(0xFFF8FAFC),
+                            color = if (selected) Color(0xFFD97706) else Color(0xFFF8FAFC),
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, if (selected) HirayaPink else Color(0xFFE2E8F0)),
+                            border = BorderStroke(1.dp, if (selected) Color(0xFFD97706) else Color(0xFFE2E8F0)),
                             modifier = Modifier.clickable {
                                 selectedRecipientUid = uid
                                 onSelectRecipient?.invoke(uid)
@@ -1178,11 +1178,11 @@ fun GiftPickerSheet(
                         modifier = Modifier
                             .clickable { selectedGift = gift }
                             .testTag("gift_item_${gift.id}"),
-                        color = if (isSelected) Color(0xFFFDF2F8) else Color(0xFFF8FAFC),
+                        color = if (isSelected) Color(0xFFFEF3C7) else Color(0xFFF8FAFC),
                         shape = RoundedCornerShape(14.dp),
                         border = BorderStroke(
                             width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) HirayaPink else Color(0xFFE2E8F0)
+                            color = if (isSelected) Color(0xFFD97706) else Color(0xFFE2E8F0)
                         )
                     ) {
                         Column(
@@ -1224,9 +1224,9 @@ fun GiftPickerSheet(
                             .weight(1f)
                             .height(40.dp)
                             .clickable { quantity = q },
-                        color = if (quantity == q) HirayaPink else Color(0xFFF8FAFC),
+                        color = if (quantity == q) Color(0xFFD97706) else Color(0xFFF8FAFC),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (quantity == q) HirayaPink else Color(0xFFE2E8F0))
+                        border = BorderStroke(1.dp, if (quantity == q) Color(0xFFD97706) else Color(0xFFE2E8F0))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(

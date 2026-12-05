@@ -209,7 +209,7 @@ fun ProfileScreen(
         if (dt != null) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(dt) else "Member"
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         HirayaAppBackdrop()
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -227,9 +227,9 @@ fun ProfileScreen(
         // Main Web-Matched Profile Card
         item {
             Surface(
-                color = HirayaSurface,
+                color = Color(0xFF0E0E12),
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                border = BorderStroke(1.dp, Color(0x2AE7C067)),
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -239,7 +239,7 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(144.dp)
-                            .background(HirayaInnerPanel)
+                            .background(Color(0xFF121216))
                     ) {
                         if (account.coverPhoto.isNotBlank()) {
                             HirayaImage(
@@ -254,9 +254,9 @@ fun ProfileScreen(
                                     .background(
                                         Brush.horizontalGradient(
                                             listOf(
-                                                HirayaViolet.copy(alpha = 0.85f),
-                                                Color(0xFFDB2777).copy(alpha = 0.82f),
-                                                HirayaAmber.copy(alpha = 0.80f)
+                                                Color(0xFF18130B),
+                                                Color(0xFF423015),
+                                                Color(0xFF8F6224)
                                             )
                                         )
                                     )
@@ -289,15 +289,15 @@ fun ProfileScreen(
                                         .background(
                                             Brush.linearGradient(
                                                 if (equippedFrame != null) {
-                                                    listOf(HirayaGold, HirayaCyan, HirayaMagenta)
+                                                    listOf(Color(0xFFFFF4D2), HirayaGold, HirayaCyan)
                                                 } else {
-                                                    listOf(HirayaViolet, HirayaMagenta, HirayaAmber)
+                                                    listOf(Color(0xFFFFF4D2), HirayaGold, Color(0xFF8F6224))
                                                 }
                                             )
                                         )
                                         .padding(if (equippedFrame != null) 3.dp else 2.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(HirayaVoid),
+                                        .background(Color.Black),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (account.profilePicture.isNotBlank()) {
@@ -323,7 +323,7 @@ fun ProfileScreen(
                                             .size(13.dp)
                                             .clip(CircleShape)
                                             .background(Color(0xFF10B981))
-                                            .border(2.dp, HirayaSurface, CircleShape)
+                                            .border(2.dp, Color(0xFF0E0E12), CircleShape)
                                             .testTag("profile_online_dot")
                                     )
                                 }
@@ -341,7 +341,7 @@ fun ProfileScreen(
                                         text = account.displayName,
                                         style = TextStyle(
                                             brush = Brush.horizontalGradient(
-                                                listOf(Color(0xFFFFF7D6), HirayaGoldLight, HirayaMagenta)
+                                                listOf(Color(0xFFFFF7D6), HirayaGoldLight, Color(0xFFD99A2E))
                                             ),
                                             fontWeight = FontWeight.ExtraBold,
                                             fontSize = 18.sp
@@ -373,7 +373,7 @@ fun ProfileScreen(
                                             text = "Lv.${account.userLevel}",
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = HirayaVioletSoft,
+                                                color = HirayaGoldLight,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp
                                             )
@@ -423,7 +423,7 @@ fun ProfileScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.LocationOn,
                                                 contentDescription = null,
-                                                tint = HirayaLiveCtaCyan,
+                                                tint = HirayaGold,
                                                 modifier = Modifier.size(11.dp)
                                             )
                                             Text(
@@ -456,9 +456,9 @@ fun ProfileScreen(
                         ) {
                             Surface(
                                 onClick = onOpenWallet,
-                                color = HirayaInnerPanel,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.4f)),
+                                border = BorderStroke(1.dp, HirayaLiveCtaCyan.copy(alpha = 0.45f)),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
@@ -487,9 +487,9 @@ fun ProfileScreen(
                             }
                             Surface(
                                 onClick = onOpenMessages,
-                                color = HirayaInnerPanel,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, HirayaViolet.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Row(
@@ -500,7 +500,7 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.ChatBubbleOutline,
                                         contentDescription = null,
-                                        tint = HirayaVioletSoft,
+                                        tint = HirayaGoldLight,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -535,7 +535,7 @@ fun ProfileScreen(
                                 Row(
                                     modifier = Modifier
                                         .background(
-                                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                            Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                         )
                                         .padding(horizontal = 11.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -544,14 +544,14 @@ fun ProfileScreen(
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
                                         contentDescription = "Edit Profile & Settings",
-                                        tint = Color.White,
+                                        tint = Color(0xFF14110A),
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = "Edit Profile",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold
+                                            color = Color(0xFF14110A),
+                                            fontWeight = FontWeight.ExtraBold
                                         )
                                     )
                                 }
@@ -587,7 +587,7 @@ fun ProfileScreen(
 
                         // Social Counters Row: Followers | Following | Likes
                         Surface(
-                            color = HirayaInnerPanel,
+                            color = Color(0xFF141418),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
@@ -618,7 +618,7 @@ fun ProfileScreen(
 
                         // User ID Card with Copy Button
                         Surface(
-                            color = HirayaInnerPanel,
+                            color = Color(0xFF141418),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
@@ -642,7 +642,7 @@ fun ProfileScreen(
                                         text = account.bigoId.ifBlank { "HIRAYA-GUEST" },
                                         style = MaterialTheme.typography.titleSmall.copy(
                                             fontFamily = JetBrainsMonoFamily,
-                                            color = HirayaVioletSoft,
+                                            color = HirayaGoldLight,
                                             fontWeight = FontWeight.Bold
                                         )
                                     )
@@ -652,7 +652,7 @@ fun ProfileScreen(
                                         clipboard.setText(AnnotatedString(account.bigoId))
                                         copiedBigoId = true
                                     },
-                                    color = HirayaSurface,
+                                    color = Color(0xFF1C1C22),
                                     shape = RoundedCornerShape(999.dp),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
                                 ) {
@@ -664,13 +664,13 @@ fun ProfileScreen(
                                         Icon(
                                             imageVector = if (copiedBigoId) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                                             contentDescription = "Copy User ID",
-                                            tint = if (copiedBigoId) HirayaEmerald else HirayaVioletSoft,
+                                            tint = if (copiedBigoId) HirayaEmerald else HirayaGoldLight,
                                             modifier = Modifier.size(12.dp)
                                         )
                                         Text(
                                             text = if (copiedBigoId) "Copied" else "Copy",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (copiedBigoId) HirayaEmerald else Color(0xFFDDD6FE),
+                                                color = if (copiedBigoId) HirayaEmerald else Color(0xFFF3E5AB),
                                                 fontWeight = FontWeight.Bold
                                             )
                                         )
@@ -689,7 +689,7 @@ fun ProfileScreen(
                                     clipboard.setText(AnnotatedString(account.uid))
                                     copiedUid = true
                                 },
-                                color = HirayaInnerPanel,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                                 modifier = Modifier.weight(1.25f)
@@ -715,7 +715,7 @@ fun ProfileScreen(
                                         Text(
                                             text = if (copiedUid) "Copied" else "Copy",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                color = if (copiedUid) HirayaEmerald else HirayaVioletSoft,
+                                                color = if (copiedUid) HirayaEmerald else HirayaGoldLight,
                                                 fontSize = 9.5.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -735,7 +735,7 @@ fun ProfileScreen(
                             }
 
                             Surface(
-                                color = HirayaInnerPanel,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(14.dp),
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                                 modifier = Modifier.weight(0.95f)
@@ -768,7 +768,7 @@ fun ProfileScreen(
 
                         // Bio & Creator Stage Intro Card
                         Surface(
-                            color = HirayaInnerPanel,
+                            color = Color(0xFF141418),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
@@ -780,7 +780,7 @@ fun ProfileScreen(
                                 Text(
                                     text = "BIO & CREATOR STAGE INTRO",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        color = HirayaVioletSoft,
+                                        color = HirayaGoldLight,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 0.8.sp,
                                         fontSize = 10.sp
@@ -791,7 +791,7 @@ fun ProfileScreen(
                                         "No bio added yet. Open Edit Profile to introduce yourself to the HIRAYA community."
                                     },
                                     style = MaterialTheme.typography.bodySmall.copy(
-                                        color = Color(0xFFE2DFF0),
+                                        color = Color(0xFFEAE5D7),
                                         lineHeight = 18.sp
                                     )
                                 )
@@ -814,14 +814,14 @@ fun ProfileScreen(
                                         if (account.weight.isNotBlank()) DetailPill("Weight", account.weight)
                                         account.hobbies.forEach { hobby ->
                                             Surface(
-                                                color = HirayaSurface,
+                                                color = Color(0xFF1C1C22),
                                                 shape = RoundedCornerShape(999.dp),
                                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f))
                                             ) {
                                                 Text(
                                                     text = hobby,
                                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                                    style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFDDD6FE))
+                                                    style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFF3E5AB))
                                                 )
                                             }
                                         }
@@ -859,7 +859,7 @@ fun ProfileScreen(
             val activeBadges = remember(rankingBadges) { rankingBadges.filter { it.isActive() } }
             Surface(
                 onClick = onOpenEvents,
-                color = HirayaSurface,
+                color = Color(0xFF0E0E12),
                 shape = RoundedCornerShape(18.dp),
                 border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.25f)),
                 modifier = Modifier
@@ -909,7 +909,7 @@ fun ProfileScreen(
                         GlobalRankCategory.entries.forEach { cat ->
                             val match = rankingStandings.firstOrNull { it.category == cat.id }
                             Surface(
-                                color = HirayaInnerPanel,
+                                color = Color(0xFF141418),
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(
                                     1.dp,
@@ -988,9 +988,9 @@ fun ProfileScreen(
         if (!hideOnlineContent) {
         item {
             Surface(
-                color = HirayaSurface,
+                color = Color(0xFF0E0E12),
                 shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                border = BorderStroke(1.dp, Color(0x28E7C067)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1025,10 +1025,10 @@ fun ProfileScreen(
                                         .then(
                                             if (selected) {
                                                 Modifier.background(
-                                                    Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                                    Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                                 )
                                             } else {
-                                                Modifier.background(HirayaInnerPanel)
+                                                Modifier.background(Color(0xFF141418))
                                             }
                                         )
                                         .padding(vertical = 9.dp),
@@ -1037,7 +1037,7 @@ fun ProfileScreen(
                                     Text(
                                         text = label,
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            color = if (selected) Color.White else HirayaTextSecondary,
+                                            color = if (selected) Color(0xFF14110A) else HirayaTextSecondary,
                                             fontWeight = FontWeight.Bold
                                         ),
                                         maxLines = 1,
@@ -1059,7 +1059,7 @@ fun ProfileScreen(
                             } else {
                                 myPosts.take(15).forEach { p ->
                                     Surface(
-                                        color = HirayaInnerPanel,
+                                        color = Color(0xFF141418),
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -1092,7 +1092,7 @@ fun ProfileScreen(
                                 myRooms.forEach { room ->
                                     Surface(
                                         onClick = { onEnterRoom(room) },
-                                        color = HirayaInnerPanel,
+                                        color = Color(0xFF141418),
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -1120,7 +1120,7 @@ fun ProfileScreen(
                             } else {
                                 myGifts.take(25).forEach { g ->
                                     Surface(
-                                        color = HirayaInnerPanel,
+                                        color = Color(0xFF141418),
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -1163,7 +1163,7 @@ fun ProfileScreen(
                                     val rarityColor = when (item.rarity) {
                                         RoomTaskRarity.MYTHIC -> HirayaCrimson
                                         RoomTaskRarity.LEGENDARY -> HirayaGold
-                                        RoomTaskRarity.EPIC -> HirayaVioletBright
+                                        RoomTaskRarity.EPIC -> Color(0xFF8B5CF6)
                                         RoomTaskRarity.RARE -> HirayaCyan
                                         else -> HirayaEmerald
                                     }
@@ -1177,7 +1177,7 @@ fun ProfileScreen(
                                         else -> "Permanent"
                                     }
                                     Surface(
-                                        color = HirayaInnerPanel,
+                                        color = Color(0xFF141418),
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(
                                             1.dp,
@@ -1228,7 +1228,8 @@ fun ProfileScreen(
                                                 Button(
                                                     onClick = { onEquipInventoryItem(item, !item.isEquipped) },
                                                     colors = ButtonDefaults.buttonColors(
-                                                        containerColor = if (item.isEquipped) HirayaSurface else HirayaViolet
+                                                        containerColor = if (item.isEquipped) Color(0xFF1E1E24) else HirayaGold,
+                                                        contentColor = if (item.isEquipped) Color.White else Color(0xFF14110A)
                                                     ),
                                                     shape = RoundedCornerShape(999.dp),
                                                     modifier = Modifier.testTag("equip_item_${item.id}")
@@ -1256,7 +1257,7 @@ fun ProfileScreen(
                                 )
                                 rewardHistory.take(15).forEach { hist ->
                                     Surface(
-                                        color = HirayaInnerPanel,
+                                        color = Color(0xFF141418),
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f)),
                                         modifier = Modifier.fillMaxWidth()
@@ -1309,7 +1310,7 @@ private fun ProfileQuickPill(
 ) {
     Surface(
         onClick = onClick,
-        color = HirayaInnerPanel,
+        color = Color(0xFF141418),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
     ) {
@@ -1333,7 +1334,7 @@ private fun ProfileQuickPill(
 @Composable
 private fun DetailPill(label: String, value: String) {
     Surface(
-        color = HirayaSurface,
+        color = Color(0xFF1C1C22),
         shape = RoundedCornerShape(10.dp),
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f))
     ) {
@@ -1383,9 +1384,9 @@ private fun ShortcutCard(
 ) {
     Surface(
         onClick = onClick,
-        color = HirayaSurface,
+        color = Color(0xFF0E0E12),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+        border = BorderStroke(1.dp, Color(0x28E7C067)),
         modifier = modifier
     ) {
         Row(
@@ -1397,7 +1398,7 @@ private fun ShortcutCard(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(HirayaInnerPanel),
+                    .background(Color(0xFF16161C)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(icon, contentDescription = null, tint = HirayaGold, modifier = Modifier.size(20.dp))
@@ -1507,7 +1508,7 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         HirayaAppBackdrop()
         Column(
             modifier = Modifier
@@ -1584,7 +1585,7 @@ fun SettingsScreen(
             }
             if (!hasOsNotificationPerm) {
                 Surface(
-                    color = Color(0xFF281938),
+                    color = Color(0xFF14120D),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(1.dp, HirayaGold.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
@@ -1683,7 +1684,7 @@ fun SettingsScreen(
 
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Surface(color = HirayaSurface, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, HirayaBorder)) {
+    Surface(color = Color(0xFF101014), shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, Color(0x28E7C067))) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,

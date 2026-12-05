@@ -251,14 +251,14 @@ fun MediaFeedScreen(
                                         .size(34.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            Brush.linearGradient(listOf(HirayaViolet, HirayaMagenta))
+                                            Brush.linearGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         Icons.Rounded.Campaign,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = Color(0xFF14110A),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -464,7 +464,7 @@ fun MediaFeedScreen(
                                         if (selected) {
                                             Modifier.background(
                                                 Brush.horizontalGradient(
-                                                    listOf(HirayaViolet, HirayaMagenta)
+                                                    listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))
                                                 )
                                             )
                                         } else {
@@ -479,7 +479,7 @@ fun MediaFeedScreen(
                                 Text(
                                     text = label,
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        color = if (selected) Color.White else Color(0xFFB7A7DB),
+                                        color = if (selected) Color(0xFF14110A) else Color(0xFFCBBFA9),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp
                                     )
@@ -904,10 +904,10 @@ fun MediaFeedScreen(
                             .clip(CircleShape)
                             .testTag("media_send_comment_button")
                             .background(
-                                Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                             )
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send comment", tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send comment", tint = Color(0xFF14110A), modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1029,13 +1029,13 @@ private fun MediaPostCardItem(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
+                    Surface(
                     onClick = { onToggleReaction(post, MediaReactionKey.HEART.key) },
-                    color = if (isHearted) Color(0xFF3E1C47) else MediaChipSurface.copy(alpha = 0.72f),
+                    color = if (isHearted) Color(0xFF282012) else MediaChipSurface.copy(alpha = 0.72f),
                     shape = RoundedCornerShape(12.dp),
                     border = BorderStroke(
                         1.dp,
-                        if (isHearted) HirayaMagenta.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.08f)
+                        if (isHearted) HirayaGold.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.08f)
                     ),
                     modifier = Modifier.weight(1f)
                 ) {
@@ -1047,7 +1047,7 @@ private fun MediaPostCardItem(
                         Icon(
                             imageVector = if (isHearted) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Like post",
-                            tint = if (isHearted) HirayaMagenta else Color(0xFFD8CCF4),
+                            tint = if (isHearted) HirayaGold else Color(0xFFD6CEC0),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(5.dp))
@@ -1383,14 +1383,14 @@ private fun VideoReelPage(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(if (isLiked) HirayaMagenta.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.48f))
+                        .background(if (isLiked) HirayaGold.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.48f))
                         .clickable { onToggleLike() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                         contentDescription = "Like video",
-                        tint = Color.White,
+                        tint = if (isLiked) Color(0xFF14110A) else Color.White,
                         modifier = Modifier.size(22.dp)
                     )
                 }

@@ -1379,7 +1379,7 @@ internal fun LiveDailyTasksSheet(
                                         modifier = Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
-                                            .background(HirayaMagenta)
+                                            .background(Color(0xFFD97706))
                                     )
                                 }
                                 if (idx == 2 && active) {
@@ -1851,13 +1851,13 @@ internal fun LiveDailyTasksSheet(
                                             val isActiveNext = nextMilestone?.level == m.level
 
                                             val pillBorder = when {
-                                                isClaimable -> HirayaMagenta
+                                                isClaimable -> Color(0xFFD97706)
                                                 completed -> Color(0xFF059669)
                                                 isActiveNext -> Color(0xFF0284C7)
                                                 else -> Color(0xFFCBD5E1)
                                             }
                                             val pillBg = when {
-                                                isClaimable -> HirayaMagenta.copy(alpha = 0.12f)
+                                                isClaimable -> Color(0xFFD97706).copy(alpha = 0.12f)
                                                 completed -> Color(0xFFECFDF5)
                                                 isActiveNext -> Color(0xFFF0F9FF)
                                                 else -> Color(0xFFF8FAFC)
@@ -2524,7 +2524,7 @@ private fun MilestoneRewardCard(
     onClaimOwner: () -> Unit
 ) {
     val borderColor = when {
-        canClaimContributor || canClaimOwner -> HirayaMagenta
+        canClaimContributor || canClaimOwner -> Color(0xFFD97706)
         completed -> Color(0xFF059669).copy(alpha = 0.65f)
         else -> Color(0xFFE2E8F0)
     }
@@ -2632,7 +2632,7 @@ private fun MilestoneRewardCard(
                             },
                             fontSize = 10.5.sp,
                             color = when {
-                                canClaimContributor -> HirayaMagenta
+                                canClaimContributor -> Color(0xFFD97706)
                                 contributorClaimed -> Color(0xFF059669)
                                 else -> Color(0xFF64748B)
                             }
@@ -3052,7 +3052,7 @@ private fun PodiumHexRankBadge(
             text = rank.toString(),
             fontSize = 12.sp,
             fontWeight = FontWeight.ExtraBold,
-            color = HirayaVoid
+            color = Color.Black
         )
     }
 }
@@ -3475,7 +3475,7 @@ internal fun MysteryPackRevealDialog(
     val rarityColor = when (reveal.rarity) {
         RoomTaskRarity.MYTHIC -> HirayaCrimson
         RoomTaskRarity.LEGENDARY -> Color(0xFFD97706)
-        RoomTaskRarity.EPIC -> HirayaVioletBright
+        RoomTaskRarity.EPIC -> Color(0xFF7C3AED)
         RoomTaskRarity.RARE -> Color(0xFF0284C7)
         else -> Color(0xFF059669)
     }

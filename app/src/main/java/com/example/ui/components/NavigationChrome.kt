@@ -220,14 +220,14 @@ fun HirayaTopBar(
                     Modifier.background(
                         Brush.verticalGradient(
                             listOf(
-                                HirayaFeaturedNavBackground.copy(alpha = 0.85f),
-                                HirayaFeaturedNavBackground.copy(alpha = 0.42f),
+                                Color.Black.copy(alpha = 0.88f),
+                                Color.Black.copy(alpha = 0.45f),
                                 Color.Transparent
                             )
                         )
                     )
                 } else {
-                    Modifier.background(HirayaVoid)
+                    Modifier.background(Color.Black)
                 }
             )
 
@@ -295,10 +295,10 @@ fun HirayaTopBar(
                         BadgedBox(
                             badge = {
                                 if (unreadNotifications > 0) {
-                                    Badge(containerColor = HirayaPink) {
+                                    Badge(containerColor = Color(0xFFE7B54F)) {
                                         Text(
                                             text = if (unreadNotifications > 99) "99+" else unreadNotifications.toString(),
-                                            color = Color.White,
+                                            color = Color(0xFF14110A),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -320,7 +320,7 @@ fun HirayaTopBar(
             if (!isFeaturedMode) {
                 HorizontalDivider(
                     thickness = 0.5.dp,
-                    color = HirayaBorder
+                    color = Color(0xFF1F1F26)
                 )
             }
         }
@@ -391,7 +391,7 @@ private fun DiscoveryNavTabBar(
                 .weight(1f)
                 .horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             DiscoveryTabPill(
                 label = "Follow",
@@ -426,7 +426,7 @@ private fun DiscoveryNavTabBar(
                 DropdownMenu(
                     expanded = featuredMenuOpen,
                     onDismissRequest = onDismissFeaturedMenu,
-                    containerColor = HirayaSurface
+                    containerColor = Color(0xFF121115)
                 ) {
                     listOf(
                         DiscoveryTab.FEATURED to "Featured (Swipe Live)",
@@ -438,7 +438,7 @@ private fun DiscoveryNavTabBar(
                             text = {
                                 Text(
                                     text = title,
-                                    color = if (selected) HirayaPink else HirayaTextPrimary,
+                                    color = if (selected) Color(0xFFF5CA69) else HirayaTextPrimary,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 13.sp
                                 )
@@ -448,7 +448,7 @@ private fun DiscoveryNavTabBar(
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = null,
-                                        tint = HirayaPink,
+                                        tint = Color(0xFFF5CA69),
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -512,12 +512,21 @@ private fun DiscoveryNavTabBar(
                     .size(48.dp)
                     .testTag("topbar_rankings_button")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.EmojiEvents,
-                    contentDescription = "Rankings and Events",
-                    tint = if (useGoldDarkSurfaceInk) Color(0xFFF5CA69) else HirayaChampagneGold,
-                    modifier = Modifier.size(21.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xB80E0C10))
+                        .border(0.85.dp, Color(0x99E7C067), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.EmojiEvents,
+                        contentDescription = "Rankings and Events",
+                        tint = Color(0xFFF5CA69),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }
@@ -532,33 +541,38 @@ private fun DiscoveryTabPill(
     showChevron: Boolean = false,
     useGoldDarkSurfaceInk: Boolean = false
 ) {
+    val pillFill = when {
+        active -> Color(0xDE1D170E)
+        useGoldDarkSurfaceInk -> Color(0xA80D0B10)
+        else -> Color(0x99121216)
+    }
+    val pillBorder = when {
+        active -> Color(0xDCF5CA69)
+        useGoldDarkSurfaceInk -> Color(0x5CE7C067)
+        else -> Color(0x38E7C067)
+    }
     val textColor = when {
-        useGoldDarkSurfaceInk && active -> Color(0xFFFFF5DF)
-        useGoldDarkSurfaceInk -> Color(0xFFD3C9B6)
-        active -> HirayaTextPrimary
-        else -> HirayaTextSecondary
+        active -> Color(0xFFFFF8E6)
+        useGoldDarkSurfaceInk -> Color(0xFFF2E8D2)
+        else -> Color(0xFFD6CFC2)
     }
-    val textShadow = if (useGoldDarkSurfaceInk) {
-        Shadow(
-            color = Color.Black.copy(alpha = if (active) 0.85f else 0.75f),
-            offset = Offset(0f, 1.2f),
-            blurRadius = 6f
-        )
-    } else {
-        null
-    }
-    val indicatorBrush = if (useGoldDarkSurfaceInk) {
-        Brush.horizontalGradient(listOf(Color(0xFFF7D57E), Color(0xFFFFF2CF), Color(0xFFD69F3A)))
-    } else {
-        Brush.horizontalGradient(listOf(HirayaPink, HirayaPinkSoft))
-    }
+    val textShadow = Shadow(
+        color = Color.Black.copy(alpha = if (active) 0.90f else 0.78f),
+        offset = Offset(0f, 1.2f),
+        blurRadius = 6f
+    )
+    val indicatorBrush = Brush.horizontalGradient(
+        listOf(Color(0xFFF7D57E), Color(0xFFFFF4D6), Color(0xFFD69F3A))
+    )
 
     Column(
         modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .defaultMinSize(minHeight = 40.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(pillFill)
+            .border(if (active) 1.dp else 0.75.dp, pillBorder, RoundedCornerShape(999.dp))
             .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = 11.dp, vertical = 5.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -569,8 +583,8 @@ private fun DiscoveryTabPill(
             Text(
                 text = label,
                 style = TextStyle(
-                    fontSize = if (active) 16.sp else 14.5.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = if (active) 14.sp else 13.sp,
+                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
                     color = textColor,
                     shadow = textShadow
                 ),
@@ -580,22 +594,21 @@ private fun DiscoveryTabPill(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "More discovery modes",
-                    tint = textColor,
-                    modifier = Modifier.size(16.dp)
+                    tint = if (active) Color(0xFFF5CA69) else textColor,
+                    modifier = Modifier.size(15.dp)
                 )
             }
         }
-        Spacer(Modifier.height(3.dp))
-        Box(
-            modifier = Modifier
-                .width(if (active) 22.dp else 0.dp)
-                .height(3.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .then(
-                    if (active) Modifier.background(indicatorBrush)
-                    else Modifier.background(Color.Transparent)
-                )
-        )
+        if (active) {
+            Spacer(Modifier.height(2.dp))
+            Box(
+                modifier = Modifier
+                    .width(20.dp)
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(indicatorBrush)
+            )
+        }
     }
 }
 
@@ -609,28 +622,23 @@ fun HirayaBottomNavBar(
     isFeaturedMode: Boolean = false,
     hasActiveLiveRoom: Boolean = false
 ) {
-    val isGoldObsidianBar = isDiscoveryHome && !isFeaturedMode
-    val barColor = when {
-        isFeaturedMode -> HirayaFeaturedNavBackground.copy(alpha = 0.94f)
-        isGoldObsidianBar -> Color(0xFF1A191C)
-        else -> Color(0xEB18191D)
-    }
-    val dividerColor = if (isGoldObsidianBar) Color(0x52E7BF68) else HirayaBorder
-    val activeLabelColor = if (isGoldObsidianBar) Color(0xFFF5CA69) else HirayaPink
-    val inactiveLabelColor = if (isGoldObsidianBar) Color(0xFFA9A091) else HirayaTextMuted
+    val barColor = Color(0xFF070709)
+    val dividerColor = Color(0x5CE7BF68)
+    val activeLabelColor = Color(0xFFF5CA69)
+    val inactiveLabelColor = Color(0xFFA9A091)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (isGoldObsidianBar) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            listOf(Color(0xEB232225), Color(0xFA141316))
-                        )
+            .background(
+                if (isFeaturedMode) {
+                    Brush.verticalGradient(
+                        listOf(Color(0xED0E0D10), Color.Black)
                     )
                 } else {
-                    Modifier.background(barColor)
+                    Brush.verticalGradient(
+                        listOf(Color(0xFA121114), Color.Black)
+                    )
                 }
             )
     ) {
@@ -647,7 +655,7 @@ fun HirayaBottomNavBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            // 1. Live (Gold-arch Stage Pavilion)
+            // 1. Live (Obsidian & Champagne-Gold Broadcast Stage Pavilion)
             BottomNavTabItem(
                 label = "Live",
                 selected = activeTab == HirayaMainTab.LIVE,
@@ -661,12 +669,11 @@ fun HirayaBottomNavBar(
             ) {
                 LiveHouseVectorIcon(
                     isActive = activeTab == HirayaMainTab.LIVE,
-                    cutoutFill = barColor,
-                    isGoldTheme = isGoldObsidianBar
+                    cutoutFill = barColor
                 )
             }
 
-            // 2. Party (Gold Silk Ribbon & Star Sparkle Popper)
+            // 2. Party (Champagne-Gold Festive Confetti & Sparkle Popper)
             BottomNavTabItem(
                 label = "Party",
                 selected = activeTab == HirayaMainTab.PARTY,
@@ -680,8 +687,7 @@ fun HirayaBottomNavBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     PartyPopperVectorIcon(
-                        isActive = activeTab == HirayaMainTab.PARTY,
-                        isGoldTheme = isGoldObsidianBar
+                        isActive = activeTab == HirayaMainTab.PARTY
                     )
                     if (hasActiveLiveRoom) {
                         Box(
@@ -690,13 +696,13 @@ fun HirayaBottomNavBar(
                                 .offset(x = 3.dp, y = (-1).dp)
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(if (isGoldObsidianBar) Color(0xFFF5CA69) else HirayaPink)
+                                .background(Color(0xFFF5CA69))
                         )
                     }
                 }
             }
 
-            // 3. Center Emblem -> Media Feed (Obsidian & Champagne-Gold Crown + Star Sparkle matching top logo)
+            // 3. Center Emblem -> Media Feed (Obsidian & Champagne-Gold Globe Medallion)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -715,7 +721,7 @@ fun HirayaBottomNavBar(
                 )
             }
 
-            // 4. Chats (Champagne-Gold Speech Bubble)
+            // 4. Chats (Champagne-Gold Dual Message Bubble)
             BottomNavTabItem(
                 label = "Chats",
                 selected = activeTab == HirayaMainTab.CHATS,
@@ -730,8 +736,7 @@ fun HirayaBottomNavBar(
                 Box(contentAlignment = Alignment.Center) {
                     ChatsBubbleVectorIcon(
                         isActive = activeTab == HirayaMainTab.CHATS,
-                        dotColor = barColor,
-                        isGoldTheme = isGoldObsidianBar
+                        dotColor = barColor
                     )
                     if (unreadChatsCount > 0) {
                         Box(
@@ -741,7 +746,7 @@ fun HirayaBottomNavBar(
                                 .defaultMinSize(minWidth = 17.dp)
                                 .height(15.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xFFD99A2E))
+                                .background(Color(0xFFE7B54F))
                                 .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -749,7 +754,7 @@ fun HirayaBottomNavBar(
                                 text = if (unreadChatsCount > 99) "99+" else unreadChatsCount.toString(),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF141210),
+                                color = Color(0xFF14110A),
                                 lineHeight = 10.sp
                             )
                         }
@@ -757,7 +762,7 @@ fun HirayaBottomNavBar(
                 }
             }
 
-            // 5. Me (Gold-Crowned Silhouette matching princess & crown motif)
+            // 5. Me (Gold-Crowned Royal Silhouette)
             BottomNavTabItem(
                 label = "Me",
                 selected = activeTab == HirayaMainTab.ME,
@@ -771,16 +776,15 @@ fun HirayaBottomNavBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     MeProfileVectorIcon(
-                        isActive = activeTab == HirayaMainTab.ME,
-                        isGoldTheme = isGoldObsidianBar
+                        isActive = activeTab == HirayaMainTab.ME
                     )
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 3.dp, y = (-1).dp)
-                            .size(6.dp)
+                            .size(5.5.dp)
                             .clip(CircleShape)
-                            .background(if (isGoldObsidianBar) Color(0xFFF5CA69) else HirayaPink)
+                            .background(Color(0xFFF5CA69))
                     )
                 }
             }
@@ -796,7 +800,7 @@ private fun BottomNavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showUnderline: Boolean = false,
-    underlineColor: Color = HirayaPink,
+    underlineColor: Color = Color(0xFFF5CA69),
     icon: @Composable () -> Unit
 ) {
     Column(
@@ -834,117 +838,123 @@ private fun BottomNavTabItem(
 @Composable
 private fun LiveHouseVectorIcon(
     isActive: Boolean,
-    cutoutFill: Color,
-    isGoldTheme: Boolean = false
+    cutoutFill: Color
 ) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = Modifier.size(23.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
-        val brush = when {
-            isActive && isGoldTheme -> Brush.linearGradient(
-                colors = listOf(Color(0xFFFFF2CA), Color(0xFFE0A43B)),
-                start = Offset(4f * sx, 3f * sy),
-                end = Offset(24f * sx, 25f * sy)
-            )
-            isActive -> Brush.linearGradient(
-                colors = listOf(HirayaPinkSoft, HirayaPink),
-                start = Offset(4f * sx, 3f * sy),
-                end = Offset(24f * sx, 25f * sy)
-            )
-            isGoldTheme -> Brush.linearGradient(
-                colors = listOf(Color(0xFFC2B9AA), Color(0xFF8E8577)),
-                start = Offset(4f * sx, 3f * sy),
-                end = Offset(24f * sx, 25f * sy)
-            )
-            else -> Brush.linearGradient(
-                colors = listOf(HirayaTextSecondary, HirayaTextMuted),
-                start = Offset(4f * sx, 3f * sy),
-                end = Offset(24f * sx, 25f * sy)
-            )
-        }
+        val brush = Brush.linearGradient(
+            colors = if (isActive) {
+                listOf(Color(0xFFFFF4D2), Color(0xFFF3C35F), Color(0xFFC58A2A))
+            } else {
+                listOf(Color(0xFFC8BFA9), Color(0xFF8E8577))
+            },
+            start = Offset(4f * sx, 3f * sy),
+            end = Offset(24f * sx, 25f * sy)
+        )
         val housePath = Path().apply {
-            moveTo(14f * sx, 3.2f * sy)
-            lineTo(3.5f * sx, 12f * sy)
-            lineTo(4.0f * sx, 13.2f * sy)
-            lineTo(6f * sx, 13.2f * sy)
-            lineTo(6f * sx, 22.5f * sy)
-            quadraticTo(6f * sx, 24.5f * sy, 8f * sx, 24.5f * sy)
-            lineTo(20f * sx, 24.5f * sy)
-            quadraticTo(22f * sx, 24.5f * sy, 22f * sx, 22.5f * sy)
-            lineTo(22f * sx, 13.2f * sy)
-            lineTo(24f * sx, 13.2f * sy)
-            lineTo(24.5f * sx, 12f * sy)
+            moveTo(14f * sx, 3.0f * sy)
+            lineTo(2.8f * sx, 12.2f * sy)
+            quadraticTo(2.4f * sx, 13.6f * sy, 4.2f * sx, 13.6f * sy)
+            lineTo(6.2f * sx, 13.6f * sy)
+            lineTo(6.2f * sx, 22.4f * sy)
+            quadraticTo(6.2f * sx, 24.4f * sy, 8.2f * sx, 24.4f * sy)
+            lineTo(19.8f * sx, 24.4f * sy)
+            quadraticTo(21.8f * sx, 24.4f * sy, 21.8f * sx, 22.4f * sy)
+            lineTo(21.8f * sx, 13.6f * sy)
+            lineTo(23.8f * sx, 13.6f * sy)
+            quadraticTo(25.6f * sx, 13.6f * sy, 25.2f * sx, 12.2f * sy)
             close()
         }
         drawPath(housePath, brush = brush)
+        // Refined arched stage portal cutout
         drawRoundRect(
             color = cutoutFill,
-            topLeft = Offset(11f * sx, 15f * sy),
-            size = Size(6f * sx, 9.5f * sy),
-            cornerRadius = CornerRadius(2.5f * sx, 2.5f * sy)
+            topLeft = Offset(10.8f * sx, 14.4f * sy),
+            size = Size(6.4f * sx, 10.2f * sy),
+            cornerRadius = CornerRadius(3.2f * sx, 3.2f * sy)
+        )
+        // Broadcast beacon spark inside arch
+        drawCircle(
+            color = if (isActive) Color(0xFFFFF4D2) else Color(0xFFB3AA9B),
+            radius = 1.25f * sx,
+            center = Offset(14f * sx, 9.6f * sy)
         )
     }
 }
 
 @Composable
 private fun PartyPopperVectorIcon(
-    isActive: Boolean,
-    isGoldTheme: Boolean = false
+    isActive: Boolean
 ) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = Modifier.size(23.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
         val coneBrush = Brush.linearGradient(
-            colors = when {
-                isActive && isGoldTheme -> listOf(Color(0xFFFFF2CA), Color(0xFFE0A43B))
-                isActive -> listOf(HirayaPinkSoft, HirayaPink)
-                isGoldTheme -> listOf(Color(0xFFC2B9AA), Color(0xFF8E8577))
-                else -> listOf(HirayaTextSecondary, HirayaTextMuted)
+            colors = if (isActive) {
+                listOf(Color(0xFFFFF4D2), Color(0xFFF3C35F), Color(0xFFC58A2A))
+            } else {
+                listOf(Color(0xFFC8BFA9), Color(0xFF8E8577))
             },
-            start = Offset(4f * sx, 22f * sy),
-            end = Offset(20f * sx, 8f * sy)
+            start = Offset(4f * sx, 23f * sy),
+            end = Offset(18f * sx, 10f * sy)
         )
         val conePath = Path().apply {
-            moveTo(5f * sx, 23f * sy)
-            lineTo(9.5f * sx, 10f * sy)
-            lineTo(18f * sx, 18.5f * sy)
+            moveTo(4.5f * sx, 23.5f * sy)
+            lineTo(9.2f * sx, 10.0f * sy)
+            lineTo(18.0f * sx, 18.8f * sy)
             close()
         }
         drawPath(conePath, brush = coneBrush)
 
+        // Inner festive stripe on popper
+        drawLine(
+            color = if (isActive) Color(0xFF14110A) else Color(0xFF1C1B1E),
+            start = Offset(8.2f * sx, 14.6f * sy),
+            end = Offset(13.4f * sx, 19.8f * sy),
+            strokeWidth = 1.4f * sx,
+            cap = StrokeCap.Round
+        )
+
+        val arcColor = if (isActive) Color(0xFFF5CA69) else Color(0xFFD6C59E)
         val goldSilkArc = Path().apply {
-            moveTo(14f * sx, 7.5f * sy)
-            quadraticTo(16.8f * sx, 5.2f * sy, 19.5f * sx, 7.6f * sy)
+            moveTo(13.5f * sx, 8.6f * sy)
+            quadraticTo(16.6f * sx, 5.4f * sy, 19.4f * sx, 7.6f * sy)
         }
         drawPath(
             goldSilkArc,
-            color = if (isActive || isGoldTheme) Color(0xFFF4C869) else HirayaPink,
-            style = Stroke(width = 2f * sx, cap = StrokeCap.Round)
+            color = arcColor,
+            style = Stroke(width = 1.8f * sx, cap = StrokeCap.Round)
         )
 
         val pearlRibbon = Path().apply {
-            moveTo(19.5f * sx, 11.5f * sy)
-            quadraticTo(22f * sx, 10.8f * sy, 23.5f * sx, 14f * sy)
+            moveTo(18.8f * sx, 12.6f * sy)
+            quadraticTo(22.2f * sx, 11.4f * sy, 23.6f * sx, 14.6f * sy)
         }
         drawPath(
             pearlRibbon,
-            color = if (isGoldTheme) Color(0xFFFFF0C8) else HirayaSkyBlue,
-            style = Stroke(width = 2f * sx, cap = StrokeCap.Round)
+            color = if (isActive) Color(0xFFFFF2CA) else Color(0xFFC8BFA9),
+            style = Stroke(width = 1.8f * sx, cap = StrokeCap.Round)
         )
 
-        // 4-point star sparkle echoing top HIRAYA banner
+        // 4-point star sparkle + confetti dot
         val star = Path().apply {
-            moveTo(21.2f * sx, 4.2f * sy)
-            lineTo(22.0f * sx, 6.2f * sy)
-            lineTo(24.0f * sx, 7.0f * sy)
-            lineTo(22.0f * sx, 7.8f * sy)
-            lineTo(21.2f * sx, 9.8f * sy)
-            lineTo(20.4f * sx, 7.8f * sy)
-            lineTo(18.4f * sx, 7.0f * sy)
-            lineTo(20.4f * sx, 6.2f * sy)
+            moveTo(21.4f * sx, 3.6f * sy)
+            lineTo(22.2f * sx, 5.7f * sy)
+            lineTo(24.3f * sx, 6.5f * sy)
+            lineTo(22.2f * sx, 7.3f * sy)
+            lineTo(21.4f * sx, 9.4f * sy)
+            lineTo(20.6f * sx, 7.3f * sy)
+            lineTo(18.5f * sx, 6.5f * sy)
+            lineTo(20.6f * sx, 5.7f * sy)
             close()
         }
-        drawPath(star, color = Color(0xFFFFE7A1))
+        drawPath(star, color = if (isActive) Color(0xFFFFF4D2) else Color(0xFFE6D7B2))
+        drawCircle(
+            color = if (isActive) Color(0xFFF5CA69) else Color(0xFFA9A091),
+            radius = 1.25f * sx,
+            center = Offset(14.5f * sx, 4.4f * sy)
+        )
     }
 }
 
@@ -954,123 +964,128 @@ private fun CenterMediaEmblem(
     isFeaturedMode: Boolean,
     modifier: Modifier = Modifier
 ) {
-    if (isFeaturedMode) {
-        Box(
-            modifier = modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(listOf(HirayaSkyBlue, HirayaPink))
-                )
-                .padding(2.dp)
-                .clip(CircleShape)
-                .background(HirayaSurface),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.size(18.dp)) {
-                val sx = size.width / 24f
-                val sy = size.height / 24f
-                val playPath = Path().apply {
-                    moveTo(8f * sx, 5.8f * sy)
-                    lineTo(18.5f * sx, 12f * sy)
-                    lineTo(8f * sx, 18.2f * sy)
-                    close()
-                }
-                drawPath(playPath, color = HirayaPinkSoft)
-            }
-        }
-    } else {
-        // Obsidian & Champagne-Gold Royal Crown + Shooting Star Sparkle Orb mirroring top HIRAYA logo
-        Box(
-            modifier = modifier
-                .size(if (isActive) 54.dp else 51.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFFFFF2C8),
-                            Color(0xFFE7B44D),
-                            Color(0xFFA7711E)
-                        )
-                    )
-                )
-                .padding(2.2.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            Color(0xFF282420),
-                            Color(0xFF141316),
-                            Color(0xFF0A090B)
-                        )
-                    )
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.size(26.dp)) {
-                val sx = size.width / 24f
-                val sy = size.height / 24f
-
-                val crownBrush = Brush.linearGradient(
-                    colors = listOf(
+    // Obsidian & Champagne-Gold Globe Medallion (replacing the crown)
+    val badgeSize = when {
+        isFeaturedMode && isActive -> 48.dp
+        isFeaturedMode -> 45.dp
+        isActive -> 54.dp
+        else -> 51.dp
+    }
+    Box(
+        modifier = modifier
+            .size(badgeSize)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
                         Color(0xFFFFF4D2),
-                        Color(0xFFF3C35F),
-                        Color(0xFFC58A2A)
+                        Color(0xFFE7B44D),
+                        Color(0xFFA7711E)
+                    )
+                )
+            )
+            .padding(if (isFeaturedMode) 2.dp else 2.2.dp)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF23201B),
+                        Color(0xFF121114),
+                        Color(0xFF060608)
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(if (isFeaturedMode) 23.dp else 27.dp)) {
+            val sx = size.width / 24f
+            val sy = size.height / 24f
+            val cx = 12f * sx
+            val cy = 12.2f * sy
+            val r = 8.4f * sx
+
+            val globeBrush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFFF6DA),
+                    Color(0xFFF3C35F),
+                    Color(0xFFC58A2A)
+                ),
+                start = Offset(4f * sx, 4f * sy),
+                end = Offset(20f * sx, 20f * sy)
+            )
+
+            // Subtle warm gold inner sphere glow
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFF5CA69).copy(alpha = if (isActive) 0.28f else 0.16f),
+                        Color.Transparent
                     ),
-                    start = Offset(4f * sx, 8f * sy),
-                    end = Offset(20f * sx, 20f * sy)
-                )
+                    center = Offset(cx, cy),
+                    radius = r
+                ),
+                radius = r,
+                center = Offset(cx, cy)
+            )
 
-                // 5-point royal crown matching top-left HIRAYA crown emblem
-                val crownPath = Path().apply {
-                    moveTo(4.4f * sx, 18.8f * sy)
-                    lineTo(3.2f * sx, 10.6f * sy)
-                    lineTo(7.4f * sx, 14.0f * sy)
-                    lineTo(12.0f * sx, 8.2f * sy)
-                    lineTo(16.6f * sx, 14.0f * sy)
-                    lineTo(20.8f * sx, 10.6f * sy)
-                    lineTo(19.6f * sx, 18.8f * sy)
-                    close()
-                }
-                drawPath(crownPath, brush = crownBrush)
+            // Outer globe ring
+            drawCircle(
+                brush = globeBrush,
+                radius = r,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.65f * sx)
+            )
 
-                // Inner center triangle/gemstone detail on crown
-                val gemPath = Path().apply {
-                    moveTo(12f * sx, 12.6f * sy)
-                    lineTo(13.8f * sx, 15.6f * sy)
-                    lineTo(10.2f * sx, 15.6f * sy)
-                    close()
-                }
-                drawPath(gemPath, color = Color(0xFF161416))
+            // Vertical meridian ellipse
+            drawOval(
+                brush = globeBrush,
+                topLeft = Offset(cx - 3.9f * sx, cy - r),
+                size = Size(7.8f * sx, r * 2f),
+                style = Stroke(width = 1.25f * sx)
+            )
 
-                // Crown tip pearls
-                drawCircle(color = Color(0xFFFFF2CA), radius = 1.0f * sx, center = Offset(3.2f * sx, 10.2f * sy))
-                drawCircle(color = Color(0xFFFFF2CA), radius = 1.2f * sx, center = Offset(12.0f * sx, 7.6f * sy))
-                drawCircle(color = Color(0xFFFFF2CA), radius = 1.0f * sx, center = Offset(20.8f * sx, 10.2f * sy))
+            // Center vertical meridian axis
+            drawLine(
+                brush = globeBrush,
+                start = Offset(cx, cy - r),
+                end = Offset(cx, cy + r),
+                strokeWidth = 1.0f * sx
+            )
 
-                // Delicate golden arc & 4-point star sparkle above crown (echoing top-left HIRAYA star arc)
-                val arcPath = Path().apply {
-                    moveTo(6.4f * sx, 6.2f * sy)
-                    quadraticTo(11.5f * sx, 3.6f * sy, 16.5f * sx, 5.2f * sy)
-                }
-                drawPath(
-                    arcPath,
-                    color = Color(0xFFF6CF76),
-                    style = Stroke(width = 1.1f * sx, cap = StrokeCap.Round)
-                )
-                val star = Path().apply {
-                    moveTo(17.5f * sx, 2.4f * sy)
-                    lineTo(18.2f * sx, 4.4f * sy)
-                    lineTo(20.2f * sx, 5.1f * sy)
-                    lineTo(18.2f * sx, 5.8f * sy)
-                    lineTo(17.5f * sx, 7.8f * sy)
-                    lineTo(16.8f * sx, 5.8f * sy)
-                    lineTo(14.8f * sx, 5.1f * sy)
-                    lineTo(16.8f * sx, 4.4f * sy)
-                    close()
-                }
-                drawPath(star, color = Color(0xFFFFF4D2))
+            // Horizontal equator line
+            drawLine(
+                brush = globeBrush,
+                start = Offset(cx - r, cy),
+                end = Offset(cx + r, cy),
+                strokeWidth = 1.3f * sx
+            )
+
+            // Upper & lower latitude arcs
+            val upperLat = Path().apply {
+                moveTo(cx - 7.1f * sx, cy - 4.4f * sy)
+                quadraticTo(cx, cy - 2.9f * sy, cx + 7.1f * sx, cy - 4.4f * sy)
             }
+            drawPath(upperLat, brush = globeBrush, style = Stroke(width = 1.1f * sx, cap = StrokeCap.Round))
+
+            val lowerLat = Path().apply {
+                moveTo(cx - 7.1f * sx, cy + 4.4f * sy)
+                quadraticTo(cx, cy + 2.9f * sy, cx + 7.1f * sx, cy + 4.4f * sy)
+            }
+            drawPath(lowerLat, brush = globeBrush, style = Stroke(width = 1.1f * sx, cap = StrokeCap.Round))
+
+            // Signature HIRAYA 4-point star glint at upper-right rim
+            val star = Path().apply {
+                moveTo(18.6f * sx, 2.2f * sy)
+                lineTo(19.2f * sx, 3.8f * sy)
+                lineTo(20.8f * sx, 4.4f * sy)
+                lineTo(19.2f * sx, 5.0f * sy)
+                lineTo(18.6f * sx, 6.6f * sy)
+                lineTo(18.0f * sx, 5.0f * sy)
+                lineTo(16.4f * sx, 4.4f * sy)
+                lineTo(18.0f * sx, 3.8f * sy)
+                close()
+            }
+            drawPath(star, color = Color(0xFFFFF4D2))
         }
     }
 }
@@ -1078,85 +1093,86 @@ private fun CenterMediaEmblem(
 @Composable
 private fun ChatsBubbleVectorIcon(
     isActive: Boolean,
-    dotColor: Color,
-    isGoldTheme: Boolean = false
+    dotColor: Color
 ) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = Modifier.size(23.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
         val brush = Brush.linearGradient(
-            colors = when {
-                isActive && isGoldTheme -> listOf(Color(0xFFFFF2CA), Color(0xFFE0A43B))
-                isActive -> listOf(HirayaPinkSoft, HirayaPink)
-                isGoldTheme -> listOf(Color(0xFFC2B9AA), Color(0xFF8E8577))
-                else -> listOf(HirayaTextSecondary, HirayaTextMuted)
+            colors = if (isActive) {
+                listOf(Color(0xFFFFF4D2), Color(0xFFF3C35F), Color(0xFFC58A2A))
+            } else {
+                listOf(Color(0xFFC8BFA9), Color(0xFF8E8577))
             },
             start = Offset(4f * sx, 4f * sy),
             end = Offset(24f * sx, 22f * sy)
         )
         val bubble = Path().apply {
-            moveTo(7.5f * sx, 4f * sy)
-            lineTo(20.5f * sx, 4f * sy)
-            quadraticTo(23f * sx, 4f * sy, 23f * sx, 6.5f * sy)
-            lineTo(23f * sx, 16.5f * sy)
-            quadraticTo(23f * sx, 19f * sy, 20.5f * sx, 19f * sy)
-            lineTo(12.2f * sx, 19f * sy)
-            lineTo(6.8f * sx, 23.2f * sy)
-            quadraticTo(5.8f * sx, 23.8f * sy, 5.8f * sx, 22.2f * sy)
-            lineTo(5.8f * sx, 19f * sy)
-            quadraticTo(5f * sx, 18.4f * sy, 5f * sx, 16.5f * sy)
-            lineTo(5f * sx, 6.5f * sy)
-            quadraticTo(5f * sx, 4f * sy, 7.5f * sx, 4f * sy)
+            moveTo(7.8f * sx, 4.2f * sy)
+            lineTo(20.2f * sx, 4.2f * sy)
+            quadraticTo(23.4f * sx, 4.2f * sy, 23.4f * sx, 7.4f * sy)
+            lineTo(23.4f * sx, 16.2f * sy)
+            quadraticTo(23.4f * sx, 19.4f * sy, 20.2f * sx, 19.4f * sy)
+            lineTo(12.2f * sx, 19.4f * sy)
+            lineTo(6.6f * sx, 23.4f * sy)
+            quadraticTo(5.6f * sx, 24.0f * sy, 5.6f * sx, 22.3f * sy)
+            lineTo(5.6f * sx, 19.2f * sy)
+            quadraticTo(4.6f * sx, 18.4f * sy, 4.6f * sx, 16.2f * sy)
+            lineTo(4.6f * sx, 7.4f * sy)
+            quadraticTo(4.6f * sx, 4.2f * sy, 7.8f * sx, 4.2f * sy)
             close()
         }
         drawPath(bubble, brush = brush)
-        drawCircle(dotColor, radius = 1.4f * sx, center = Offset(10f * sx, 11.5f * sy))
-        drawCircle(dotColor, radius = 1.4f * sx, center = Offset(14f * sx, 11.5f * sy))
-        drawCircle(dotColor, radius = 1.4f * sx, center = Offset(18f * sx, 11.5f * sy))
+        drawCircle(dotColor, radius = 1.45f * sx, center = Offset(9.8f * sx, 11.8f * sy))
+        drawCircle(dotColor, radius = 1.45f * sx, center = Offset(14.0f * sx, 11.8f * sy))
+        drawCircle(dotColor, radius = 1.45f * sx, center = Offset(18.2f * sx, 11.8f * sy))
     }
 }
 
 @Composable
 private fun MeProfileVectorIcon(
-    isActive: Boolean,
-    isGoldTheme: Boolean = false
+    isActive: Boolean
 ) {
-    Canvas(modifier = Modifier.size(22.dp)) {
+    Canvas(modifier = Modifier.size(23.dp)) {
         val sx = size.width / 28f
         val sy = size.height / 28f
-        val strokeColor = when {
-            isActive && isGoldTheme -> Color(0xFFF5CA69)
-            isActive -> HirayaPink
-            isGoldTheme -> Color(0xFFB3AA9B)
-            else -> HirayaTextSecondary
-        }
-        // Subtle gold 3-point royal crown crest above head matching top crown
+        val strokeColor = if (isActive) Color(0xFFF5CA69) else Color(0xFFB8AF9F)
+        val crownColor = if (isActive) Color(0xFFFFF2CA) else Color(0xFFD6C59E)
+
+        // Refined 3-point HIRAYA crown crest with center jewel above head
         val tiaraPath = Path().apply {
-            moveTo(9.8f * sx, 5.2f * sy)
-            lineTo(11.3f * sx, 2.8f * sy)
-            lineTo(14f * sx, 4.4f * sy)
-            lineTo(16.7f * sx, 2.8f * sy)
-            lineTo(18.2f * sx, 5.2f * sy)
+            moveTo(9.4f * sx, 5.8f * sy)
+            lineTo(11.0f * sx, 2.9f * sy)
+            lineTo(14.0f * sx, 4.8f * sy)
+            lineTo(17.0f * sx, 2.9f * sy)
+            lineTo(18.6f * sx, 5.8f * sy)
+            close()
         }
         drawPath(
             tiaraPath,
-            color = if (isActive || isGoldTheme) Color(0xFFF4C869) else strokeColor.copy(alpha = 0.85f),
-            style = Stroke(width = 1.6f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            color = crownColor,
+            style = Stroke(width = 1.55f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
         drawCircle(
+            color = crownColor,
+            radius = 0.9f * sx,
+            center = Offset(14f * sx, 2.3f * sy)
+        )
+
+        drawCircle(
             color = strokeColor,
-            radius = 4.2f * sx,
-            center = Offset(14f * sx, 10.6f * sy),
+            radius = 4.1f * sx,
+            center = Offset(14f * sx, 11.2f * sy),
             style = Stroke(width = 2.0f * sx)
         )
         val shoulderPath = Path().apply {
-            moveTo(5.8f * sx, 23.2f * sy)
-            cubicTo(6.4f * sx, 17.6f * sy, 21.6f * sx, 17.6f * sy, 22.2f * sx, 23.2f * sy)
+            moveTo(5.8f * sx, 23.4f * sy)
+            cubicTo(6.5f * sx, 17.6f * sy, 21.5f * sx, 17.6f * sy, 22.2f * sx, 23.4f * sy)
         }
         drawPath(
             shoulderPath,
             color = strokeColor,
-            style = Stroke(width = 2.0f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            style = Stroke(width = 2.05f * sx, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -1170,7 +1186,7 @@ fun HirayaNavRail(
 ) {
     NavigationRail(
         modifier = modifier,
-        containerColor = HirayaObsidian,
+        containerColor = Color.Black,
         contentColor = HirayaTextPrimary
     ) {
         Spacer(Modifier.height(12.dp))
@@ -1179,9 +1195,9 @@ fun HirayaNavRail(
                 selected = tab == activeTab,
                 onClick = { onSelectTab(tab) },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = HirayaPink,
-                    selectedTextColor = HirayaPink,
-                    indicatorColor = HirayaSurfaceElevated,
+                    selectedIconColor = Color(0xFFF5CA69),
+                    selectedTextColor = Color(0xFFF5CA69),
+                    indicatorColor = Color(0xFF1D1912),
                     unselectedIconColor = HirayaTextMuted,
                     unselectedTextColor = HirayaTextMuted
                 ),
@@ -1189,8 +1205,8 @@ fun HirayaNavRail(
                     BadgedBox(
                         badge = {
                             if (tab == HirayaMainTab.CHATS && unreadChatsCount > 0) {
-                                Badge(containerColor = HirayaRose) {
-                                    Text(unreadChatsCount.toString(), color = Color.White, fontSize = 9.sp)
+                                Badge(containerColor = Color(0xFFE7B54F)) {
+                                    Text(unreadChatsCount.toString(), color = Color(0xFF14110A), fontSize = 9.sp)
                                 }
                             }
                         }
@@ -1217,9 +1233,9 @@ fun MinimizedRoomPipBar(
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .clickable(onClick = onRestore)
             .testTag("minimized_room_pip"),
-        color = HirayaSurfaceElevated,
+        color = Color(0xFF141418),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, HirayaSkyBlue.copy(alpha = 0.48f)),
+        border = BorderStroke(1.dp, HirayaChampagneGold.copy(alpha = 0.48f)),
         shadowElevation = 4.dp
     ) {
         Row(
@@ -1423,7 +1439,7 @@ fun NotificationCenterSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaObsidian
+        containerColor = Color(0xFF0E0E11)
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -1456,11 +1472,11 @@ fun NotificationCenterSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onNotificationClick(item) },
-                            color = if (item.read) HirayaSurface else HirayaSurfaceElevated,
+                            color = if (item.read) Color(0xFF141418) else Color(0xFF1B1914),
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(
                                 1.dp,
-                                if (item.read) HirayaBorder else HirayaPink.copy(alpha = 0.55f)
+                                if (item.read) Color(0xFF282830) else HirayaChampagneGold.copy(alpha = 0.60f)
                             )
                         ) {
                             Column(

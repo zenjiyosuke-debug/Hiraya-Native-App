@@ -222,6 +222,7 @@ import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaMagenta
 import com.example.ui.theme.HirayaObsidian
@@ -562,11 +563,10 @@ fun LiveStageScreen(
 
     val spawnSurpriseEdgeHearts: () -> Unit = {
         val palette = listOf(
-            HirayaPkPink,
-            HirayaMagenta,
-            HirayaVioletBright,
+            HirayaCrimson,
             HirayaGold,
-            Color(0xFFFB7185),
+            HirayaGoldLight,
+            Color(0xFFF59E0B),
             HirayaLiveCtaCyan
         )
         repeat(16) { index ->
@@ -601,11 +601,11 @@ fun LiveStageScreen(
             onBlockedOfflineAction?.invoke(null)
         } else if (!isHost) {
             val palette = listOf(
-                HirayaPkPink,
-                HirayaMagenta,
-                HirayaVioletBright,
+                HirayaCrimson,
                 HirayaGold,
-                Color(0xFFFB7185)
+                HirayaGoldLight,
+                Color(0xFFF59E0B),
+                HirayaLiveCtaCyan
             )
             val idx = (nextHeartBurstId % palette.size).toInt()
             val burst = FloatingHeartBurst(
@@ -1387,7 +1387,7 @@ fun LiveStageScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(HirayaVoid)
+            .background(Color.Black)
     ) {
         val screenHeight = maxHeight
         val containerHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
@@ -1831,7 +1831,7 @@ fun LiveStageScreen(
                 ) {
                     bannerGiftMessage?.let { giftMsg ->
                         Surface(
-                            color = Color(0xEB51175B),
+                            color = Color(0xEB1A140A),
                             shape = RoundedCornerShape(999.dp),
                             border = BorderStroke(1.dp, HirayaGold),
                             modifier = Modifier.fillMaxWidth()
@@ -2779,7 +2779,7 @@ private fun AdjacentLiveRoomPreviewCard(
     directionLabel: String,
     modifier: Modifier = Modifier
 ) {
-    Box(modifier = modifier.background(HirayaVoid)) {
+    Box(modifier = modifier.background(Color.Black)) {
         val stageBgKey = HirayaDrawables.resolveStageBackgroundKey(room)
         HirayaImage(
             urlOrKey = stageBgKey,

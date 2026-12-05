@@ -64,6 +64,7 @@ import com.example.ui.screens.LIVE_BEAUTY_FILTERS
 import com.example.ui.screens.resolveBeautyPreset
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaInnerPanel
 import com.example.ui.theme.HirayaLiveCtaCyan
 import com.example.ui.theme.HirayaPink
@@ -99,11 +100,11 @@ fun BeautyFilterControlPanel(
     val panelBorderColor = if (lightTheme) Color(0xFFE2E8F0) else HirayaBorder
     val goldAccentColor = if (lightTheme) Color(0xFFB45309) else HirayaGold
     val cyanAccentColor = if (lightTheme) Color(0xFF0284C7) else HirayaLiveCtaCyan
-    val activeSubtitleColor = if (lightTheme) Color(0xFFBE185D) else HirayaPinkSoft
+    val activeSubtitleColor = if (lightTheme) Color(0xFFB45309) else HirayaGoldLight
 
     val activeRingBrush = remember {
         Brush.linearGradient(
-            colors = listOf(HirayaPink, Color(0xFFEC4899), HirayaLiveCtaCyan)
+            colors = listOf(HirayaGold, Color(0xFFF59E0B), HirayaLiveCtaCyan)
         )
     }
 
@@ -189,11 +190,11 @@ fun BeautyFilterControlPanel(
                 }
 
                 Surface(
-                    color = if (showAdjustDrawer) HirayaPinkDeep else if (lightTheme) Color.White else panelBgColor,
+                    color = if (showAdjustDrawer) Color(0xFFB45309) else if (lightTheme) Color.White else panelBgColor,
                     shape = RoundedCornerShape(999.dp),
                     border = BorderStroke(
                         width = 1.dp,
-                        color = if (showAdjustDrawer) HirayaPinkSoft else panelBorderColor
+                        color = if (showAdjustDrawer) HirayaGoldLight else panelBorderColor
                     ),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 40.dp)
@@ -474,7 +475,7 @@ private fun BeautyPresetOrbItem(
 
                 if (selected) {
                     Surface(
-                        color = HirayaPink,
+                        color = HirayaGold,
                         shape = CircleShape,
                         border = BorderStroke(1.5.dp, if (lightTheme) Color.White else Color(0xFF131726)),
                         modifier = Modifier
@@ -485,7 +486,7 @@ private fun BeautyPresetOrbItem(
                             Icon(
                                 imageVector = Icons.Rounded.Check,
                                 contentDescription = "${preset.label} active",
-                                tint = Color.White,
+                                tint = Color(0xFF14110A),
                                 modifier = Modifier.size(11.dp)
                             )
                         }
@@ -498,8 +499,8 @@ private fun BeautyPresetOrbItem(
                 fontSize = 11.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = when {
-                    selected && lightTheme -> Color(0xFFBE185D)
-                    selected -> HirayaPinkSoft
+                    selected && lightTheme -> Color(0xFFB45309)
+                    selected -> HirayaGoldLight
                     lightTheme -> Color(0xFF475569)
                     else -> HirayaTextSecondary
                 },
@@ -520,7 +521,7 @@ private fun BeautyAdjustSliderRow(
     lightTheme: Boolean = false,
     onValueChange: (Int) -> Unit
 ) {
-    val activeAccent = if (lightTheme) Color(0xFFBE185D) else HirayaPinkSoft
+    val activeAccent = if (lightTheme) Color(0xFFB45309) else HirayaGoldLight
     val mutedColor = if (lightTheme) Color(0xFF64748B) else HirayaTextMuted
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -561,8 +562,8 @@ private fun BeautyAdjustSliderRow(
             onValueChange = { onValueChange(it.toInt().coerceIn(0, 100)) },
             valueRange = 0f..100f,
             colors = SliderDefaults.colors(
-                thumbColor = if (lightTheme) HirayaPink else Color.White,
-                activeTrackColor = HirayaPink,
+                thumbColor = if (lightTheme) Color(0xFFD97706) else Color.White,
+                activeTrackColor = HirayaGold,
                 inactiveTrackColor = if (lightTheme) Color(0xFFE2E8F0) else HirayaSurfaceElevated
             ),
             modifier = Modifier

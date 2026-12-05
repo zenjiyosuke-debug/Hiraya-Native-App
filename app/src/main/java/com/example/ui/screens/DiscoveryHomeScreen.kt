@@ -59,11 +59,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -109,9 +112,8 @@ import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaFeaturedNavBackground
-import com.example.ui.theme.HirayaPink
-import com.example.ui.theme.HirayaPinkDeep
-import com.example.ui.theme.HirayaPinkSoft
+import com.example.ui.theme.HirayaGold
+import com.example.ui.theme.HirayaGoldLight
 import com.example.ui.theme.HirayaSkyBlue
 import com.example.ui.theme.HirayaSkyBlueDeep
 import com.example.ui.theme.HirayaSurface
@@ -260,7 +262,7 @@ fun DiscoveryHomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF141216))
+            .background(Color.Black)
     ) {
         if (activeTab != DiscoveryTab.FEATURED) {
             AsyncImage(
@@ -307,7 +309,7 @@ fun DiscoveryHomeScreen(
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                         color = when {
-                                            activeTab == DiscoveryTab.FEATURED && selected -> HirayaPink
+                                            activeTab == DiscoveryTab.FEATURED && selected -> Color(0xFFFFF4DC)
                                             activeTab == DiscoveryTab.FEATURED -> HirayaTextSecondary
                                             selected -> Color(0xFFFFF4DC)
                                             else -> Color(0xFFCBBFA9)
@@ -423,7 +425,7 @@ fun DiscoveryHomeScreen(
             }
         }
 
-        // Circular Obsidian & Champagne-Gold Crown + Star Sparkle Go Live CTA matching the top artwork
+        // Circular Obsidian & Champagne-Gold Camera Go Live CTA cohesive with Discover artwork
         if (activeTab != DiscoveryTab.FEATURED) {
             Box(
                 modifier = Modifier
@@ -440,7 +442,7 @@ fun DiscoveryHomeScreen(
                     .clip(CircleShape)
                     .background(
                         Brush.linearGradient(
-                            listOf(Color(0xFF2B2724), Color(0xFF131215))
+                            listOf(Color(0xFF26221C), Color(0xFF0E0D10))
                         )
                     )
                     .clickable(onClick = guardedOpenLiveSetup)
@@ -452,68 +454,62 @@ fun DiscoveryHomeScreen(
                     val sx = size.width / 24f
                     val sy = size.height / 24f
 
-                    val wingBrush = Brush.linearGradient(
-                        colors = listOf(Color(0xFFFFF6DA), Color(0xFFF3C35F), Color(0xFFC58A2A)),
-                        start = Offset(3f * sx, 6f * sy),
-                        end = Offset(21f * sx, 20f * sy)
+                    val goldBodyBrush = Brush.linearGradient(
+                        colors = listOf(Color(0xFFFFF4D2), Color(0xFFF3C35F), Color(0xFFC58A2A)),
+                        start = Offset(2f * sx, 5f * sy),
+                        end = Offset(22f * sx, 20f * sy)
                     )
 
-                    // Upper golden butterfly wings echoing the glowing butterflies in the Discover artwork
-                    val upperLeftWing = Path().apply {
-                        moveTo(11.5f * sx, 12.6f * sy)
-                        cubicTo(8.0f * sx, 6.4f * sy, 2.2f * sx, 7.2f * sy, 3.4f * sx, 12.0f * sy)
-                        cubicTo(4.0f * sx, 14.4f * sy, 8.2f * sx, 14.4f * sy, 11.5f * sx, 13.2f * sy)
+                    // Top viewfinder prism bump + shutter button
+                    val topPrism = Path().apply {
+                        moveTo(7.4f * sx, 7.2f * sy)
+                        lineTo(9.1f * sx, 4.4f * sy)
+                        lineTo(14.9f * sx, 4.4f * sy)
+                        lineTo(16.6f * sx, 7.2f * sy)
                         close()
                     }
-                    drawPath(upperLeftWing, brush = wingBrush)
+                    drawPath(topPrism, brush = goldBodyBrush)
 
-                    val upperRightWing = Path().apply {
-                        moveTo(12.5f * sx, 12.6f * sy)
-                        cubicTo(16.0f * sx, 6.4f * sy, 21.8f * sx, 7.2f * sy, 20.6f * sx, 12.0f * sy)
-                        cubicTo(20.0f * sx, 14.4f * sy, 15.8f * sx, 14.4f * sy, 12.5f * sx, 13.2f * sy)
-                        close()
-                    }
-                    drawPath(upperRightWing, brush = wingBrush)
-
-                    // Lower butterfly wings
-                    val lowerLeftWing = Path().apply {
-                        moveTo(11.5f * sx, 13.6f * sy)
-                        cubicTo(7.4f * sx, 14.2f * sy, 5.0f * sx, 17.2f * sy, 7.2f * sx, 19.4f * sy)
-                        cubicTo(9.0f * sx, 20.8f * sy, 11.2f * sx, 17.8f * sy, 11.5f * sx, 14.2f * sy)
-                        close()
-                    }
-                    drawPath(lowerLeftWing, color = Color(0xFFE7B34E))
-
-                    val lowerRightWing = Path().apply {
-                        moveTo(12.5f * sx, 13.6f * sy)
-                        cubicTo(16.6f * sx, 14.2f * sy, 19.0f * sx, 17.2f * sy, 16.8f * sx, 19.4f * sy)
-                        cubicTo(15.0f * sx, 20.8f * sy, 12.8f * sx, 17.8f * sy, 12.5f * sx, 14.2f * sy)
-                        close()
-                    }
-                    drawPath(lowerRightWing, color = Color(0xFFE7B34E))
-
-                    // Delicate golden butterfly body
-                    drawLine(
+                    drawRoundRect(
                         color = Color(0xFFFFF4D2),
-                        start = Offset(12f * sx, 10.2f * sy),
-                        end = Offset(12f * sx, 17.6f * sy),
-                        strokeWidth = 1.6f * sx,
-                        cap = StrokeCap.Round
+                        topLeft = Offset(4.4f * sx, 5.2f * sy),
+                        size = Size(2.8f * sx, 1.8f * sy),
+                        cornerRadius = CornerRadius(0.9f * sx, 0.9f * sy)
                     )
 
-                    // 4-point golden star sparkle above butterfly
-                    val sparkle = Path().apply {
-                        moveTo(12f * sx, 2.8f * sy)
-                        lineTo(12.8f * sx, 5.1f * sy)
-                        lineTo(15.1f * sx, 5.9f * sy)
-                        lineTo(12.8f * sx, 6.7f * sy)
-                        lineTo(12f * sx, 9.0f * sy)
-                        lineTo(11.2f * sx, 6.7f * sy)
-                        lineTo(8.9f * sx, 5.9f * sy)
-                        lineTo(11.2f * sx, 5.1f * sy)
-                        close()
-                    }
-                    drawPath(sparkle, color = Color(0xFFFFF4D2))
+                    // Camera chassis
+                    drawRoundRect(
+                        brush = goldBodyBrush,
+                        topLeft = Offset(2.5f * sx, 7.0f * sy),
+                        size = Size(19.0f * sx, 13.0f * sy),
+                        cornerRadius = CornerRadius(3.4f * sx, 3.4f * sy)
+                    )
+
+                    // Obsidian lens cavity + champagne-gold inner ring + glass reflection glint
+                    val lensCenter = Offset(12.0f * sx, 13.5f * sy)
+                    drawCircle(
+                        color = Color(0xFF141316),
+                        radius = 4.6f * sx,
+                        center = lensCenter
+                    )
+                    drawCircle(
+                        color = Color(0xFFFFF4D2),
+                        radius = 3.2f * sx,
+                        center = lensCenter,
+                        style = Stroke(width = 1.25f * sx)
+                    )
+                    drawCircle(
+                        color = Color(0xFFFFF4D2),
+                        radius = 1.0f * sx,
+                        center = Offset(13.3f * sx, 12.1f * sy)
+                    )
+
+                    // Top-right flash indicator dot
+                    drawCircle(
+                        color = Color(0xFF141316),
+                        radius = 1.05f * sx,
+                        center = Offset(18.6f * sx, 9.7f * sy)
+                    )
                 }
             }
         }
@@ -562,9 +558,9 @@ private fun PopularDiscoveryPage(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Surface(
-                            color = HirayaSurface,
+                            color = Color(0xFF141216),
                             shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(0.75.dp, HirayaPink.copy(alpha = 0.55f)),
+                            border = BorderStroke(0.75.dp, HirayaChampagneGold.copy(alpha = 0.65f)),
                             modifier = Modifier.clickable { onSelectCategory(DiscoveryCategory.ALL) }
                         ) {
                             Row(
@@ -575,7 +571,7 @@ private fun PopularDiscoveryPage(
                                 Text(
                                     text = "Category: ${activeCategory.label}",
                                     style = MaterialTheme.typography.labelMedium.copy(
-                                        color = HirayaPinkSoft,
+                                        color = HirayaGoldLight,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 11.5.sp
                                     )
@@ -583,7 +579,7 @@ private fun PopularDiscoveryPage(
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
                                     contentDescription = "Clear category filter",
-                                    tint = HirayaPinkSoft,
+                                    tint = HirayaGoldLight,
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
@@ -630,67 +626,6 @@ private fun PopularDiscoveryPage(
                         }
                         repeat(gridCols - rowRooms.size) {
                             Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            // Sleek Soft-Pink-to-Sky-Blue Real-time Hot List entry strip
-            item(contentType = "hot_list_banner") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.50f)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(
-                                        Color(0xFFF6A5CE),
-                                        Color(0xFFB3C7FA),
-                                        Color(0xFF5FA8FA)
-                                    )
-                                )
-                            )
-                            .clickable(onClick = onOpenEvents)
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                            .testTag("realtime_hot_list_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Real-time",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        color = HirayaVoid,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 15.sp
-                                    )
-                                )
-                                Text(
-                                    text = "Hot List",
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        color = HirayaVoid,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 15.sp
-                                    )
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "Open Hot List",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
                     }
                 }
@@ -1437,7 +1372,7 @@ private fun CountryFlagGridRow(
                         .then(
                             if (selected) {
                                 Modifier
-                                    .border(2.dp, HirayaPink, RoundedCornerShape(7.dp))
+                                    .border(2.dp, HirayaChampagneGold, RoundedCornerShape(7.dp))
                                     .padding(2.dp)
                             } else {
                                 Modifier
@@ -1452,7 +1387,7 @@ private fun CountryFlagGridRow(
                 Text(
                     text = country.label,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        color = if (selected) HirayaPink else Color.White.copy(alpha = 0.85f),
+                        color = if (selected) HirayaChampagneGold else Color.White.copy(alpha = 0.85f),
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         fontSize = 11.sp
                     ),
@@ -1729,7 +1664,7 @@ private fun NearbyDiscoveryPage(
                                         onSelectCity(c)
                                         cityPickerOpen = false
                                     },
-                                color = if (selected) HirayaPink else HirayaSurfaceElevated,
+                                color = if (selected) HirayaChampagneGold else HirayaSurfaceElevated,
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Box(
@@ -1739,7 +1674,7 @@ private fun NearbyDiscoveryPage(
                                     Text(
                                         text = c,
                                         style = MaterialTheme.typography.labelMedium.copy(
-                                            color = if (selected) Color.White else HirayaTextPrimary,
+                                            color = if (selected) Color(0xFF14110A) else HirayaTextPrimary,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
                                     )
@@ -1866,7 +1801,7 @@ fun EmptyLiveRoomsCard(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Brush.horizontalGradient(listOf(HirayaPinkDeep, HirayaSkyBlueDeep)))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))))
                     .clickable(onClick = onOpenLiveSetup)
                     .heightIn(min = 40.dp)
                     .padding(horizontal = 20.dp, vertical = 9.dp)
@@ -1876,7 +1811,7 @@ fun EmptyLiveRoomsCard(
                 Text(
                     text = ctaLabel,
                     style = MaterialTheme.typography.labelLarge.copy(
-                        color = Color.White,
+                        color = Color(0xFF14110A),
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.5.sp
                     )

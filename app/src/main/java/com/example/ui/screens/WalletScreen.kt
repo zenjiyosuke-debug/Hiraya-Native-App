@@ -233,7 +233,7 @@ fun WalletScreen(
                                     text = wallet.diamondBalance.toString(),
                                     style = TextStyle(
                                         brush = Brush.horizontalGradient(
-                                            listOf(Color(0xFFFFF7D6), HirayaGoldLight, HirayaMagenta)
+                                            listOf(Color(0xFFFFF7D6), HirayaGoldLight, Color(0xFFD49635))
                                         ),
                                         fontFamily = CinzelFamily,
                                         fontWeight = FontWeight.ExtraBold,
@@ -310,7 +310,7 @@ fun WalletScreen(
                                                 .then(
                                                     if (selected) {
                                                         Modifier.background(
-                                                            Brush.horizontalGradient(listOf(HirayaViolet, HirayaMagenta))
+                                                            Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
                                                         )
                                                     } else {
                                                         Modifier.background(HirayaInnerPanel)
@@ -321,8 +321,8 @@ fun WalletScreen(
                                             Text(
                                                 text = label,
                                                 style = MaterialTheme.typography.labelMedium.copy(
-                                                    color = if (selected) Color.White else HirayaTextSecondary,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    color = if (selected) Color(0xFF14110A) else HirayaTextSecondary,
+                                                    fontWeight = FontWeight.Bold
                                                 )
                                             )
                                         }
@@ -411,7 +411,7 @@ fun WalletScreen(
                                         shape = RoundedCornerShape(16.dp),
                                         border = BorderStroke(
                                             if (selected) 2.dp else 1.dp,
-                                            if (selected) HirayaPink else Color.White.copy(alpha = 0.10f)
+                                            if (selected) HirayaGold else Color.White.copy(alpha = 0.10f)
                                         ),
                                         modifier = Modifier.weight(1f)
                                     ) {

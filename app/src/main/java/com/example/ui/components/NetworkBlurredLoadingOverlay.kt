@@ -512,7 +512,7 @@ fun LiveRoomConnectionFailureOverlay(
         Surface(
             color = HirayaSurface.copy(alpha = 0.94f),
             shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, HirayaPink.copy(alpha = 0.35f)),
+            border = BorderStroke(1.dp, HirayaChampagneGold.copy(alpha = 0.40f)),
             modifier = Modifier
                 .widthIn(max = 350.dp)
                 .fillMaxWidth()
@@ -526,13 +526,13 @@ fun LiveRoomConnectionFailureOverlay(
                     modifier = Modifier
                         .size(54.dp)
                         .clip(CircleShape)
-                        .background(HirayaPink.copy(alpha = 0.16f)),
+                        .background(HirayaChampagneGold.copy(alpha = 0.16f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = stringResource(R.string.live_connection_failed_title),
-                        tint = HirayaPink,
+                        tint = HirayaChampagneGold,
                         modifier = Modifier.size(28.dp)
                     )
                 }
