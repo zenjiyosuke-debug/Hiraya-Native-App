@@ -328,7 +328,7 @@ fun LiveRankingBottomSheet(
                 }
             }
 
-            // Period Pills (Daily / Weekly / Monthly) + Live/History Toggle
+            // Period Pills (Hours / Daily / Weekly) + Live/History Toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -636,11 +636,11 @@ fun AdminDashboardScreen(
                                     style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextSecondary)
                                 )
                                 Text(
-                                    text = "Room Rank: Verified Beans earned inside each live room (UTC Daily / Weekly / Monthly · Independent of wallet withdrawals).",
+                                    text = "Room Rank: Verified Beans earned inside each live room (UTC Hours / Daily / Weekly · Independent of wallet withdrawals).",
                                     style = MaterialTheme.typography.labelSmall.copy(color = HirayaCyan)
                                 )
                                 Text(
-                                    text = "Popularity Rank: Host total verified Beans earned across valid gifts (UTC Daily / Weekly / Monthly · Powers Discover visibility).",
+                                    text = "Popularity Rank: Host total verified Beans earned across valid gifts (UTC Hours / Daily / Weekly · Powers Discover visibility).",
                                     style = MaterialTheme.typography.labelSmall.copy(color = HirayaEmerald)
                                 )
                                 Text(

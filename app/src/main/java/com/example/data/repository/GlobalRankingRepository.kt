@@ -345,16 +345,19 @@ class GlobalRankingRepository(
             )
             if (histRes.isSuccess) {
                 val parsedHist = parseSnapshotsJson(histRes.getOrThrow(), category, period)
-                if (parsedHist.isNotEmpty()) {
-                    _backendSnapshots.update { existing ->
-                        val incomingIds = parsedHist.map { it.id }.toSet()
-                        (parsedHist + existing.filterNot { it.id in incomingIds })
-                            .sortedByDescending { it.endsAtMs }
+                _backendSnapshots.update { existing ->
+                    val others = existing.filterNot {
+                        it.category == category.id && it.period == period.value
                     }
+                    val incomingIds = parsedHist.map { it.id }.toSet()
+                    (parsedHist + others.filterNot { it.id in incomingIds })
+                        .sortedByDescending { it.endsAtMs }
                 }
             }
             val rawErr = lbRes.exceptionOrNull() ?: histRes.exceptionOrNull()
-            val isNotImplementedEndpoint = rawErr?.message?.contains("HTTP 404") == true
+            val isNotImplementedEndpoint =
+                (rawErr as? BackendBridgeException)?.failure?.category == BackendFailureCategory.NOT_FOUND_404 ||
+                    rawErr?.message?.contains("HTTP 404") == true
             val err = if (isNotImplementedEndpoint) null else rawErr
             _syncState.update {
                 it.copy(
@@ -398,9 +401,10 @@ class GlobalRankingRepository(
             ))
         }
 
-        if (backendBridge.isConfigured && auth.currentUser != null) {
+        if (backendBridge.isConfigured && auth.currentUser != null && !isDeviceOffline()) {
             val minuteBucket = nowMs / 60_000L
-            runCatching {
+            try {
+                // Best-effort optional telemetry (backend may return 404 when unimplemented).
                 backendBridge.postJson(
                     "/api/rankings/telemetry/watch",
                     JSONObject().apply {
@@ -411,6 +415,10 @@ class GlobalRankingRepository(
                         put("timestampMs", nowMs)
                     }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep ranking display, loading, and navigation resilient if telemetry fails.
             }
         }
     }
@@ -443,9 +451,10 @@ class GlobalRankingRepository(
         if (nowMs - lastNet < 3_000L) return
         lastHeartEmitMs[key] = nowMs
 
-        if (backendBridge.isConfigured && auth.currentUser != null && !isBurstFlagged) {
+        if (backendBridge.isConfigured && auth.currentUser != null && !isBurstFlagged && !isDeviceOffline()) {
             val bucket3s = nowMs / 3_000L
-            runCatching {
+            try {
+                // Best-effort optional telemetry (backend may return 404 when unimplemented).
                 backendBridge.postJson(
                     "/api/rankings/telemetry/interaction",
                     JSONObject().apply {
@@ -456,6 +465,10 @@ class GlobalRankingRepository(
                         put("timestampMs", nowMs)
                     }
                 )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep ranking display, loading, and navigation resilient if telemetry fails.
             }
         }
     }
@@ -631,48 +644,62 @@ class GlobalRankingRepository(
         )
     }
 
-    private fun parseEntriesJson(
+    private fun JSONObject.optNonBlankString(key: String, fallback: String = ""): String {
+        if (!has(key) || isNull(key)) return fallback
+        val value = optString(key, "").trim()
+        return if (value.isEmpty() || value == "null") fallback else value
+    }
+
+    internal fun parseEntriesJson(
         json: JSONObject,
         category: GlobalRankCategory,
         period: RankingPeriod
     ): List<GlobalRankEntry> {
-        val arr = json.optJSONArray("entries") ?: json.optJSONArray("items") ?: return emptyList()
+        if (json.has("ok") && !json.optBoolean("ok", true)) return emptyList()
+        val arr = json.optJSONArray("entries")
+            ?: json.optJSONArray("items")
+            ?: json.optJSONArray("leaderboard")
+            ?: return emptyList()
         val window = TimeUtils.computeUtcRankingWindow(period.value)
+        val topLevelPeriodKey = json.optNonBlankString("periodKey", window.periodKey)
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val bd = obj.optJSONObject("breakdown")
+                val entryPeriodKey = obj.optNonBlankString("periodKey", topLevelPeriodKey)
+                val entryCategory = GlobalRankCategory.fromId(obj.optNonBlankString("category", category.id)).id
+                val entryPeriod = obj.optNonBlankString("period", period.value)
                 add(
                     GlobalRankEntry(
-                        id = obj.optString("id").ifBlank { "${category.id}_${period.value}_${window.periodKey}_$i" },
-                        periodDocId = obj.optString("periodDocId").ifBlank { "${category.id}_${period.value}_${window.periodKey}" },
-                        category = GlobalRankCategory.fromId(obj.optString("category", category.id)).id,
-                        period = obj.optString("period", period.value),
-                        periodKey = obj.optString("periodKey", window.periodKey),
-                        roomId = obj.optString("roomId"),
-                        entryType = obj.optString("entryType", if (category == GlobalRankCategory.RICH) "user" else "room"),
-                        uid = obj.optString("uid"),
-                        username = obj.optString("username"),
-                        displayName = obj.optString("displayName"),
-                        avatarUrl = obj.optString("avatarUrl"),
-                        roomName = obj.optString("roomName"),
-                        roomThumbnail = obj.optString("roomThumbnail"),
-                        hostUid = obj.optString("hostUid"),
-                        hostName = obj.optString("hostName"),
+                        id = obj.optNonBlankString("id").ifBlank { "${entryCategory}_${entryPeriod}_${entryPeriodKey}_$i" },
+                        periodDocId = obj.optNonBlankString("periodDocId").ifBlank { "${entryCategory}_${entryPeriod}_$entryPeriodKey" },
+                        category = entryCategory,
+                        period = entryPeriod,
+                        periodKey = entryPeriodKey,
+                        roomId = obj.optNonBlankString("roomId"),
+                        entryType = obj.optNonBlankString("entryType", if (category == GlobalRankCategory.RICH) "user" else "room"),
+                        uid = obj.optNonBlankString("uid"),
+                        username = obj.optNonBlankString("username"),
+                        displayName = obj.optNonBlankString("displayName"),
+                        avatarUrl = obj.optNonBlankString("avatarUrl"),
+                        roomName = obj.optNonBlankString("roomName"),
+                        roomThumbnail = obj.optNonBlankString("roomThumbnail"),
+                        hostUid = obj.optNonBlankString("hostUid"),
+                        hostName = obj.optNonBlankString("hostName"),
                         roomIsActive = obj.optBoolean("roomIsActive", true),
                         uniqueViewers = obj.optInt("uniqueViewers", 0),
                         qualifiedWatchMinutes = obj.optInt("qualifiedWatchMinutes", 0),
                         engagementActions = obj.optInt("engagementActions", obj.optInt("engagementScore", 0)),
                         userLevel = obj.optInt("userLevel", 1),
                         vipLevel = obj.optInt("vipLevel", 0),
-                        supporterTier = obj.optString("supporterTier"),
+                        supporterTier = obj.optNonBlankString("supporterTier"),
                         score = obj.optInt("score", 0),
                         beansEarned = obj.optInt("beansEarned", 0),
                         diamondsSpent = obj.optInt("diamondsSpent", 0),
                         giftCount = obj.optInt("giftCount", 0),
                         rank = obj.optInt("rank", i + 1),
                         previousRank = obj.optInt("previousRank", 0),
-                        movement = obj.optString("movement", "same"),
+                        movement = obj.optNonBlankString("movement", "same"),
                         rankDelta = obj.optInt("rankDelta", 0),
                         isTrending = obj.optBoolean("isTrending", false),
                         momentumScore = obj.optDouble("momentumScore", 0.0),
@@ -686,7 +713,7 @@ class GlobalRankingRepository(
                             viewerDiversityScore = bd?.optDouble("viewerDiversityScore", 1.0) ?: 1.0,
                             roomQualityScore = bd?.optDouble("roomQualityScore", 0.0) ?: 0.0
                         ),
-                        updatedAtIso = obj.optString("updatedAtIso")
+                        updatedAtIso = obj.optNonBlankString("updatedAtIso")
                     )
                 )
             }
@@ -704,16 +731,16 @@ class GlobalRankingRepository(
                 add(
                     RankingHistoryWinner(
                         rank = w.optInt("rank", j + 1),
-                        entryType = w.optString("entryType", defaultEntryType),
-                        uid = w.optString("uid"),
-                        username = w.optString("username"),
-                        displayName = w.optString("displayName"),
-                        avatarUrl = w.optString("avatarUrl"),
-                        roomId = w.optString("roomId"),
-                        roomName = w.optString("roomName"),
-                        roomThumbnail = w.optString("roomThumbnail"),
-                        hostUid = w.optString("hostUid"),
-                        hostName = w.optString("hostName"),
+                        entryType = w.optNonBlankString("entryType", defaultEntryType),
+                        uid = w.optNonBlankString("uid"),
+                        username = w.optNonBlankString("username"),
+                        displayName = w.optNonBlankString("displayName"),
+                        avatarUrl = w.optNonBlankString("avatarUrl"),
+                        roomId = w.optNonBlankString("roomId"),
+                        roomName = w.optNonBlankString("roomName"),
+                        roomThumbnail = w.optNonBlankString("roomThumbnail"),
+                        hostUid = w.optNonBlankString("hostUid"),
+                        hostName = w.optNonBlankString("hostName"),
                         score = w.optInt("score", 0),
                         beansEarned = w.optInt("beansEarned", 0),
                         diamondsSpent = w.optInt("diamondsSpent", 0)
@@ -723,34 +750,41 @@ class GlobalRankingRepository(
         }
     }
 
-    private fun parseSnapshotsJson(
+    internal fun parseSnapshotsJson(
         json: JSONObject,
         category: GlobalRankCategory,
         period: RankingPeriod
     ): List<RankingSnapshot> {
+        if (json.has("ok") && !json.optBoolean("ok", true)) return emptyList()
         val arr = json.optJSONArray("snapshots") ?: json.optJSONArray("items") ?: return emptyList()
         val defaultEntryType = if (category == GlobalRankCategory.RICH) "user" else "room"
         return buildList {
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val winners = parseHistoryWinnersJson(obj.optJSONArray("winners"), defaultEntryType)
-                val allEntries = parseHistoryWinnersJson(obj.optJSONArray("allEntries"), defaultEntryType)
-                    .ifEmpty { winners }
+                val explicitWinners = parseHistoryWinnersJson(obj.optJSONArray("winners"), defaultEntryType)
+                val allEntries = parseHistoryWinnersJson(
+                    obj.optJSONArray("allEntries") ?: obj.optJSONArray("entries"),
+                    defaultEntryType
+                ).ifEmpty { explicitWinners }
+                val winners = explicitWinners.ifEmpty { allEntries.take(3) }
+                val snapPeriodKey = obj.optNonBlankString("periodKey")
+                val snapCategory = GlobalRankCategory.fromId(obj.optNonBlankString("category", category.id)).id
+                val snapPeriod = obj.optNonBlankString("period", period.value)
                 add(
                     RankingSnapshot(
-                        id = obj.optString("id").ifBlank { "${category.id}_${period.value}_hist_$i" },
-                        periodDocId = obj.optString("periodDocId"),
-                        category = GlobalRankCategory.fromId(obj.optString("category", category.id)).id,
-                        period = obj.optString("period", period.value),
-                        periodKey = obj.optString("periodKey"),
-                        periodLabel = obj.optString("periodLabel", obj.optString("periodKey")),
+                        id = obj.optNonBlankString("id").ifBlank { "${snapCategory}_${snapPeriod}_hist_$i" },
+                        periodDocId = obj.optNonBlankString("periodDocId"),
+                        category = snapCategory,
+                        period = snapPeriod,
+                        periodKey = snapPeriodKey,
+                        periodLabel = obj.optNonBlankString("periodLabel", snapPeriodKey),
                         startsAtMs = obj.optLong("startsAtMs", 0L),
                         endsAtMs = obj.optLong("endsAtMs", 0L),
                         winners = winners,
                         allEntries = allEntries,
                         totalParticipants = obj.optInt("totalParticipants", maxOf(winners.size, allEntries.size)),
                         totalScore = obj.optInt("totalScore", allEntries.sumOf { it.score }),
-                        finalizedAtIso = obj.optString("finalizedAtIso")
+                        finalizedAtIso = obj.optNonBlankString("finalizedAtIso")
                     )
                 )
             }

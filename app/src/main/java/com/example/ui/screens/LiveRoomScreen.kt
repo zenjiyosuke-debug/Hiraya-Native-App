@@ -119,6 +119,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -234,7 +235,9 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.track.VideoTrack
 import livekit.org.webrtc.RendererCommon
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -242,6 +245,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
+import java.net.InetAddress
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -290,64 +294,37 @@ private suspend fun playSeatJoinNotificationSound(context: Context) {
 
 internal object HirayaYouTubeWarmer {
     private val warmed = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val warmerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    @SuppressLint("SetJavaScriptEnabled")
     fun prewarm(appContext: Context) {
         if (!warmed.compareAndSet(false, true)) return
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        handler.post {
+        val safeContext = appContext.applicationContext
+        warmerScope.launch {
             runCatching {
-                val origin = "https://${appContext.packageName}"
-                val wv = WebView(appContext).apply {
-                    setLayerType(View.LAYER_TYPE_NONE, null)
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.loadsImagesAutomatically = true
-                    layoutParams = ViewGroup.LayoutParams(1, 1)
-                    onResume()
-                    resumeTimers()
+                val container = AppContainer.getOrCreate(safeContext)
+                if (!container.networkMonitor.currentState.canLoadNewRemoteContent) {
+                    warmed.set(false)
+                    return@launch
                 }
-                var destroyed = false
-                lateinit var cleanup: Runnable
-                cleanup = Runnable {
-                    if (!destroyed) {
-                        destroyed = true
-                        handler.removeCallbacks(cleanup)
-                        runCatching {
-                            wv.stopLoading()
-                            wv.loadUrl("about:blank")
-                            wv.clearHistory()
-                            wv.removeAllViews()
-                            wv.destroy()
-                        }
-                    }
+                listOf(
+                    "www.youtube-nocookie.com",
+                    "www.youtube.com",
+                    "s.ytimg.com",
+                    "i.ytimg.com",
+                    "googlevideo.com"
+                ).forEach { host ->
+                    runCatching { InetAddress.getAllByName(host) }
                 }
-                wv.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        handler.postDelayed(cleanup, 600L)
-                    }
-                }
-                wv.loadDataWithBaseURL(
-                    origin,
-                    """
-                    <!DOCTYPE html><html><head>
-                    <link rel="dns-prefetch" href="https://www.youtube-nocookie.com"/>
-                    <link rel="preconnect" href="https://www.youtube-nocookie.com" crossorigin/>
-                    <link rel="dns-prefetch" href="https://www.youtube.com"/>
-                    <link rel="preconnect" href="https://www.youtube.com" crossorigin/>
-                    <link rel="dns-prefetch" href="https://s.ytimg.com"/>
-                    <link rel="preconnect" href="https://s.ytimg.com" crossorigin/>
-                    <link rel="dns-prefetch" href="https://i.ytimg.com"/>
-                    <link rel="preconnect" href="https://i.ytimg.com" crossorigin/>
-                    <script src="https://www.youtube.com/iframe_api" async></script>
-                    </head><body></body></html>
-                    """.trimIndent(),
-                    "text/html",
-                    "utf-8",
-                    null
-                )
-                handler.postDelayed(cleanup, 3_500L)
+                val client = container
+                    .newSharedHttpClientBuilder()
+                    .connectTimeout(5, TimeUnit.SECONDS)
+                    .readTimeout(6, TimeUnit.SECONDS)
+                    .build()
+                val req = Request.Builder()
+                    .url("https://www.youtube.com/iframe_api")
+                    .head()
+                    .build()
+                client.newCall(req).execute().close()
             }
         }
     }
@@ -3726,11 +3703,27 @@ internal fun buildYouTubeEmbedHtml(
               window.hirayaSetLoop = function(loop) {
                 window.hirayaLoop = !!loop;
               };
+              window.addEventListener('pagehide', stopPoll);
+              window.addEventListener('beforeunload', stopPoll);
             </script>
             <script src="https://www.youtube.com/iframe_api" async></script>
           </body>
         </html>
     """.trimIndent()
+}
+
+private fun destroyWebViewSafely(webView: WebView?) {
+    if (webView == null) return
+    runCatching {
+        webView.onPause()
+        webView.stopLoading()
+        webView.removeJavascriptInterface("AndroidYtBridge")
+        webView.webChromeClient = null
+        webView.webViewClient = WebViewClient()
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.removeAllViews()
+        webView.destroy()
+    }
 }
 
 @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -3752,6 +3745,9 @@ private fun YouTubeWatchTogetherCard(
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewInstanceKey by remember(safeVideoId) { mutableIntStateOf(0) }
+    var renderCrashRecoveryCount by remember(safeVideoId) { mutableIntStateOf(0) }
+    var isWebViewDestroyed by remember(safeVideoId, webViewInstanceKey) { mutableStateOf(false) }
     var isPlayerBridgeReady by remember { mutableStateOf(false) }
     var showHud by remember(safeVideoId, canManage) { mutableStateOf(canManage) }
     var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
@@ -3781,17 +3777,16 @@ private fun YouTubeWatchTogetherCard(
         (base + elapsed).toInt().coerceAtLeast(0)
     }
 
-    DisposableEffect(lifecycleOwner, webViewRef) {
+    DisposableEffect(lifecycleOwner, webViewRef, isWebViewDestroyed) {
         val observer = LifecycleEventObserver { _, event ->
+            val activeWebView = if (!isWebViewDestroyed) webViewRef else null
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    webViewRef?.onResume()
-                    webViewRef?.resumeTimers()
+                    runCatching { activeWebView?.onResume() }
                 }
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
-                    webViewRef?.onPause()
-                    webViewRef?.pauseTimers()
+                    runCatching { activeWebView?.onPause() }
                 }
                 else -> Unit
             }
@@ -3830,11 +3825,13 @@ private fun YouTubeWatchTogetherCard(
         val targetSec = (baseSec + elapsedSec).coerceAtLeast(0f)
         isPlaying = yt.isPlaying
         isUserPausedOverlay = !yt.isPlaying
-        if (isPlayerBridgeReady) {
-            webViewRef?.evaluateJavascript(
-                "window.hirayaSyncState && window.hirayaSyncState(${yt.isPlaying}, $targetSec);",
-                null
-            )
+        if (isPlayerBridgeReady && !isWebViewDestroyed) {
+            runCatching {
+                webViewRef?.evaluateJavascript(
+                    "window.hirayaSyncState && window.hirayaSyncState(${yt.isPlaying}, $targetSec);",
+                    null
+                )
+            }
         }
     }
 
@@ -3892,7 +3889,9 @@ private fun YouTubeWatchTogetherCard(
 
     fun runJs(script: String) {
         interactionNonce += 1
-        webViewRef?.evaluateJavascript(script, null)
+        if (!isWebViewDestroyed) {
+            runCatching { webViewRef?.evaluateJavascript(script, null) }
+        }
     }
 
     // Clean black loading surface before frame 1 or on error; paused frames stay visible cleanly without thumbnail overlay
@@ -3906,151 +3905,166 @@ private fun YouTubeWatchTogetherCard(
             .background(Color.Black)
             .clipToBounds()
     ) {
-        AndroidView(
-            factory = { ctx ->
-                WebView(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    setBackgroundColor(android.graphics.Color.BLACK)
-                    setLayerType(View.LAYER_TYPE_NONE, null)
-                    runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) }
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.allowContentAccess = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.loadsImagesAutomatically = true
-                    settings.useWideViewPort = true
-                    settings.loadWithOverviewMode = true
-                    settings.javaScriptCanOpenWindowsAutomatically = false
-                    settings.mediaPlaybackRequiresUserGesture = false
-                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                    addJavascriptInterface(bridge, "AndroidYtBridge")
-                    webChromeClient = object : WebChromeClient() {
-                        private val blankPoster: android.graphics.Bitmap by lazy {
-                            android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
-                        }
-
-                        override fun getDefaultVideoPoster(): android.graphics.Bitmap = blankPoster
-
-                        override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                            if (consoleMessage != null &&
-                                (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR ||
-                                    consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)
-                            ) {
-                                Log.w(
-                                    "HirayaYouTube",
-                                    "WebView console [${consoleMessage.messageLevel()}]: ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
-                                )
-                            }
-                            return super.onConsoleMessage(consoleMessage)
-                        }
-                    }
-                    val appCtx = ctx.applicationContext
-                    webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): WebResourceResponse? {
-                            return HirayaYouTubeEmbedProxy.maybeInterceptEmbedHtml(
-                                appContext = appCtx,
-                                request = request,
-                                fallbackReferer = "$appOrigin/"
-                            ) ?: super.shouldInterceptRequest(view, request)
-                        }
-
-                        override fun shouldOverrideUrlLoading(
-                            view: WebView?,
-                            request: WebResourceRequest?
-                        ): Boolean {
-                            val url = request?.url?.toString().orEmpty()
-                            return !(url.startsWith(appOrigin) ||
-                                url.startsWith("https://www.youtube-nocookie.com/embed/") ||
-                                url.startsWith("https://www.youtube.com/embed/"))
-                        }
-
-                        override fun onReceivedError(
-                            view: WebView?,
-                            request: WebResourceRequest?,
-                            error: WebResourceError?
-                        ) {
-                            super.onReceivedError(view, request, error)
-                            if (request?.isForMainFrame == true) {
-                                Log.e(
-                                    "HirayaYouTube",
-                                    "WebView main frame error ${error?.errorCode}: ${error?.description} (${request.url})"
-                                )
-                            }
-                        }
-
-                        override fun onRenderProcessGone(
-                            view: WebView?,
-                            detail: RenderProcessGoneDetail?
-                        ): Boolean {
-                            val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                detail?.didCrash() == true
-                            } else {
-                                true
-                            }
-                            Log.e("HirayaYouTube", "WebView render process gone (didCrash=$crashed)")
-                            mainHandler.post {
-                                isPlayerBridgeReady = false
-                                playerErrorCode = -1
-                            }
-                            return true
-                        }
-                    }
-                    onResume()
-                    resumeTimers()
-                    loadDataWithBaseURL(
-                        appOrigin,
-                        buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
-                        "text/html",
-                        "utf-8",
-                        null
-                    )
-                    tag = safeVideoId
-                    webViewRef = this
-                }
-            },
-            update = { webView ->
-                webViewRef = webView
-                if (webView.tag != safeVideoId) {
-                    webView.tag = safeVideoId
-                    if (isPlayerBridgeReady) {
-                        webView.evaluateJavascript(
-                            "window.hirayaLoadVideo && window.hirayaLoadVideo('$safeVideoId', $initialStartSec, ${yt.isPlaying});",
-                            null
+        key(safeVideoId, webViewInstanceKey) {
+            AndroidView(
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                    } else {
-                        webView.loadDataWithBaseURL(
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        setLayerType(View.LAYER_TYPE_NONE, null)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+                        }
+                        runCatching { CookieManager.getInstance().setAcceptThirdPartyCookies(this, true) }
+                        settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
+                        settings.allowContentAccess = true
+                        settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        settings.loadsImagesAutomatically = true
+                        settings.useWideViewPort = true
+                        settings.loadWithOverviewMode = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
+                        settings.mediaPlaybackRequiresUserGesture = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        addJavascriptInterface(bridge, "AndroidYtBridge")
+                        webChromeClient = object : WebChromeClient() {
+                            private val blankPoster: android.graphics.Bitmap by lazy {
+                                android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+                            }
+
+                            override fun getDefaultVideoPoster(): android.graphics.Bitmap = blankPoster
+
+                            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+                                if (consoleMessage != null &&
+                                    (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR ||
+                                        consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING)
+                                ) {
+                                    Log.w(
+                                        "HirayaYouTube",
+                                        "WebView console [${consoleMessage.messageLevel()}]: ${consoleMessage.message()} (${consoleMessage.sourceId()}:${consoleMessage.lineNumber()})"
+                                    )
+                                }
+                                return super.onConsoleMessage(consoleMessage)
+                            }
+                        }
+                        val appCtx = ctx.applicationContext
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldInterceptRequest(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): WebResourceResponse? {
+                                return HirayaYouTubeEmbedProxy.maybeInterceptEmbedHtml(
+                                    appContext = appCtx,
+                                    request = request,
+                                    fallbackReferer = "$appOrigin/"
+                                ) ?: super.shouldInterceptRequest(view, request)
+                            }
+
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?
+                            ): Boolean {
+                                val url = request?.url?.toString().orEmpty()
+                                return !(url.startsWith(appOrigin) ||
+                                    url.startsWith("https://www.youtube-nocookie.com/embed/") ||
+                                    url.startsWith("https://www.youtube.com/embed/"))
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                super.onReceivedError(view, request, error)
+                                if (request?.isForMainFrame == true) {
+                                    Log.e(
+                                        "HirayaYouTube",
+                                        "WebView main frame error ${error?.errorCode}: ${error?.description} (${request.url})"
+                                    )
+                                }
+                            }
+
+                            override fun onRenderProcessGone(
+                                view: WebView?,
+                                detail: RenderProcessGoneDetail?
+                            ): Boolean {
+                                val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    detail?.didCrash() == true
+                                } else {
+                                    true
+                                }
+                                Log.e("HirayaYouTube", "WebView render process gone (didCrash=$crashed)")
+                                isWebViewDestroyed = true
+                                if (webViewRef === view) {
+                                    webViewRef = null
+                                }
+                                destroyWebViewSafely(view)
+                                mainHandler.post {
+                                    isPlayerBridgeReady = false
+                                    if (renderCrashRecoveryCount < 1) {
+                                        renderCrashRecoveryCount += 1
+                                        playerErrorCode = null
+                                        hasStartedPlaying = false
+                                        playerState = -1
+                                        webViewInstanceKey += 1
+                                    } else {
+                                        playerErrorCode = -1
+                                    }
+                                }
+                                return true
+                            }
+                        }
+                        onResume()
+                        loadDataWithBaseURL(
                             appOrigin,
                             buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
                             "text/html",
                             "utf-8",
                             null
                         )
+                        tag = safeVideoId
+                        isWebViewDestroyed = false
+                        webViewRef = this
                     }
-                }
-            },
-            onRelease = { webView ->
-                webViewRef = null
-                isPlayerBridgeReady = false
-                mainHandler.removeCallbacksAndMessages(null)
-                runCatching {
-                    webView.onPause()
-                    webView.pauseTimers()
-                    webView.removeJavascriptInterface("AndroidYtBridge")
-                    webView.stopLoading()
-                    webView.loadUrl("about:blank")
-                    webView.clearHistory()
-                    webView.removeAllViews()
-                    webView.destroy()
-                }
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+                },
+                update = { webView ->
+                    if (isWebViewDestroyed) return@AndroidView
+                    webViewRef = webView
+                    if (webView.tag != safeVideoId) {
+                        webView.tag = safeVideoId
+                        if (isPlayerBridgeReady) {
+                            runCatching {
+                                webView.evaluateJavascript(
+                                    "window.hirayaLoadVideo && window.hirayaLoadVideo('$safeVideoId', $initialStartSec, ${yt.isPlaying});",
+                                    null
+                                )
+                            }
+                        } else {
+                            webView.loadDataWithBaseURL(
+                                appOrigin,
+                                buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
+                                "text/html",
+                                "utf-8",
+                                null
+                            )
+                        }
+                    }
+                },
+                onRelease = { webView ->
+                    isWebViewDestroyed = true
+                    if (webViewRef === webView) {
+                        webViewRef = null
+                    }
+                    isPlayerBridgeReady = false
+                    mainHandler.removeCallbacksAndMessages(null)
+                    destroyWebViewSafely(webView)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Clean black loading / error state matching Bigo Live (no static thumbnail cover)
         AnimatedVisibility(
@@ -4069,29 +4083,56 @@ private fun YouTubeWatchTogetherCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (playerErrorCode == 101 || playerErrorCode == 150) {
-                                "This video cannot be embedded by its uploader."
-                            } else {
-                                "Unable to load video (error $playerErrorCode)."
+                            text = when (playerErrorCode) {
+                                101, 150 -> "This video cannot be embedded by its uploader."
+                                -1 -> "Video player interrupted. Reload to continue."
+                                else -> "Unable to load video (error $playerErrorCode)."
                             },
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center
                         )
-                        if (canManage) {
-                            Surface(
-                                onClick = onOpenPlaylist,
-                                color = HirayaViolet,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = "Choose Another Video",
-                                    color = Color.White,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (playerErrorCode == -1) {
+                                Surface(
+                                    onClick = {
+                                        renderCrashRecoveryCount = 0
+                                        playerErrorCode = null
+                                        hasStartedPlaying = false
+                                        playerState = -1
+                                        isPlayerBridgeReady = false
+                                        webViewInstanceKey += 1
+                                    },
+                                    color = HirayaViolet,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "Reload Player",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            if (canManage) {
+                                Surface(
+                                    onClick = onOpenPlaylist,
+                                    color = if (playerErrorCode == -1) Color.White.copy(alpha = 0.16f) else HirayaViolet,
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "Choose Another Video",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
                     }

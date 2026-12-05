@@ -85,5 +85,7 @@ class YouTubeWatchTogetherTest {
         assertTrue(html.contains("fs=0"))
         assertTrue(html.contains("disableCaptions"))
         assertTrue(html.contains("AndroidYtBridge"))
+        assertTrue(html.contains("window.addEventListener('pagehide', stopPoll);"))
+        assertTrue(html.contains("window.addEventListener('beforeunload', stopPoll);"))
     }
 }

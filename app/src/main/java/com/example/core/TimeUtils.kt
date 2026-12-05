@@ -28,6 +28,14 @@ object TimeUtils {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = utcTz }
     }
 
+    private val utcHourKeyFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("yyyy-MM-dd-HH", Locale.US).apply { timeZone = utcTz }
+    }
+
+    private val utcPrettyHourFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("MMM d, yyyy · HH:00", Locale.US).apply { timeZone = utcTz }
+    }
+
     private val utcDayFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
         SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
     }
@@ -143,11 +151,17 @@ object TimeUtils {
             timeInMillis = nowMs
             firstDayOfWeek = java.util.Calendar.MONDAY
             minimalDaysInFirstWeek = 4
-            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            if (normalized != "hourly") {
+                set(java.util.Calendar.HOUR_OF_DAY, 0)
+            }
             set(java.util.Calendar.MINUTE, 0)
             set(java.util.Calendar.SECOND, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }
+        val hourKeyFmt = utcHourKeyFmt.get()
+            ?: SimpleDateFormat("yyyy-MM-dd-HH", Locale.US).apply { timeZone = utcTz }
+        val prettyHourFmt = utcPrettyHourFmt.get()
+            ?: SimpleDateFormat("MMM d, yyyy · HH:00", Locale.US).apply { timeZone = utcTz }
         val dayFmt = utcDayFmt.get()
             ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utcTz }
         val prettyDayFmt = utcPrettyDayFmt.get()
@@ -158,6 +172,16 @@ object TimeUtils {
             ?: SimpleDateFormat("MMMM yyyy", Locale.US).apply { timeZone = utcTz }
 
         return when (normalized) {
+            "hourly" -> {
+                val startMs = cal.timeInMillis
+                val endCal = (cal.clone() as java.util.Calendar).apply {
+                    add(java.util.Calendar.HOUR_OF_DAY, 1)
+                }
+                val endMs = endCal.timeInMillis
+                val key = hourKeyFmt.format(Date(startMs))
+                val label = "${prettyHourFmt.format(Date(startMs))} UTC"
+                UtcPeriodWindow("hourly", key, label, startMs, endMs)
+            }
             "weekly" -> {
                 while (cal.get(java.util.Calendar.DAY_OF_WEEK) != java.util.Calendar.MONDAY) {
                     cal.add(java.util.Calendar.DAY_OF_MONTH, -1)

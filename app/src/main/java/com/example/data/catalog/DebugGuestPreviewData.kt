@@ -895,9 +895,9 @@ object DebugGuestPreviewData {
 
     fun sampleRankingSnapshots(): List<com.example.data.model.RankingSnapshot> {
         val nowMs = System.currentTimeMillis()
+        val prevHour = TimeUtils.previousUtcRankingWindow("hourly", nowMs)
         val prevDay = TimeUtils.previousUtcRankingWindow("daily", nowMs)
         val prevWeek = TimeUtils.previousUtcRankingWindow("weekly", nowMs)
-        val prevMonth = TimeUtils.previousUtcRankingWindow("monthly", nowMs)
         val roomWinners = listOf(
             com.example.data.model.RankingHistoryWinner(
                 rank = 1,
@@ -1015,14 +1015,14 @@ object DebugGuestPreviewData {
                 finalizedAtIso = TimeUtils.nowIso()
             ),
             com.example.data.model.RankingSnapshot(
-                id = "rich_monthly_${prevMonth.periodKey}",
-                periodDocId = "rich_monthly_${prevMonth.periodKey}",
+                id = "rich_hourly_${prevHour.periodKey}",
+                periodDocId = "rich_hourly_${prevHour.periodKey}",
                 category = "rich",
-                period = "monthly",
-                periodKey = prevMonth.periodKey,
-                periodLabel = prevMonth.dateRangeLabel,
-                startsAtMs = prevMonth.startsAtMs,
-                endsAtMs = prevMonth.endsAtMs,
+                period = "hourly",
+                periodKey = prevHour.periodKey,
+                periodLabel = prevHour.dateRangeLabel,
+                startsAtMs = prevHour.startsAtMs,
+                endsAtMs = prevHour.endsAtMs,
                 winners = richWinners,
                 allEntries = richWinners,
                 totalParticipants = 2,
@@ -1034,16 +1034,16 @@ object DebugGuestPreviewData {
 
     fun sampleRankingBadges(): List<com.example.data.model.RankingBadge> {
         val nowMs = System.currentTimeMillis()
-        val prevMonth = TimeUtils.previousUtcRankingWindow("monthly", nowMs)
+        val prevWeek = TimeUtils.previousUtcRankingWindow("weekly", nowMs)
         return listOf(
             com.example.data.model.RankingBadge(
-                id = "badge_rich_monthly_${prevMonth.periodKey}_$GUEST_UID",
+                id = "badge_rich_weekly_${prevWeek.periodKey}_$GUEST_UID",
                 uid = GUEST_UID,
                 badgeKey = "rich_champion_top1",
                 label = "Top 1 Global Rich Rank",
                 category = "rich",
-                period = "monthly",
-                periodKey = prevMonth.periodKey,
+                period = "weekly",
+                periodKey = prevWeek.periodKey,
                 rank = 1,
                 isPermanent = false,
                 expiresAtMs = nowMs + 7 * 86_400_000L,

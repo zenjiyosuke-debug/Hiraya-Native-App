@@ -109,6 +109,10 @@ class Stage2CoreOptimizationTest {
         assertEquals(fixedMs, TimeUtils.parseIsoMillis(iso))
         assertEquals("2025-06-15", TimeUtils.getManilaDateKey(fixedMs))
 
+        val hourly = TimeUtils.computeUtcRankingWindow("hourly", fixedMs)
+        assertEquals("2025-06-15-12", hourly.periodKey)
+        assertTrue(hourly.startsAtMs <= fixedMs && fixedMs < hourly.endsAtMs)
+
         val daily = TimeUtils.computeUtcRankingWindow("daily", fixedMs)
         assertEquals("2025-06-15", daily.periodKey)
         assertTrue(daily.startsAtMs <= fixedMs && fixedMs < daily.endsAtMs)

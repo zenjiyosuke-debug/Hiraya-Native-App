@@ -115,6 +115,44 @@ class GlobalRankingSystemTest {
     }
 
     @Test
+    fun `01b global ranking periods support only Hours, Daily, and Weekly without Monthly`() {
+        val periods = RankingPeriod.entries
+        assertEquals(3, periods.size)
+        assertEquals(listOf(RankingPeriod.HOURLY, RankingPeriod.DAILY, RankingPeriod.WEEKLY), periods)
+        assertEquals(listOf("hourly", "daily", "weekly"), periods.map { it.value })
+        assertEquals(listOf("Hours", "Daily", "Weekly"), periods.map { it.label })
+        assertFalse(periods.any { it.value == "monthly" || it.label.equals("Monthly", ignoreCase = true) })
+    }
+
+    @Test
+    fun `01c utc ranking windows format hourly, daily, and iso weekly keys in UTC`() {
+        // 2025-06-15T12:25:00.000Z
+        val midDayMs = fixedNowMs + 25 * 60_000L
+        val hourly = TimeUtils.computeUtcRankingWindow(RankingPeriod.HOURLY.value, midDayMs)
+        assertEquals("hourly", hourly.periodValue)
+        assertEquals("2025-06-15-12", hourly.periodKey)
+        assertEquals(fixedNowMs, hourly.startsAtMs)
+        assertEquals(fixedNowMs + 3_600_000L, hourly.endsAtMs)
+
+        val daily = TimeUtils.computeUtcRankingWindow(RankingPeriod.DAILY.value, midDayMs)
+        assertEquals("daily", daily.periodValue)
+        assertEquals("2025-06-15", daily.periodKey)
+
+        val weekly = TimeUtils.computeUtcRankingWindow(RankingPeriod.WEEKLY.value, midDayMs)
+        assertEquals("weekly", weekly.periodValue)
+        assertEquals("2025-W24", weekly.periodKey)
+
+        // ISO week-year boundary: 2024-12-30T20:00:00Z (UTC) belongs to 2025-W01
+        val isoBoundaryFmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        val boundaryMs = isoBoundaryFmt.parse("2024-12-30T20:00:00Z")!!.time
+        assertEquals("2024-12-30-20", TimeUtils.computeUtcRankingWindow("hourly", boundaryMs).periodKey)
+        assertEquals("2024-12-30", TimeUtils.computeUtcRankingWindow("daily", boundaryMs).periodKey)
+        assertEquals("2025-W01", TimeUtils.computeUtcRankingWindow("weekly", boundaryMs).periodKey)
+    }
+
+    @Test
     fun `02 room rank uses exact actual Beans earned in each room and preserves ended rooms in period`() {
         val room1 = activeRoom(
             id = "room_1",
@@ -353,9 +391,18 @@ class GlobalRankingSystemTest {
         val popEntries = GlobalRankingEngine.computePopularityRankEntries(emptyList(), txs, period = RankingPeriod.DAILY, nowMs = fixedNowMs)
         assertEquals(1200, popEntries.single().score)
 
-        // Prior day gift IS included in Weekly/Monthly when in same UTC week/month
-        val monthlyRoom = GlobalRankingEngine.computeRoomRankEntries(emptyList(), txs, period = RankingPeriod.MONTHLY, nowMs = fixedNowMs)
-        assertEquals(1900, monthlyRoom.single().score)
+        // Prior day gift IS included in Weekly when in the same UTC week, and excluded in Hourly
+        val weeklyRoom = GlobalRankingEngine.computeRoomRankEntries(emptyList(), txs, period = RankingPeriod.WEEKLY, nowMs = fixedNowMs)
+        assertEquals(1900, weeklyRoom.single().score)
+
+        val hourlyRoom = GlobalRankingEngine.computeRoomRankEntries(emptyList(), txs, period = RankingPeriod.HOURLY, nowMs = fixedNowMs)
+        assertTrue(hourlyRoom.isEmpty()) // tx_1 and tx_b1 are at -60s (11:59 UTC, previous hour window)
+
+        val inHourGift = listOf(
+            gift("tx_h1", "u_a", "Alice", "h1", "Host1", "room_1", diamondCost = 500, creatorShare = 350, offsetMs = 5_000L)
+        )
+        val inHourRoom = GlobalRankingEngine.computeRoomRankEntries(emptyList(), inHourGift, period = RankingPeriod.HOURLY, nowMs = fixedNowMs + 10_000L)
+        assertEquals(350, inHourRoom.single().score)
     }
 
     @Test

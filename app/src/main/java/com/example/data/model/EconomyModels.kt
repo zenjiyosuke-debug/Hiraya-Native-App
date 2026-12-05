@@ -141,9 +141,9 @@ data class HirayaEvent(
 )
 
 enum class RankingPeriod(val value: String, val label: String) {
+    HOURLY("hourly", "Hours"),
     DAILY("daily", "Daily"),
-    WEEKLY("weekly", "Weekly"),
-    MONTHLY("monthly", "Monthly")
+    WEEKLY("weekly", "Weekly")
 }
 
 @Keep
