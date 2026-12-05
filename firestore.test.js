@@ -1706,6 +1706,27 @@ test("Seat reactions: host and seated guests broadcast in real time while unseat
       updatedAt: serverTimestamp(aliceDb),
     })
   );
+  for (const [idx, emojiId] of [
+    "triumph",
+    "rage",
+    "yawn",
+    "giggle",
+    "zipper_face",
+    "raised_eyebrow",
+    "peeking",
+  ].entries()) {
+    await assertSucceeds(
+      aliceDb.collection("liveRooms").doc(roomId).collection("seatReactions").doc(ALICE_UID).set({
+        uid: ALICE_UID,
+        roomId,
+        seatIndex: -1,
+        emojiId,
+        displayName: "Display alice",
+        nonce: 1003 + idx,
+        updatedAt: serverTimestamp(aliceDb),
+      })
+    );
+  }
 
   // Seated guest Bob triggers seat reaction on seat 2
   await assertSucceeds(

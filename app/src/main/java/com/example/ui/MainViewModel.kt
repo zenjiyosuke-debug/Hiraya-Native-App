@@ -144,6 +144,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -226,8 +227,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 economyRepo.reconcileGiftTransaction(key)
             } ?: return@launch
             when (updated.status) {
-                GiftTransactionStatus.CONFIRMED_SUCCESS -> showBanner(updated.message, isError = false)
-                GiftTransactionStatus.CONFIRMED_FAILURE -> showBanner(updated.message, isError = false)
+                GiftTransactionStatus.CONFIRMED_SUCCESS -> Unit
+                GiftTransactionStatus.CONFIRMED_FAILURE -> showBanner(updated.message, isError = true)
                 GiftTransactionStatus.PENDING_UNKNOWN -> showBanner(updated.message, isError = true)
                 GiftTransactionStatus.SUBMITTING -> Unit
             }
@@ -357,7 +358,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestRooms = MutableStateFlow<List<LiveRoom>>(emptyList())
     private val _guestSeatsByRoom = MutableStateFlow<Map<String, List<LiveRoomSeat>>>(emptyMap())
     private val _guestRoomMessagesByRoom = MutableStateFlow<Map<String, List<LiveRoomMessage>>>(emptyMap())
-    private val _guestSeatReactionsByRoom = MutableStateFlow<Map<String, List<LiveSeatReaction>>>(emptyMap())
+    private val _localSeatReactionsByRoom = MutableStateFlow<Map<String, List<LiveSeatReaction>>>(emptyMap())
+    private val lastSeatReactionNonce = AtomicLong(0L)
     private val _guestMembers = MutableStateFlow<List<MemberDirectoryProfile>>(emptyList())
     private val _guestFollows = MutableStateFlow<List<FollowRelation>>(emptyList())
     private val _guestMediaPosts = MutableStateFlow<List<MediaPost>>(emptyList())
@@ -1240,8 +1242,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .flatMapLatest { (acc, id) ->
             when {
                 id.isNullOrBlank() -> flowOf(emptyList())
-                isGuestAccount(acc) -> _guestSeatReactionsByRoom.map { it[id].orEmpty() }
-                else -> liveRepo.observeSeatReactions(id).onStart { emit(emptyList()) }
+                isGuestAccount(acc) -> _localSeatReactionsByRoom.map { it[id].orEmpty() }
+                else -> combine(
+                    _localSeatReactionsByRoom.map { it[id].orEmpty() },
+                    liveKitController.seatReactions
+                ) { localReactions, remoteReactions ->
+                    LiveKitRoomController.mergeSeatReactionLists(
+                        roomId = id,
+                        localReactions = localReactions,
+                        remoteReactions = remoteReactions
+                    )
+                }
             }
         }
         .distinctUntilChanged()
@@ -1615,8 +1626,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun showBanner(message: String, isError: Boolean = false) {
+        if (!isError) {
+            _statusMessage.value = null
+            _statusIsError.value = false
+            return
+        }
         _statusMessage.value = message
-        _statusIsError.value = isError
+        _statusIsError.value = true
     }
 
     fun signInWithGoogle(activityContext: Context) {
@@ -1983,6 +1999,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestRooms.value = emptyList()
             _guestSeatsByRoom.value = emptyMap()
             _guestRoomMessagesByRoom.value = emptyMap()
+            _localSeatReactionsByRoom.value = emptyMap()
             _guestMediaPosts.value = emptyList()
             _guestPostComments.value = emptyMap()
             _guestGroupMessages.value = emptyList()
@@ -2147,6 +2164,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val prevRoomId = _activeRoomId.value
+        if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
+            _localSeatReactionsByRoom.update { it - prevRoomId }
+        }
         val knownRoom = liveRooms.value.firstOrNull { it.id == roomId }
         if (knownRoom != null) {
             _optimisticRoom.value = knownRoom
@@ -2284,6 +2304,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_optimisticRoom.value?.id == roomId) {
             _optimisticRoom.value = null
         }
+        _localSeatReactionsByRoom.update { it - roomId }
         liveRepo.clearRoomSeatsCache(roomId)
         if (isGuestAccount(acc)) {
             if (!uid.isNullOrBlank()) {
@@ -2315,6 +2336,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _minimizedRoomId.value = null
         if (!roomId.isNullOrBlank() && _optimisticRoom.value?.id == roomId) {
             _optimisticRoom.value = null
+        }
+        if (!roomId.isNullOrBlank()) {
+            _localSeatReactionsByRoom.update { it - roomId }
         }
         if (isGuestAccount(acc)) {
             if (!roomId.isNullOrBlank() && !uid.isNullOrBlank()) {
@@ -3066,6 +3090,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun nextSeatReactionNonce(): Long {
+        while (true) {
+            val prev = lastSeatReactionNonce.get()
+            val next = maxOf(System.currentTimeMillis().coerceAtLeast(1L), prev + 1L)
+            if (lastSeatReactionNonce.compareAndSet(prev, next)) return next
+        }
+    }
+
     fun sendSeatReaction(room: LiveRoom, emojiId: String) {
         val acc = currentAccount.value ?: return
         if (!requireOnlineForAction(acc)) return
@@ -3082,25 +3114,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showBanner("Join a seat on stage first to pop ${preset.label} on your seat box.", isError = false)
             return
         }
-        if (isGuestAccount(acc)) {
-            val reaction = LiveSeatReaction(
-                uid = acc.uid,
-                roomId = room.id,
-                seatIndex = seatIndex,
-                emojiId = preset.id,
-                displayName = acc.displayName.ifBlank { acc.username.ifBlank { "Guest" } },
-                nonce = System.currentTimeMillis().coerceAtLeast(1L),
-                updatedAt = Timestamp.now()
-            )
-            _guestSeatReactionsByRoom.update { map ->
-                val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid }
-                map + (room.id to (others + reaction))
-            }
-            return
+        val fallbackName = if (isGuestAccount(acc)) "Guest" else "Member"
+        val reaction = LiveSeatReaction(
+            uid = acc.uid,
+            roomId = room.id,
+            seatIndex = seatIndex,
+            emojiId = preset.id,
+            displayName = acc.displayName.trim().ifBlank { acc.username.ifBlank { fallbackName } }.take(60),
+            nonce = nextSeatReactionNonce(),
+            updatedAt = Timestamp.now()
+        )
+        _localSeatReactionsByRoom.update { map ->
+            val others = map[room.id].orEmpty().filterNot { it.uid == acc.uid }
+            map + (room.id to (others + reaction))
         }
+        if (isGuestAccount(acc)) return
         viewModelScope.launch {
-            liveRepo.sendSeatReaction(room.id, seatIndex, preset.id, acc)
-                .onFailure { showBanner(it.message ?: "Could not send seat emoji.", isError = true) }
+            liveKitController.publishSeatReaction(reaction)
         }
     }
 

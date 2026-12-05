@@ -3,8 +3,10 @@ package com.example.core
 import android.content.Context
 import android.util.Log
 import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveSeatReaction
 import com.example.data.repository.BackendBridgeClient
 import com.example.ui.screens.resolveOptimalCameraMaxFps
+import com.google.firebase.Timestamp
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
 import io.livekit.android.LiveKit
@@ -16,6 +18,7 @@ import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.Room
 import io.livekit.android.room.participant.VideoTrackPublishDefaults
 import io.livekit.android.room.track.CameraPosition
+import io.livekit.android.room.track.DataPublishReliability
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.RemoteTrackPublication
@@ -110,6 +113,9 @@ class LiveKitRoomController(
 
     private val _reconnectionGeneration = MutableStateFlow(0L)
     val reconnectionGeneration: StateFlow<Long> = _reconnectionGeneration.asStateFlow()
+
+    private val _seatReactions = MutableStateFlow<List<LiveSeatReaction>>(emptyList())
+    val seatReactions: StateFlow<List<LiveSeatReaction>> = _seatReactions.asStateFlow()
 
     private val connectionGuard = LiveKitConnectionGuard()
 
@@ -442,6 +448,19 @@ class LiveKitRoomController(
                             }
                         }
 
+                        is RoomEvent.DataReceived -> {
+                            if (event.topic == SEAT_REACTION_TOPIC && currentRoomId == roomId) {
+                                val decoded = decodeSeatReactionPayload(
+                                    bytes = event.data,
+                                    expectedRoomId = roomId,
+                                    senderIdentity = event.participant?.identity?.value
+                                )
+                                if (decoded != null) {
+                                    _seatReactions.value = mergeSeatReaction(_seatReactions.value, decoded)
+                                }
+                            }
+                        }
+
                         else -> Unit
                     }
                 }
@@ -531,8 +550,123 @@ class LiveKitRoomController(
         }
     }
 
+    suspend fun publishSeatReaction(reaction: LiveSeatReaction): Result<Unit> {
+        if (reaction.roomId.isBlank() || reaction.emojiId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid seat reaction."))
+        }
+        val lkRoom = room ?: return Result.success(Unit)
+        if (currentRoomId != reaction.roomId || _status.value != LiveKitStatus.CONNECTED) {
+            return Result.success(Unit)
+        }
+        val payload = encodeSeatReactionPayload(reaction)
+        return lkRoom.localParticipant.publishData(
+            data = payload,
+            reliability = DataPublishReliability.RELIABLE,
+            topic = SEAT_REACTION_TOPIC
+        ).onFailure { err ->
+            Log.w("HirayaLiveKit", "Unable to publish seat reaction over LiveKit data channel", err)
+        }
+    }
+
     companion object {
         const val LIVEKIT_CONNECT_TIMEOUT_MS = 15_000L
+        const val SEAT_REACTION_TOPIC = "hiraya.seat_reaction.v1"
+
+        fun encodeSeatReactionPayload(reaction: LiveSeatReaction): ByteArray {
+            return JSONObject().apply {
+                put("uid", reaction.uid)
+                put("roomId", reaction.roomId)
+                put("seatIndex", reaction.seatIndex)
+                put("emojiId", reaction.emojiId)
+                put("displayName", reaction.displayName.take(60))
+                put("nonce", reaction.nonce)
+            }.toString().toByteArray(Charsets.UTF_8)
+        }
+
+        fun decodeSeatReactionPayload(
+            bytes: ByteArray,
+            expectedRoomId: String,
+            senderIdentity: String?,
+            receivedAtMs: Long = System.currentTimeMillis()
+        ): LiveSeatReaction? {
+            if (expectedRoomId.isBlank() || bytes.isEmpty()) return null
+            return runCatching {
+                val obj = JSONObject(String(bytes, Charsets.UTF_8))
+                val roomId = obj.optString("roomId").trim()
+                if (roomId != expectedRoomId) return@runCatching null
+
+                val payloadUid = obj.optString("uid").trim()
+                val authUid = senderIdentity?.trim().orEmpty()
+                if (authUid.isNotEmpty() && payloadUid.isNotEmpty() && authUid != payloadUid) {
+                    return@runCatching null
+                }
+                val resolvedUid = authUid.ifBlank { payloadUid }
+                if (resolvedUid.isBlank()) return@runCatching null
+
+                val emojiId = obj.optString("emojiId").trim()
+                if (emojiId.isBlank()) return@runCatching null
+
+                val seatIndex = obj.optInt("seatIndex", Int.MIN_VALUE)
+                if (seatIndex !in -1..11) return@runCatching null
+
+                val nonce = obj.optLong("nonce", 0L)
+                if (nonce <= 0L) return@runCatching null
+
+                val displayName = obj.optString("displayName")
+                    .trim()
+                    .ifBlank { "Member" }
+                    .take(60)
+
+                val clampedMs = receivedAtMs.coerceAtLeast(0L)
+                val updatedAt = Timestamp(
+                    clampedMs / 1000L,
+                    ((clampedMs % 1000L) * 1_000_000L).toInt()
+                )
+
+                LiveSeatReaction(
+                    uid = resolvedUid,
+                    roomId = roomId,
+                    seatIndex = seatIndex,
+                    emojiId = emojiId,
+                    displayName = displayName,
+                    nonce = nonce,
+                    updatedAt = updatedAt
+                )
+            }.getOrNull()
+        }
+
+        fun mergeSeatReaction(
+            current: List<LiveSeatReaction>,
+            incoming: LiveSeatReaction
+        ): List<LiveSeatReaction> {
+            val existingForUser = current.firstOrNull {
+                it.roomId == incoming.roomId && it.uid == incoming.uid
+            }
+            if (existingForUser != null && existingForUser.nonce > incoming.nonce) {
+                return current
+            }
+            return current.filterNot {
+                it.roomId == incoming.roomId && it.uid == incoming.uid
+            } + incoming
+        }
+
+        fun mergeSeatReactionLists(
+            roomId: String,
+            localReactions: List<LiveSeatReaction>,
+            remoteReactions: List<LiveSeatReaction>
+        ): List<LiveSeatReaction> {
+            if (roomId.isBlank()) return emptyList()
+            val byUid = linkedMapOf<String, LiveSeatReaction>()
+            (remoteReactions + localReactions).forEach { reaction ->
+                if (reaction.roomId == roomId && reaction.uid.isNotBlank() && reaction.emojiId.isNotBlank()) {
+                    val prev = byUid[reaction.uid]
+                    if (prev == null || reaction.nonce >= prev.nonce) {
+                        byUid[reaction.uid] = reaction
+                    }
+                }
+            }
+            return byUid.values.toList()
+        }
     }
 
     private fun startSpeakerMonitor(lkRoom: Room) {
@@ -769,6 +903,7 @@ class LiveKitRoomController(
         if (_subscribedAudioUids.value.isNotEmpty()) _subscribedAudioUids.value = emptySet()
         if (_activeCameraParticipantUids.value.isNotEmpty()) _activeCameraParticipantUids.value = emptySet()
         if (_firstFrameRenderedUids.value.isNotEmpty()) _firstFrameRenderedUids.value = emptySet()
+        if (_seatReactions.value.isNotEmpty()) _seatReactions.value = emptyList()
         _status.value = LiveKitStatus.IDLE
         _statusMessage.value = null
     }

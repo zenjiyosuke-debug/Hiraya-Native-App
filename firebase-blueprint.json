@@ -633,7 +633,14 @@
             "head_shake",
             "grin",
             "loudly_crying",
-            "holding_back_tears"
+            "holding_back_tears",
+            "triumph",
+            "rage",
+            "yawn",
+            "giggle",
+            "zipper_face",
+            "raised_eyebrow",
+            "peeking"
           ]
         },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },

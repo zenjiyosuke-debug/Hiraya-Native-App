@@ -586,26 +586,9 @@ internal fun GuestSeatSelfControlSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LiveStickersBottomSheet(
-    isSeatedOrHost: Boolean = false,
-    hasSeatGrid: Boolean = true,
-    seatLabel: String? = null,
     onDismiss: () -> Unit,
-    onPickSticker: (LiveStickerChoice) -> Unit,
     onPickSeatEmoji: (SeatAnimatedEmojiPreset) -> Unit = {}
 ) {
-    val navTabs = listOf(
-        "seat_emojis" to "Seat Emojis",
-        "reactions" to "Reactions",
-        "cute" to "Cute & Love",
-        "party" to "Party & VIP",
-        "moods" to "Moods"
-    )
-    var selectedTab by remember { mutableStateOf("seat_emojis") }
-    val items = remember(selectedTab) {
-        if (selectedTab == "seat_emojis") emptyList()
-        else LIVE_STAGE_STICKERS.filter { it.category == selectedTab }
-    }
-
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
@@ -617,7 +600,7 @@ internal fun LiveStickersBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color.White)
-                .padding(top = 8.dp, bottom = 12.dp)
+                .padding(top = 10.dp, bottom = 16.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -632,106 +615,34 @@ internal fun LiveStickersBottomSheet(
                 )
             }
 
-            if (selectedTab == "seat_emojis") {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(198.dp)
-                        .background(Color.White)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(SEAT_ANIMATED_EMOJIS, key = { it.id }) { preset ->
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onPickSeatEmoji(preset)
-                                    onDismiss()
-                                }
-                                .testTag("seat_emoji_item_${preset.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            AnimatedWebpEmoji(
-                                resId = preset.drawableRes,
-                                contentDescription = preset.label,
-                                modifier = Modifier.size(36.dp),
-                                animated = false
-                            )
-                        }
-                    }
-                }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(198.dp)
-                        .background(Color.White)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(items, key = { it.id }) { sticker ->
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    onPickSticker(sticker)
-                                    onDismiss()
-                                }
-                                .testTag("stage_sticker_item_${sticker.id}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = sticker.emoji, fontSize = 24.sp)
-                        }
-                    }
-                }
-            }
-
-            // Emoji-icon Navigation Bar separating Seat Emojis from Stage Stickers
-            Row(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(204.dp)
                     .background(Color.White)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                navTabs.forEach { (tabId, label) ->
-                    val active = selectedTab == tabId
-                    Surface(
-                        color = if (active) HirayaPink.copy(alpha = 0.14f) else Color.White,
-                        shape = CircleShape,
-                        border = BorderStroke(
-                            width = if (active) 1.5.dp else 1.dp,
-                            color = if (active) HirayaPink else Color(0xFFE2E8F0)
-                        ),
+                items(SEAT_ANIMATED_EMOJIS, key = { it.id }) { preset ->
+                    Box(
                         modifier = Modifier
-                            .size(48.dp)
-                            .clickable { selectedTab = tabId }
-                            .testTag("emoji_nav_tab_$tabId")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            when (tabId) {
-                                "seat_emojis" -> {
-                                    AnimatedWebpEmoji(
-                                        resId = R.drawable.emoji_heart_face,
-                                        contentDescription = label,
-                                        modifier = Modifier.size(28.dp),
-                                        animated = false
-                                    )
-                                }
-                                "reactions" -> Text(text = "😍", fontSize = 22.sp)
-                                "cute" -> Text(text = "🎀", fontSize = 22.sp)
-                                "party" -> Text(text = "👑", fontSize = 22.sp)
-                                else -> Text(text = "🎤", fontSize = 22.sp)
+                            .size(54.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                onPickSeatEmoji(preset)
+                                onDismiss()
                             }
-                        }
+                            .testTag("seat_emoji_item_${preset.id}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnimatedWebpEmoji(
+                            resId = preset.drawableRes,
+                            contentDescription = preset.label,
+                            modifier = Modifier.size(36.dp),
+                            animated = false
+                        )
                     }
                 }
             }

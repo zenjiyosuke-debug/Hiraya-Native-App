@@ -494,8 +494,6 @@ fun LiveStageScreen(
             beautyAdjust = initialHostMedia.beautyAdjust
         }
     }
-    var activeStickerEmoji by remember { mutableStateOf<String?>(null) }
-    var stickerBurstNonce by remember { mutableIntStateOf(0) }
     var heartBurstNonce by remember { mutableIntStateOf(0) }
     var localHeartBonus by remember(room.id) { mutableIntStateOf(0) }
 
@@ -1169,13 +1167,6 @@ fun LiveStageScreen(
         }
     }
 
-    LaunchedEffect(stickerBurstNonce) {
-        if (stickerBurstNonce > 0 && activeStickerEmoji != null) {
-            delay(2200L)
-            activeStickerEmoji = null
-        }
-    }
-
     val roomEnteredAtMs = remember(room.id) { System.currentTimeMillis() }
     val consumedReactionKeys = remember(room.id) { mutableSetOf<String>() }
     val visibleSeatReactionsByUid = remember(room.id) { mutableStateMapOf<String, LiveSeatReaction>() }
@@ -1641,11 +1632,10 @@ fun LiveStageScreen(
                 )
             }
 
-            // Stage Effects + Tap Sticker Overlay Layer
-            if (effectId != "none" || !activeStickerEmoji.isNullOrBlank()) {
+            // Stage Effects Layer
+            if (effectId != "none") {
                 StageEffectOverlayLayer(
                     effectId = effectId,
-                    activeStickerEmoji = activeStickerEmoji,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2601,21 +2591,8 @@ fun LiveStageScreen(
     }
 
     if (showStickersSheet) {
-        val currentSeatLabel = when {
-            isHost && room.maxSeats > 0 -> "Host Stage"
-            mySeat != null -> "Seat #${mySeat.seatIndex + 1}"
-            else -> null
-        }
         LiveStickersBottomSheet(
-            isSeatedOrHost = isHost || mySeat != null,
-            hasSeatGrid = room.maxSeats > 0,
-            seatLabel = currentSeatLabel,
             onDismiss = { showStickersSheet = false },
-            onPickSticker = { sticker ->
-                activeStickerEmoji = sticker.emoji
-                stickerBurstNonce += 1
-                onSendChat(room.id, "${sticker.emoji} ${sticker.label}")
-            },
             onPickSeatEmoji = onSendSeatEmoji
         )
     }

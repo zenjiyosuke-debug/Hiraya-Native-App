@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -951,13 +950,13 @@ fun StatusBanner(
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        visible = !message.isNullOrBlank(),
+        visible = isError && !message.isNullOrBlank(),
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = modifier
     ) {
-        val bg = if (isError) Color(0xFF3E131D) else Color(0xFF13362A)
-        val fg = if (isError) HirayaCrimson else HirayaEmerald
+        val bg = Color(0xFF3E131D)
+        val fg = HirayaCrimson
         Surface(
             color = bg,
             shape = RoundedCornerShape(14.dp),
@@ -970,7 +969,7 @@ fun StatusBanner(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if (isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                    imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = null,
                     tint = fg,
                     modifier = Modifier.size(18.dp)
