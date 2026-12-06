@@ -82,6 +82,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.R
 import com.example.core.DevicePerformance
+import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocalIsGuestPreviewSession
 import com.example.core.LocalNetworkAppState
@@ -1028,6 +1029,9 @@ private fun AuthenticatedAppShell(
                 val initialType = LiveRoomType.fromString(args.roomType)
                 val isStartingLive by viewModel.isStartingLive.collectAsStateWithLifecycle()
                 val events by viewModel.events.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    viewModel.prewarmLiveStage()
+                }
                 LiveSetupStudioScreen(
                     account = account,
                     initialRoomType = initialType,
@@ -1351,6 +1355,7 @@ private fun AuthenticatedAppShell(
                     val activeRoomMessages by viewModel.activeRoomMessages.collectAsStateWithLifecycle()
                     val activeRoomSeatRequests by viewModel.activeRoomSeatRequests.collectAsStateWithLifecycle()
                     val activeRoomSeatReactions by viewModel.activeRoomSeatReactions.collectAsStateWithLifecycle()
+                    val activeRoomMediaStates by viewModel.activeRoomMediaStates.collectAsStateWithLifecycle()
                     val activeRoomDailyTask by viewModel.activeRoomDailyTask.collectAsStateWithLifecycle()
                     val pkBattles by viewModel.pkBattles.collectAsStateWithLifecycle()
                     val hostInitialMediaByRoom by viewModel.hostInitialMediaByRoom.collectAsStateWithLifecycle()
@@ -1360,7 +1365,9 @@ private fun AuthenticatedAppShell(
                     val rawLiveKitTracks by viewModel.liveKitController.videoTracksByUid.collectAsStateWithLifecycle()
                     val liveKitReconnectGen by viewModel.liveKitController.reconnectionGeneration.collectAsStateWithLifecycle()
                     val activeSpeakerUids by viewModel.liveKitController.activeSpeakerUids.collectAsStateWithLifecycle()
+                    val subscribedAudioUids by viewModel.liveKitController.subscribedAudioUids.collectAsStateWithLifecycle()
                     val remoteMutedAudioUids by viewModel.liveKitController.remoteMutedAudioUids.collectAsStateWithLifecycle()
+                    val isAcquiringLocalCamera by viewModel.liveKitController.isAcquiringLocalCamera.collectAsStateWithLifecycle()
                     val youtubeResults by viewModel.youtubeResults.collectAsStateWithLifecycle()
                     val isSearchingYoutube by viewModel.isSearchingYoutube.collectAsStateWithLifecycle()
                     val youtubeError by viewModel.youtubeError.collectAsStateWithLifecycle()
@@ -1382,17 +1389,6 @@ private fun AuthenticatedAppShell(
                     val isFollowingHost = remember(follows, account.uid, effectiveRoom.hostUid) {
                         follows.any { it.followerUid == account.uid && it.targetUid == effectiveRoom.hostUid }
                     }
-                    val scopedRoomSeats = remember(args.roomId, activeRoomSeats, isOfflineContentHidden) {
-                        if (isOfflineContentHidden) {
-                            emptyList()
-                        } else {
-                            LiveRoomStageCoordinator.resolveRoomScopedSeats(
-                                roomId = args.roomId,
-                                activeSeats = activeRoomSeats,
-                                cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
-                            )
-                        }
-                    }
                     val scopedLiveKitTracks = remember(args.roomId, liveKitConnectedRoomId, rawLiveKitTracks, isOfflineContentHidden) {
                         if (isOfflineContentHidden) {
                             emptyMap()
@@ -1401,6 +1397,50 @@ private fun AuthenticatedAppShell(
                                 expectedRoomId = args.roomId,
                                 connectedRoomId = liveKitConnectedRoomId,
                                 rawTracks = rawLiveKitTracks
+                            )
+                        }
+                    }
+                    val scopedMediaStates = remember(args.roomId, activeRoomMediaStates, isOfflineContentHidden) {
+                        if (isOfflineContentHidden) {
+                            emptyMap()
+                        } else {
+                            activeRoomMediaStates.filterValues { it.roomId == args.roomId }
+                        }
+                    }
+                    val isLiveKitConnectedToRoom = liveKitStatus == LiveKitStatus.CONNECTED &&
+                        liveKitConnectedRoomId == args.roomId
+                    val scopedRoomSeats = remember(
+                        args.roomId,
+                        effectiveRoom.hostUid,
+                        effectiveRoom.maxSeats,
+                        effectiveRoom.typeEnum,
+                        activeRoomSeats,
+                        scopedMediaStates,
+                        scopedLiveKitTracks,
+                        subscribedAudioUids,
+                        remoteMutedAudioUids,
+                        isLiveKitConnectedToRoom,
+                        isOfflineContentHidden
+                    ) {
+                        if (isOfflineContentHidden) {
+                            emptyList()
+                        } else {
+                            val baseSeats = LiveRoomStageCoordinator.resolveRoomScopedSeats(
+                                roomId = args.roomId,
+                                activeSeats = activeRoomSeats,
+                                cachedSeats = viewModel.getCachedSeatsForRoom(args.roomId)
+                            )
+                            LiveRoomStageCoordinator.mergeSeatsWithLiveKitMedia(
+                                roomId = args.roomId,
+                                hostUid = effectiveRoom.hostUid,
+                                maxSeats = effectiveRoom.maxSeats,
+                                isVoiceOnly = effectiveRoom.typeEnum.isVoiceOnly,
+                                firestoreSeats = baseSeats,
+                                mediaStatesByUid = scopedMediaStates,
+                                activeVideoTrackUids = scopedLiveKitTracks.keys,
+                                subscribedAudioUids = subscribedAudioUids,
+                                remoteMutedAudioUids = remoteMutedAudioUids,
+                                liveKitConnected = isLiveKitConnectedToRoom
                             )
                         }
                     }
@@ -1450,7 +1490,11 @@ private fun AuthenticatedAppShell(
                         liveKitMessage = liveKitMessage,
                         liveKitTracks = scopedLiveKitTracks,
                         activeSpeakerUids = activeSpeakerUids,
+                        subscribedAudioUids = subscribedAudioUids,
                         remoteMutedAudioUids = remoteMutedAudioUids,
+                        isAcquiringLocalCamera = isAcquiringLocalCamera,
+                        liveMediaStatesByUid = scopedMediaStates,
+                        onPublishHostMediaState = viewModel::publishHostMediaState,
                         youtubeResults = youtubeResults,
                         isSearchingYoutube = isSearchingYoutube,
                         youtubeError = youtubeError,

@@ -1,6 +1,7 @@
 package com.example.core
 
 import com.example.data.model.HostInitialLiveMedia
+import com.example.data.model.LiveParticipantMediaState
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -235,7 +236,8 @@ object LiveRoomStageCoordinator {
         hasAnyVideoTrack: Boolean,
         hasFirstCameraFrame: Boolean,
         graceWindowElapsed: Boolean,
-        hostCameraOffSettled: Boolean
+        hostCameraOffSettled: Boolean,
+        hostExplicitlyCameraOff: Boolean = false
     ): Boolean {
         if (isHost || isLocalGuestSession) return false
 
@@ -251,7 +253,7 @@ object LiveRoomStageCoordinator {
 
         if (liveKitStatus == LiveKitStatus.CONNECTED && isConnectedToCurrentRoom) {
             if (isVoiceOnly) return false
-            if (hasFirstCameraFrame || hasAnyVideoTrack || hostCameraOffSettled) return false
+            if (hasFirstCameraFrame || hasAnyVideoTrack || hostCameraOffSettled || hostExplicitlyCameraOff) return false
             return signalInfo.isUnstable || graceWindowElapsed
         }
 
@@ -442,6 +444,145 @@ object LiveRoomStageCoordinator {
         } else {
             seatCameraOn || hasActiveTrack
         }
+    }
+
+    /**
+     * Keeps the local CameraX preview active continuously during IDLE/CONNECTING handoff
+     * (e.g. navigating from Live Setup Studio to Live Stage) as well as FALLBACK_LOCAL/ERROR,
+     * then immediately releases CameraX as soon as LiveKit begins acquiring the hardware camera
+     * or reports CONNECTED / delivers a live local WebRTC VideoTrack.
+     */
+    fun shouldShowLocalCameraBridge(
+        isVoiceOnly: Boolean,
+        isLocalPublisher: Boolean,
+        localCameraEnabled: Boolean,
+        hasCameraPermission: Boolean,
+        hasLiveKitTrack: Boolean,
+        isAcquiringLocalCamera: Boolean,
+        liveKitStatus: LiveKitStatus
+    ): Boolean {
+        if (isVoiceOnly || !isLocalPublisher || !localCameraEnabled || !hasCameraPermission) return false
+        if (hasLiveKitTrack || isAcquiringLocalCamera) return false
+        return liveKitStatus == LiveKitStatus.IDLE ||
+            liveKitStatus == LiveKitStatus.CONNECTING ||
+            liveKitStatus == LiveKitStatus.FALLBACK_LOCAL ||
+            liveKitStatus == LiveKitStatus.ERROR
+    }
+
+    /**
+     * Resolves a seated guest's displayed mic ON/OFF state with LiveKit-first priority so toggles
+     * and voice-wave animations react instantaneously without waiting on Firestore write round-trips.
+     */
+    fun resolveGuestMicEnabled(
+        isLocalGuest: Boolean,
+        localMicEnabled: Boolean,
+        hasAudioPermission: Boolean,
+        seatMicOn: Boolean,
+        liveKitStatus: LiveKitStatus,
+        uid: String,
+        subscribedAudioUids: Set<String> = emptySet(),
+        remoteMutedAudioUids: Set<String> = emptySet(),
+        liveMediaState: LiveParticipantMediaState? = null
+    ): Boolean {
+        if (isLocalGuest) {
+            return localMicEnabled && hasAudioPermission
+        }
+        if (liveKitStatus == LiveKitStatus.CONNECTED) {
+            if (uid in subscribedAudioUids) return true
+            if (liveMediaState != null && !liveMediaState.isMicOn) return false
+            if (uid in remoteMutedAudioUids) return false
+            if (liveMediaState != null) return liveMediaState.isMicOn
+            return seatMicOn
+        }
+        return liveMediaState?.isMicOn ?: seatMicOn
+    }
+
+    /**
+     * Combines authoritative Firestore seat documents with real-time LiveKit data-channel media
+     * states and active WebRTC tracks. When a viewer joins a room and LiveKit delivers an active
+     * guest before Firestore finishes loading the seats subcollection, a provisional seat is
+     * synthesized immediately so their camera and voice indicators appear without waiting.
+     */
+    fun mergeSeatsWithLiveKitMedia(
+        roomId: String,
+        hostUid: String,
+        maxSeats: Int,
+        isVoiceOnly: Boolean,
+        firestoreSeats: List<LiveRoomSeat>,
+        mediaStatesByUid: Map<String, LiveParticipantMediaState>,
+        activeVideoTrackUids: Set<String>,
+        subscribedAudioUids: Set<String>,
+        remoteMutedAudioUids: Set<String>,
+        liveKitConnected: Boolean
+    ): List<LiveRoomSeat> {
+        if (roomId.isBlank()) return emptyList()
+        val scopedStates = mediaStatesByUid.values.filter {
+            it.roomId == roomId && it.uid.isNotBlank() && it.seatIndex != LiveKitRoomController.SEAT_INDEX_LEFT
+        }
+        val stateByUid = scopedStates.associateBy { it.uid }
+        val leftUids = mediaStatesByUid.values
+            .filter { it.roomId == roomId && it.seatIndex == LiveKitRoomController.SEAT_INDEX_LEFT }
+            .mapTo(HashSet()) { it.uid }
+
+        val resultBySeatIdx = linkedMapOf<Int, LiveRoomSeat>()
+        val seenUids = HashSet<String>()
+
+        firestoreSeats
+            .filter { it.roomId.isBlank() || it.roomId == roomId }
+            .sortedBy { it.seatIndex }
+            .forEach { seat ->
+                if (seat.uid in leftUids) return@forEach
+                val lkState = stateByUid[seat.uid]
+                val hasActiveCamTrack = !isVoiceOnly && seat.uid in activeVideoTrackUids
+                val resolvedCam = when {
+                    isVoiceOnly -> false
+                    hasActiveCamTrack -> true
+                    lkState != null -> lkState.isCameraOn
+                    else -> seat.isCameraOn
+                }
+                val resolvedMic = when {
+                    liveKitConnected && seat.uid in subscribedAudioUids -> true
+                    lkState != null -> lkState.isMicOn
+                    liveKitConnected && seat.uid in remoteMutedAudioUids -> false
+                    else -> seat.isMicOn
+                }
+                val resolvedSeat = seat.copy(
+                    roomId = roomId,
+                    isCameraOn = resolvedCam,
+                    isMicOn = resolvedMic
+                )
+                resultBySeatIdx[resolvedSeat.seatIndex] = resolvedSeat
+                if (resolvedSeat.uid.isNotBlank()) {
+                    seenUids.add(resolvedSeat.uid)
+                }
+            }
+
+        if (maxSeats > 0) {
+            scopedStates
+                .filter { st ->
+                    st.uid != hostUid &&
+                        st.uid !in seenUids &&
+                        st.seatIndex in 0 until maxSeats &&
+                        !resultBySeatIdx.containsKey(st.seatIndex)
+                }
+                .sortedBy { it.seatIndex }
+                .forEach { st ->
+                    val hasActiveCamTrack = !isVoiceOnly && st.uid in activeVideoTrackUids
+                    resultBySeatIdx[st.seatIndex] = LiveRoomSeat(
+                        id = st.seatIndex.toString(),
+                        roomId = roomId,
+                        seatIndex = st.seatIndex,
+                        uid = st.uid,
+                        displayName = st.displayName.ifBlank { "Guest" },
+                        avatarUrl = st.avatarUrl,
+                        isCameraOn = if (isVoiceOnly) false else (hasActiveCamTrack || st.isCameraOn),
+                        isMicOn = if (liveKitConnected && st.uid in subscribedAudioUids) true else st.isMicOn
+                    )
+                    seenUids.add(st.uid)
+                }
+        }
+
+        return resultBySeatIdx.values.sortedBy { it.seatIndex }
     }
 
     /**

@@ -238,6 +238,23 @@ data class LiveSeatReaction(
 
 @Keep
 @IgnoreExtraProperties
+data class LiveParticipantMediaState(
+    val uid: String = "",
+    val roomId: String = "",
+    val seatIndex: Int = -1,
+    @get:PropertyName("isCameraOn") @PropertyName("isCameraOn")
+    val isCameraOn: Boolean = false,
+    @get:PropertyName("isMicOn") @PropertyName("isMicOn")
+    val isMicOn: Boolean = false,
+    val displayName: String = "",
+    val avatarUrl: String = "",
+    val nonce: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val isHostOverride: Boolean = false
+)
+
+@Keep
+@IgnoreExtraProperties
 data class RoomDailyTaskDoc(
     val dateKey: String = "",
     val roomId: String = "",

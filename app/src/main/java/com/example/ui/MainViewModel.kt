@@ -49,6 +49,7 @@ import com.example.data.model.GiftTransaction
 import com.example.data.model.GroupMessage
 import com.example.data.model.HirayaEvent
 import com.example.data.model.HostInitialLiveMedia
+import com.example.data.model.LiveParticipantMediaState
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -355,6 +356,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _guestRoomMessagesByRoom = MutableStateFlow<Map<String, List<LiveRoomMessage>>>(emptyMap())
     private val _localSeatReactionsByRoom = MutableStateFlow<Map<String, List<LiveSeatReaction>>>(emptyMap())
     private val lastSeatReactionNonce = AtomicLong(0L)
+    private val _localMediaStatesByRoom = MutableStateFlow<Map<String, Map<String, LiveParticipantMediaState>>>(emptyMap())
+    private val lastMediaStateNonce = AtomicLong(0L)
     private val _guestMembers = MutableStateFlow<List<MemberDirectoryProfile>>(emptyList())
     private val _guestFollows = MutableStateFlow<List<FollowRelation>>(emptyList())
     private val _guestMediaPosts = MutableStateFlow<List<MediaPost>>(emptyList())
@@ -1250,6 +1253,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val activeRoomMediaStates: StateFlow<Map<String, LiveParticipantMediaState>> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
+        .flatMapLatest { (acc, id) ->
+            when {
+                id.isNullOrBlank() -> flowOf(emptyMap())
+                isGuestAccount(acc) -> _localMediaStatesByRoom.map { it[id].orEmpty() }
+                else -> combine(
+                    _localMediaStatesByRoom.map { it[id].orEmpty() },
+                    liveKitController.mediaStatesByUid
+                ) { localStates, remoteStates ->
+                    LiveKitRoomController.mergeMediaStateMaps(
+                        roomId = id,
+                        localStates = localStates,
+                        remoteStates = remoteStates
+                    )
+                }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
     val activeRoomDailyTask: StateFlow<RoomDailyTaskDoc?> = combine(readyAccountFlow, _activeRoomId) { acc, id -> acc to id }
         .flatMapLatest { (acc, id) ->
             when {
@@ -1992,6 +2015,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _guestSeatsByRoom.value = emptyMap()
             _guestRoomMessagesByRoom.value = emptyMap()
             _localSeatReactionsByRoom.value = emptyMap()
+            _localMediaStatesByRoom.value = emptyMap()
             _localYouTubeByRoom.value = emptyMap()
             _guestMediaPosts.value = emptyList()
             _guestPostComments.value = emptyMap()
@@ -2159,6 +2183,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val prevRoomId = _activeRoomId.value
         if (!prevRoomId.isNullOrBlank() && prevRoomId != roomId) {
             _localSeatReactionsByRoom.update { it - prevRoomId }
+            _localMediaStatesByRoom.update { it - prevRoomId }
             _localYouTubeByRoom.update { it - prevRoomId }
         }
         val knownRoom = liveRooms.value.firstOrNull { it.id == roomId }
@@ -2299,6 +2324,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _optimisticRoom.value = null
         }
         _localSeatReactionsByRoom.update { it - roomId }
+        _localMediaStatesByRoom.update { it - roomId }
         _localYouTubeByRoom.update { it - roomId }
         liveRepo.clearRoomSeatsCache(roomId)
         if (isGuestAccount(acc)) {
@@ -2334,6 +2360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!roomId.isNullOrBlank()) {
             _localSeatReactionsByRoom.update { it - roomId }
+            _localMediaStatesByRoom.update { it - roomId }
             _localYouTubeByRoom.update { it - roomId }
         }
         if (isGuestAccount(acc)) {
@@ -2566,6 +2593,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (_optimisticRoom.value?.id == roomId) {
                 _optimisticRoom.value = null
             }
+            _localSeatReactionsByRoom.update { it - roomId }
+            _localMediaStatesByRoom.update { it - roomId }
             _localYouTubeByRoom.update { it - roomId }
             liveRepo.clearRoomSeatsCache(roomId)
             if (isDebugGuestActive) {
@@ -2740,8 +2769,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             recordGuestMicParticipation(room = room, uid = acc.uid, displayName = acc.displayName, avatarUrl = acc.profilePicture)
             return
         }
+        val effectiveCam = withCamera && !room.typeEnum.isVoiceOnly
+        val prevLocalRoomStates = _localMediaStatesByRoom.value[room.id]
+        val optimisticJoinState = LiveParticipantMediaState(
+            uid = acc.uid,
+            roomId = room.id,
+            seatIndex = seatIndex,
+            isCameraOn = effectiveCam,
+            isMicOn = true,
+            displayName = acc.displayName,
+            avatarUrl = acc.profilePicture,
+            nonce = nextMediaStateNonce(),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        upsertLocalMediaState(optimisticJoinState)
         viewModelScope.launch {
-            liveRepo.joinSeat(room, seatIndex, acc, isCameraOn = withCamera, isMicOn = true)
+            if (container.isLiveKitInitialized()) {
+                launch { liveKitController.publishMediaState(optimisticJoinState) }
+            }
+            liveRepo.joinSeat(room, seatIndex, acc, isCameraOn = effectiveCam, isMicOn = true)
                 .onSuccess {
                     liveRepo.removeSeatRequest(room.id, acc.uid)
                     recordLiveMicContribution(
@@ -2751,7 +2797,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         avatarUrl = acc.profilePicture
                     )
                 }
-                .onFailure { showBanner(it.message ?: "Unable to take seat.", isError = true) }
+                .onFailure { err ->
+                    _localMediaStatesByRoom.update { map ->
+                        if (prevLocalRoomStates == null) map - room.id else map + (room.id to prevLocalRoomStates)
+                    }
+                    if (container.isLiveKitInitialized()) {
+                        launch {
+                            liveKitController.publishMediaState(
+                                optimisticJoinState.copy(
+                                    seatIndex = LiveKitRoomController.SEAT_INDEX_LEFT,
+                                    isCameraOn = false,
+                                    isMicOn = false,
+                                    nonce = nextMediaStateNonce(),
+                                    updatedAtMs = System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                    showBanner(err.message ?: "Unable to take seat.", isError = true)
+                }
         }
     }
 
@@ -2795,7 +2859,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val prevLocalRoomStates = _localMediaStatesByRoom.value[room.id]
+        val optimisticMoveState = LiveParticipantMediaState(
+            uid = acc.uid,
+            roomId = room.id,
+            seatIndex = toSeatIndex,
+            isCameraOn = effectiveCam,
+            isMicOn = isMicOn,
+            displayName = acc.displayName,
+            avatarUrl = acc.profilePicture,
+            nonce = nextMediaStateNonce(),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        upsertLocalMediaState(optimisticMoveState)
         viewModelScope.launch {
+            if (container.isLiveKitInitialized()) {
+                launch { liveKitController.publishMediaState(optimisticMoveState) }
+            }
             liveRepo.moveSeat(
                 room = room,
                 fromSeatIndex = fromSeatIndex,
@@ -2803,7 +2883,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 account = acc,
                 isCameraOn = effectiveCam,
                 isMicOn = isMicOn
-            ).onFailure { showBanner(it.message ?: "Unable to switch seat.", isError = true) }
+            ).onFailure { err ->
+                _localMediaStatesByRoom.update { map ->
+                    if (prevLocalRoomStates == null) map - room.id else map + (room.id to prevLocalRoomStates)
+                }
+                if (container.isLiveKitInitialized()) {
+                    launch {
+                        liveKitController.publishMediaState(
+                            optimisticMoveState.copy(
+                                seatIndex = fromSeatIndex,
+                                nonce = nextMediaStateNonce(),
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                }
+                showBanner(err.message ?: "Unable to switch seat.", isError = true)
+            }
         }
     }
 
@@ -2815,9 +2911,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val acc = currentAccount.value
+        val departingUid = activeRoomSeats.value
+            .firstOrNull { it.roomId == roomId && it.seatIndex == seatIndex }
+            ?.uid
+            ?.takeIf { it.isNotBlank() }
+            ?: acc?.uid
+        val leaveState = if (!departingUid.isNullOrBlank()) {
+            LiveParticipantMediaState(
+                uid = departingUid,
+                roomId = roomId,
+                seatIndex = LiveKitRoomController.SEAT_INDEX_LEFT,
+                isCameraOn = false,
+                isMicOn = false,
+                nonce = nextMediaStateNonce(),
+                updatedAtMs = System.currentTimeMillis(),
+                isHostOverride = acc != null && acc.uid != departingUid
+            )
+        } else {
+            null
+        }
+        val prevLocalRoomStates = _localMediaStatesByRoom.value[roomId]
+        if (leaveState != null) {
+            upsertLocalMediaState(leaveState)
+        }
         viewModelScope.launch {
+            if (leaveState != null && container.isLiveKitInitialized()) {
+                launch { liveKitController.publishMediaState(leaveState) }
+            }
             liveRepo.leaveSeat(roomId, seatIndex)
-                .onFailure { showBanner(it.message ?: "Unable to leave seat.", isError = true) }
+                .onSuccess {
+                    if (leaveState != null) {
+                        _localMediaStatesByRoom.update { map ->
+                            val roomMap = map[roomId].orEmpty()
+                            if (roomMap[leaveState.uid]?.nonce == leaveState.nonce) {
+                                val nextRoomMap = roomMap - leaveState.uid
+                                if (nextRoomMap.isEmpty()) map - roomId else map + (roomId to nextRoomMap)
+                            } else {
+                                map
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _localMediaStatesByRoom.update { map ->
+                        if (prevLocalRoomStates == null) map - roomId else map + (roomId to prevLocalRoomStates)
+                    }
+                    showBanner(err.message ?: "Unable to leave seat.", isError = true)
+                }
         }
     }
 
@@ -2837,7 +2978,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
+        val acc = currentAccount.value
+        val mediaState = if (seat.uid.isNotBlank()) {
+            LiveParticipantMediaState(
+                uid = seat.uid,
+                roomId = roomId,
+                seatIndex = seat.seatIndex,
+                isCameraOn = cameraOn,
+                isMicOn = micOn,
+                displayName = seat.displayName,
+                avatarUrl = seat.avatarUrl,
+                nonce = nextMediaStateNonce(),
+                updatedAtMs = System.currentTimeMillis(),
+                isHostOverride = acc != null && acc.uid != seat.uid
+            )
+        } else {
+            null
+        }
+        if (mediaState != null) {
+            upsertLocalMediaState(mediaState)
+        }
         viewModelScope.launch {
+            if (mediaState != null && container.isLiveKitInitialized()) {
+                launch { liveKitController.publishMediaState(mediaState) }
+            }
             liveRepo.toggleSeatMedia(roomId, seat.seatIndex, cameraOn, micOn)
                 .onSuccess {
                     if (micOn) {
@@ -2849,6 +3013,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { showBanner(it.message ?: "Unable to update media.", isError = true) }
+        }
+    }
+
+    fun prewarmLiveStage() {
+        viewModelScope.launch {
+            launch(Dispatchers.Default) {
+                runCatching { liveKitController.prewarm() }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { container.backendBridge.warmUpDns() }
+            }
+        }
+    }
+
+    fun publishHostMediaState(room: LiveRoom, cameraOn: Boolean, micOn: Boolean) {
+        val acc = currentAccount.value ?: return
+        if (acc.uid != room.hostUid) return
+        val effectiveCam = cameraOn && !room.typeEnum.isVoiceOnly
+        val state = LiveParticipantMediaState(
+            uid = acc.uid,
+            roomId = room.id,
+            seatIndex = LiveKitRoomController.SEAT_INDEX_HOST,
+            isCameraOn = effectiveCam,
+            isMicOn = micOn,
+            displayName = acc.displayName,
+            avatarUrl = acc.profilePicture,
+            nonce = nextMediaStateNonce(),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        upsertLocalMediaState(state)
+        if (!isGuestAccount(acc) && container.isLiveKitInitialized()) {
+            viewModelScope.launch {
+                liveKitController.publishMediaState(state)
+            }
+        }
+    }
+
+    private fun upsertLocalMediaState(state: LiveParticipantMediaState) {
+        if (state.roomId.isBlank() || state.uid.isBlank()) return
+        _localMediaStatesByRoom.update { byRoom ->
+            val currentRoomMap = byRoom[state.roomId].orEmpty()
+            val updatedRoomMap = if (state.seatIndex == LiveKitRoomController.SEAT_INDEX_LEFT) {
+                currentRoomMap + (state.uid to state)
+            } else {
+                LiveKitRoomController.mergeMediaState(currentRoomMap, state)
+            }
+            byRoom + (state.roomId to updatedRoomMap)
         }
     }
 
@@ -3077,6 +3288,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val prev = lastSeatReactionNonce.get()
             val next = maxOf(System.currentTimeMillis().coerceAtLeast(1L), prev + 1L)
             if (lastSeatReactionNonce.compareAndSet(prev, next)) return next
+        }
+    }
+
+    private fun nextMediaStateNonce(): Long {
+        while (true) {
+            val prev = lastMediaStateNonce.get()
+            val next = maxOf(System.currentTimeMillis().coerceAtLeast(1L), prev + 1L)
+            if (lastMediaStateNonce.compareAndSet(prev, next)) return next
         }
     }
 

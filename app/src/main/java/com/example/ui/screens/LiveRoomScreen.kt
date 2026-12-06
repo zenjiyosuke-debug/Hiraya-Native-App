@@ -183,6 +183,7 @@ import com.example.data.model.GlobalRankCategory
 import com.example.data.model.GlobalRankEntry
 import com.example.data.model.HirayaEvent
 import com.example.data.model.HostInitialLiveMedia
+import com.example.data.model.LiveParticipantMediaState
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -351,7 +352,11 @@ fun LiveStageScreen(
     liveKitMessage: String?,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String> = emptySet(),
+    isAcquiringLocalCamera: Boolean = false,
+    liveMediaStatesByUid: Map<String, LiveParticipantMediaState> = emptyMap(),
+    onPublishHostMediaState: (LiveRoom, Boolean, Boolean) -> Unit = { _, _, _ -> },
     youtubeResults: List<YouTubeSearchResult>,
     isSearchingYoutube: Boolean,
     youtubeError: String? = null,
@@ -445,6 +450,8 @@ fun LiveStageScreen(
     }
 
     var userModifiedMedia by remember(room.id) { mutableStateOf(false) }
+    var lastLocalMediaToggleAtMs by remember(room.id) { mutableLongStateOf(0L) }
+    var lastSyncedSeatIndex by remember(room.id) { mutableStateOf(mySeat?.seatIndex) }
     var useFrontCamera by remember(room.id) {
         mutableStateOf(if (isHost) (initialHostMedia?.useFrontCamera ?: true) else true)
     }
@@ -642,8 +649,22 @@ fun LiveStageScreen(
     var hasAudioPermission by remember {
         mutableStateOf(PermissionUtils.hasPermission(context, Manifest.permission.RECORD_AUDIO))
     }
-    val actualHostMicEnabled = if (isHost) (micEnabled && hasAudioPermission) else (room.hostUid !in remoteMutedAudioUids)
-    val actualHostCameraEnabled = if (isHost) cameraEnabled else (liveKitTracks[room.hostUid] != null)
+    val hostLiveMediaState = liveMediaStatesByUid[room.hostUid]
+    val myLiveMediaState = liveMediaStatesByUid[account.uid]
+    val actualHostMicEnabled = if (isHost) {
+        micEnabled && hasAudioPermission
+    } else {
+        when {
+            liveKitStatus == LiveKitStatus.CONNECTED && room.hostUid in subscribedAudioUids -> true
+            hostLiveMediaState != null -> hostLiveMediaState.isMicOn
+            else -> room.hostUid !in remoteMutedAudioUids
+        }
+    }
+    val actualHostCameraEnabled = if (isHost) {
+        cameraEnabled
+    } else {
+        liveKitTracks[room.hostUid] != null || (hostLiveMediaState?.isCameraOn == true && !room.typeEnum.isVoiceOnly)
+    }
     var localMicSpeaking by remember(room.id) { mutableStateOf(false) }
 
     LaunchedEffect(room.id, canPublishLive, micEnabled, hasAudioPermission, liveKitStatus) {
@@ -874,14 +895,31 @@ fun LiveStageScreen(
 
     LaunchedEffect(mySeat?.seatIndex, mySeat?.isCameraOn, mySeat?.isMicOn) {
         if (mySeat != null) {
-            val wantsCam = mySeat.isCameraOn && !room.typeEnum.isVoiceOnly
-            cameraEnabled = wantsCam
-            micEnabled = mySeat.isMicOn
-            if (wantsCam && !hasCameraPermission && !promptedCamForApprovedSeat) {
-                promptedCamForApprovedSeat = true
-                pendingCameraEnable = true
-                camPermLauncher.launch(Manifest.permission.CAMERA)
+            val seatChanged = lastSyncedSeatIndex != mySeat.seatIndex
+            lastSyncedSeatIndex = mySeat.seatIndex
+            val withinLocalToggleWindow = !seatChanged &&
+                (System.currentTimeMillis() - lastLocalMediaToggleAtMs) < 1_800L
+            if (!withinLocalToggleWindow) {
+                val wantsCam = mySeat.isCameraOn && !room.typeEnum.isVoiceOnly
+                cameraEnabled = wantsCam
+                micEnabled = mySeat.isMicOn
+                if (wantsCam && !hasCameraPermission && !promptedCamForApprovedSeat) {
+                    promptedCamForApprovedSeat = true
+                    pendingCameraEnable = true
+                    camPermLauncher.launch(Manifest.permission.CAMERA)
+                }
             }
+        } else {
+            lastSyncedSeatIndex = null
+        }
+    }
+
+    LaunchedEffect(myLiveMediaState?.nonce, myLiveMediaState?.isHostOverride) {
+        val overrideState = myLiveMediaState ?: return@LaunchedEffect
+        if (!isHost && overrideState.isHostOverride && overrideState.roomId == room.id && mySeat != null) {
+            lastLocalMediaToggleAtMs = 0L
+            cameraEnabled = overrideState.isCameraOn && !room.typeEnum.isVoiceOnly
+            micEnabled = overrideState.isMicOn
         }
     }
 
@@ -947,12 +985,9 @@ fun LiveStageScreen(
     var goLiveCountdownStep by remember(room.id, shouldRunBroadcastCountdown) {
         mutableIntStateOf(if (shouldRunBroadcastCountdown) 4 else 0)
     }
-    // Priority 1 & 2 start immediately on Frame 1 (fresh host launch starts at clean gradient shell)
-    var renderPhase by remember(room.id, shouldRunBroadcastCountdown) {
-        mutableStateOf(
-            if (shouldRunBroadcastCountdown) LiveRoomRenderPhase.SHELL_AND_MEDIA
-            else LiveRoomRenderPhase.ACTIVE_CAMERAS
-        )
+    // Priority 1 & 2 start immediately on Frame 1 so Go Live keeps camera preview seamless with zero dark gap
+    var renderPhase by remember(room.id) {
+        mutableStateOf(LiveRoomRenderPhase.ACTIVE_CAMERAS)
     }
     var anyCameraFirstFrameArrived by remember(room.id) { mutableStateOf(false) }
     val handleCameraFirstFrame = remember(room.id, onCameraFirstFrameRendered) {
@@ -961,6 +996,7 @@ fun LiveStageScreen(
             onCameraFirstFrameRendered(room.id, uid)
         }
     }
+    val hostExplicitlyCameraOff = !isHost && hostLiveMediaState?.isCameraOn == false
 
     // Track whether the room is genuinely waiting on a remote LiveKit connection or initial video track.
     val isWaitingForLiveKitMedia = !isHost &&
@@ -973,7 +1009,7 @@ fun LiveStageScreen(
                         (
                             liveKitStatus != LiveKitStatus.CONNECTED ||
                                 !isConnectedToCurrentRoom ||
-                                (!room.typeEnum.isVoiceOnly && liveKitTracks.isEmpty() && !anyCameraFirstFrameArrived)
+                                (!room.typeEnum.isVoiceOnly && !hostExplicitlyCameraOff && liveKitTracks.isEmpty() && !anyCameraFirstFrameArrived)
                             )
                     )
             )
@@ -1056,17 +1092,17 @@ fun LiveStageScreen(
             hasAnyVideoTrack = liveKitTracks.isNotEmpty(),
             hasFirstCameraFrame = anyCameraFirstFrameArrived,
             graceWindowElapsed = loadingGraceElapsed,
-            hostCameraOffSettled = hostCameraOffSettled
+            hostCameraOffSettled = hostCameraOffSettled,
+            hostExplicitlyCameraOff = hostExplicitlyCameraOff
         )
 
     LaunchedEffect(room.id, renderBudget, shouldRunBroadcastCountdown) {
         // Yield Frame 1 so base gradient + top-right buttons + active camera renderer attach immediately
         withFrameNanos { }
         if (shouldRunBroadcastCountdown) {
-            // Host Go LIVE cadence: gradient + X -> minimal seat numbers -> 3 (circles + bar) -> 2 (wallpaper + notice) -> 1 (full chrome) -> Live
-            delay(160L)
+            // Host Go LIVE cadence: camera already live on Frame 1 -> 3 (circles + bar) -> 2 (wallpaper + notice) -> 1 (full chrome) -> Live
             renderPhase = LiveRoomRenderPhase.ACTIVE_CAMERAS
-            delay(200L)
+            delay(180L)
             goLiveCountdownStep = 3
             renderPhase = LiveRoomRenderPhase.COMPLETE_SEAT_GRID
             delay(820L)
@@ -1305,6 +1341,7 @@ fun LiveStageScreen(
 
     val toggleMicAction = {
         userModifiedMedia = true
+        lastLocalMediaToggleAtMs = System.currentTimeMillis()
         val nextMic = !micEnabled
         if (nextMic && !hasAudioPermission) {
             if (deniedAudioInDialog) {
@@ -1315,7 +1352,9 @@ fun LiveStageScreen(
             }
         } else {
             micEnabled = nextMic
-            if (mySeat != null) {
+            if (isHost) {
+                onPublishHostMediaState(room, cameraEnabled, nextMic)
+            } else if (mySeat != null) {
                 onToggleSeatMedia(room.id, mySeat, cameraEnabled, nextMic)
             }
         }
@@ -1323,6 +1362,7 @@ fun LiveStageScreen(
 
     val toggleCameraAction = {
         userModifiedMedia = true
+        lastLocalMediaToggleAtMs = System.currentTimeMillis()
         if (!hasCameraPermission) {
             if (deniedCameraInDialog) {
                 PermissionUtils.openAppSettings(context)
@@ -1333,7 +1373,9 @@ fun LiveStageScreen(
         } else {
             val nextCam = !cameraEnabled
             cameraEnabled = nextCam
-            if (mySeat != null) {
+            if (isHost) {
+                onPublishHostMediaState(room, nextCam, micEnabled)
+            } else if (mySeat != null) {
                 onToggleSeatMedia(room.id, mySeat, nextCam, micEnabled)
             }
         }
@@ -1608,11 +1650,15 @@ fun LiveStageScreen(
                 )
             } else if (
                 room.maxSeats == 0 &&
-                (isHost || mySeat?.isCameraOn == true) &&
-                !room.typeEnum.isVoiceOnly &&
-                cameraEnabled &&
-                hasCameraPermission &&
-                (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+                LiveRoomStageCoordinator.shouldShowLocalCameraBridge(
+                    isVoiceOnly = room.typeEnum.isVoiceOnly,
+                    isLocalPublisher = isHost || mySeat != null,
+                    localCameraEnabled = cameraEnabled,
+                    hasCameraPermission = hasCameraPermission,
+                    hasLiveKitTrack = showSoloLiveKitVideo,
+                    isAcquiringLocalCamera = isAcquiringLocalCamera,
+                    liveKitStatus = liveKitStatus
+                )
             ) {
                 LiveCameraPreviewSurface(
                     useFrontCamera = useFrontCamera,
@@ -1944,7 +1990,10 @@ fun LiveStageScreen(
                                 liveKitStatus = liveKitStatus,
                                 liveKitTracks = liveKitTracks,
                                 activeSpeakerUids = effectiveActiveSpeakerUids,
+                                subscribedAudioUids = subscribedAudioUids,
                                 remoteMutedAudioUids = remoteMutedAudioUids,
+                                isAcquiringLocalCamera = isAcquiringLocalCamera,
+                                liveMediaStatesByUid = liveMediaStatesByUid,
                                 hostCameraEnabled = actualHostCameraEnabled,
                                 hostMicEnabled = actualHostMicEnabled,
                                 localCameraEnabled = cameraEnabled,
@@ -1996,7 +2045,10 @@ fun LiveStageScreen(
                                     liveKitStatus = liveKitStatus,
                                     liveKitTracks = liveKitTracks,
                                     activeSpeakerUids = effectiveActiveSpeakerUids,
+                                    subscribedAudioUids = subscribedAudioUids,
                                     remoteMutedAudioUids = remoteMutedAudioUids,
+                                    isAcquiringLocalCamera = isAcquiringLocalCamera,
+                                    liveMediaStatesByUid = liveMediaStatesByUid,
                                     hostCameraEnabled = actualHostCameraEnabled,
                                     hostMicEnabled = actualHostMicEnabled,
                                     localCameraEnabled = cameraEnabled,
@@ -2031,7 +2083,10 @@ fun LiveStageScreen(
                             liveKitStatus = liveKitStatus,
                             liveKitTracks = liveKitTracks,
                             activeSpeakerUids = effectiveActiveSpeakerUids,
+                            subscribedAudioUids = subscribedAudioUids,
                             remoteMutedAudioUids = remoteMutedAudioUids,
+                            isAcquiringLocalCamera = isAcquiringLocalCamera,
+                            liveMediaStatesByUid = liveMediaStatesByUid,
                             hostCameraEnabled = actualHostCameraEnabled,
                             hostMicEnabled = actualHostMicEnabled,
                             localCameraEnabled = cameraEnabled,
@@ -2997,7 +3052,7 @@ internal fun LiveKitVideoRendererView(
 
     LaunchedEffect(track, rendererInitialized, reconnectionGeneration) {
         if (rendererInitialized && !firstFrameRendered) {
-            delay(400L)
+            delay(180L)
             if (attachedHolder.track === track) {
                 firstFrameRendered = true
                 if (attachedHolder.reportedGeneration != reconnectionGeneration) {

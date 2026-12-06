@@ -2,6 +2,7 @@ package com.example.core
 
 import android.content.Context
 import android.util.Log
+import com.example.data.model.LiveParticipantMediaState
 import com.example.data.model.LiveRoomSeat
 import com.example.data.model.LiveRoomYouTubeState
 import com.example.data.model.LiveSeatReaction
@@ -118,11 +119,19 @@ class LiveKitRoomController(
     private val _seatReactions = MutableStateFlow<List<LiveSeatReaction>>(emptyList())
     val seatReactions: StateFlow<List<LiveSeatReaction>> = _seatReactions.asStateFlow()
 
+    private val _mediaStatesByUid = MutableStateFlow<Map<String, LiveParticipantMediaState>>(emptyMap())
+    val mediaStatesByUid: StateFlow<Map<String, LiveParticipantMediaState>> = _mediaStatesByUid.asStateFlow()
+
+    private val _isAcquiringLocalCamera = MutableStateFlow(false)
+    val isAcquiringLocalCamera: StateFlow<Boolean> = _isAcquiringLocalCamera.asStateFlow()
+
     private val _youtubeStateByRoom = MutableStateFlow<Map<String, LiveRoomYouTubeState?>>(emptyMap())
     val youtubeStateByRoom: StateFlow<Map<String, LiveRoomYouTubeState?>> = _youtubeStateByRoom.asStateFlow()
 
     private var hostedYouTubeState: LiveRoomYouTubeState? = null
     private var hasExplicitHostedYouTubeUpdate: Boolean = false
+    private var localPublishedMediaState: LiveParticipantMediaState? = null
+    private val mediaStateNonceGen = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() * 10L)
 
     private val connectionGuard = LiveKitConnectionGuard()
 
@@ -383,6 +392,18 @@ class LiveKitRoomController(
                         is RoomEvent.ParticipantConnected -> {
                             prioritizeRemoteSubscriptions(lkRoom)
                             refreshVideoTracks()
+                            if (currentRoomId == roomId && currentCanPublish) {
+                                val ownState = buildCurrentLocalMediaState(roomId)
+                                if (ownState != null) {
+                                    scope.launch {
+                                        lkRoom.localParticipant.publishData(
+                                            data = encodeMediaStatePayload(ownState),
+                                            reliability = DataPublishReliability.RELIABLE,
+                                            topic = MEDIA_STATE_TOPIC
+                                        )
+                                    }
+                                }
+                            }
                             if (currentRoomId == roomId && !currentLocalUid.isNullOrBlank() && currentLocalUid == currentHostUid) {
                                 val activeYt = hostedYouTubeState
                                 if (activeYt != null) {
@@ -442,10 +463,17 @@ class LiveKitRoomController(
                             refreshVideoTracks()
                         }
 
+                        is RoomEvent.ParticipantDisconnected -> {
+                            val leftUid = event.participant.identity?.value?.trim()
+                            if (!leftUid.isNullOrBlank() && leftUid in _mediaStatesByUid.value) {
+                                _mediaStatesByUid.value = _mediaStatesByUid.value - leftUid
+                            }
+                            refreshVideoTracks()
+                        }
+
                         is RoomEvent.TrackSubscribed,
                         is RoomEvent.TrackStreamStateChanged,
                         is RoomEvent.TrackSubscriptionPermissionChanged,
-                        is RoomEvent.ParticipantDisconnected,
                         is RoomEvent.TrackMuted -> refreshVideoTracks()
 
                         is RoomEvent.ActiveSpeakersChanged -> {
@@ -493,6 +521,17 @@ class LiveKitRoomController(
                                             _seatReactions.value = mergeSeatReaction(_seatReactions.value, decoded)
                                         }
                                     }
+                                    MEDIA_STATE_TOPIC -> {
+                                        val decoded = decodeMediaStatePayload(
+                                            bytes = event.data,
+                                            expectedRoomId = roomId,
+                                            senderIdentity = event.participant?.identity?.value,
+                                            expectedHostUid = currentHostUid
+                                        )
+                                        if (decoded != null) {
+                                            _mediaStatesByUid.value = mergeMediaState(_mediaStatesByUid.value, decoded)
+                                        }
+                                    }
                                     YOUTUBE_SYNC_TOPIC -> {
                                         val senderId = event.participant?.identity?.value?.trim()
                                         val hostId = currentHostUid?.trim()
@@ -535,6 +574,19 @@ class LiveKitRoomController(
             prioritizeRemoteSubscriptions(lkRoom)
             refreshVideoTracks()
             syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
+            if (desiredCanPublish) {
+                buildCurrentLocalMediaState(roomId)?.let { initialState ->
+                    localPublishedMediaState = initialState
+                    _mediaStatesByUid.value = mergeMediaState(_mediaStatesByUid.value, initialState)
+                    scope.launch {
+                        lkRoom.localParticipant.publishData(
+                            data = encodeMediaStatePayload(initialState),
+                            reliability = DataPublishReliability.RELIABLE,
+                            topic = MEDIA_STATE_TOPIC
+                        )
+                    }
+                }
+            }
             startSpeakerMonitor(lkRoom)
             if (hasExplicitHostedYouTubeUpdate && !currentLocalUid.isNullOrBlank() && currentLocalUid == currentHostUid) {
                 val activeYt = hostedYouTubeState
@@ -628,6 +680,68 @@ class LiveKitRoomController(
         }
     }
 
+    private fun nextMediaStateNonce(): Long {
+        val nowSeed = System.currentTimeMillis() * 10L
+        return mediaStateNonceGen.updateAndGet { prev -> maxOf(prev + 1L, nowSeed) }
+    }
+
+    private fun buildCurrentLocalMediaState(roomId: String): LiveParticipantMediaState? {
+        val localUid = currentLocalUid?.trim().orEmpty()
+        if (roomId.isBlank() || localUid.isBlank()) return null
+        val prev = localPublishedMediaState?.takeIf { it.roomId == roomId && it.uid == localUid }
+        val resolvedSeatIdx = when {
+            localUid == currentHostUid -> -1
+            prev != null && prev.seatIndex in 0..11 -> prev.seatIndex
+            else -> currentRoomSeats.firstOrNull { it.uid == localUid }?.seatIndex ?: return null
+        }
+        val effectiveCam = desiredCanPublish && desiredCameraEnabled
+        val effectiveMic = desiredCanPublish && desiredMicEnabled
+        return LiveParticipantMediaState(
+            uid = localUid,
+            roomId = roomId,
+            seatIndex = resolvedSeatIdx,
+            isCameraOn = effectiveCam,
+            isMicOn = effectiveMic,
+            displayName = prev?.displayName?.ifBlank {
+                currentRoomSeats.firstOrNull { it.uid == localUid }?.displayName.orEmpty()
+            }.orEmpty(),
+            avatarUrl = prev?.avatarUrl?.ifBlank {
+                currentRoomSeats.firstOrNull { it.uid == localUid }?.avatarUrl.orEmpty()
+            }.orEmpty(),
+            nonce = nextMediaStateNonce(),
+            updatedAtMs = System.currentTimeMillis(),
+            isHostOverride = false
+        )
+    }
+
+    suspend fun publishMediaState(state: LiveParticipantMediaState): Result<Unit> {
+        if (state.roomId.isBlank() || state.uid.isBlank() || state.seatIndex !in SEAT_INDEX_LEFT..11) {
+            return Result.failure(IllegalArgumentException("Invalid participant media state."))
+        }
+        val stamped = state.copy(
+            nonce = if (state.nonce > 0L) state.nonce else nextMediaStateNonce(),
+            updatedAtMs = if (state.updatedAtMs > 0L) state.updatedAtMs else System.currentTimeMillis()
+        )
+        if (stamped.uid == currentLocalUid) {
+            localPublishedMediaState = if (stamped.seatIndex == SEAT_INDEX_LEFT) null else stamped
+        }
+        if (currentRoomId == null || currentRoomId == stamped.roomId) {
+            _mediaStatesByUid.value = mergeMediaState(_mediaStatesByUid.value, stamped)
+        }
+        val lkRoom = room ?: return Result.success(Unit)
+        if (currentRoomId != stamped.roomId || _status.value != LiveKitStatus.CONNECTED) {
+            return Result.success(Unit)
+        }
+        val payload = encodeMediaStatePayload(stamped)
+        return lkRoom.localParticipant.publishData(
+            data = payload,
+            reliability = DataPublishReliability.RELIABLE,
+            topic = MEDIA_STATE_TOPIC
+        ).onFailure { err ->
+            Log.w("HirayaLiveKit", "Unable to publish media state over LiveKit data channel", err)
+        }
+    }
+
     suspend fun publishYouTubeState(roomId: String, state: LiveRoomYouTubeState?): Result<Unit> {
         if (roomId.isBlank()) {
             return Result.failure(IllegalArgumentException("Invalid room ID."))
@@ -652,7 +766,10 @@ class LiveKitRoomController(
     companion object {
         const val LIVEKIT_CONNECT_TIMEOUT_MS = 15_000L
         const val SEAT_REACTION_TOPIC = "hiraya.seat_reaction.v1"
+        const val MEDIA_STATE_TOPIC = "hiraya.media_state.v1"
         const val YOUTUBE_SYNC_TOPIC = "hiraya.youtube_sync.v1"
+        const val SEAT_INDEX_LEFT = -2
+        const val SEAT_INDEX_HOST = -1
 
         internal data class DecodedYouTubeSyncPacket(
             val state: LiveRoomYouTubeState?
@@ -812,6 +929,122 @@ class LiveKitRoomController(
             }
             return byUid.values.toList()
         }
+
+        fun encodeMediaStatePayload(state: LiveParticipantMediaState): ByteArray {
+            return JSONObject().apply {
+                put("uid", state.uid)
+                put("roomId", state.roomId)
+                put("seatIndex", state.seatIndex)
+                put("isCameraOn", state.isCameraOn)
+                put("isMicOn", state.isMicOn)
+                if (state.displayName.isNotBlank()) {
+                    put("displayName", state.displayName.trim().take(60))
+                }
+                if (state.avatarUrl.startsWith("https://")) {
+                    put("avatarUrl", state.avatarUrl.trim().take(512))
+                }
+                put("nonce", state.nonce)
+                if (state.isHostOverride) {
+                    put("isHostOverride", true)
+                }
+            }.toString().toByteArray(Charsets.UTF_8)
+        }
+
+        fun decodeMediaStatePayload(
+            bytes: ByteArray,
+            expectedRoomId: String,
+            senderIdentity: String?,
+            expectedHostUid: String? = null,
+            receivedAtMs: Long = System.currentTimeMillis()
+        ): LiveParticipantMediaState? {
+            if (expectedRoomId.isBlank() || bytes.isEmpty()) return null
+            return runCatching {
+                val obj = JSONObject(String(bytes, Charsets.UTF_8))
+                val roomId = obj.optString("roomId").trim()
+                if (roomId != expectedRoomId) return@runCatching null
+
+                val payloadUid = obj.optString("uid").trim()
+                val authUid = senderIdentity?.trim().orEmpty()
+                val hostUid = expectedHostUid?.trim().orEmpty()
+                val isHostTargetingGuest = hostUid.isNotEmpty() &&
+                    authUid == hostUid &&
+                    payloadUid.isNotEmpty() &&
+                    payloadUid != hostUid
+
+                if (authUid.isNotEmpty() && payloadUid.isNotEmpty() && authUid != payloadUid && !isHostTargetingGuest) {
+                    return@runCatching null
+                }
+                val resolvedUid = if (isHostTargetingGuest) payloadUid else authUid.ifBlank { payloadUid }
+                if (resolvedUid.isBlank()) return@runCatching null
+
+                val seatIndex = obj.optInt("seatIndex", Int.MIN_VALUE)
+                if (seatIndex !in SEAT_INDEX_LEFT..11) return@runCatching null
+
+                val nonce = obj.optLong("nonce", 0L)
+                if (nonce <= 0L) return@runCatching null
+
+                val rawAvatar = obj.optString("avatarUrl").trim()
+                val safeAvatar = if (rawAvatar.startsWith("https://")) rawAvatar.take(512) else ""
+                val isCameraOn = if (seatIndex == SEAT_INDEX_LEFT) false else obj.optBoolean("isCameraOn", false)
+                val isMicOn = if (seatIndex == SEAT_INDEX_LEFT) false else obj.optBoolean("isMicOn", false)
+
+                LiveParticipantMediaState(
+                    uid = resolvedUid,
+                    roomId = roomId,
+                    seatIndex = seatIndex,
+                    isCameraOn = isCameraOn,
+                    isMicOn = isMicOn,
+                    displayName = obj.optString("displayName").trim().take(60),
+                    avatarUrl = safeAvatar,
+                    nonce = nonce,
+                    updatedAtMs = receivedAtMs.coerceAtLeast(0L),
+                    isHostOverride = isHostTargetingGuest || (obj.optBoolean("isHostOverride", false) && authUid == hostUid && hostUid.isNotEmpty())
+                )
+            }.getOrNull()
+        }
+
+        fun mergeMediaState(
+            current: Map<String, LiveParticipantMediaState>,
+            incoming: LiveParticipantMediaState
+        ): Map<String, LiveParticipantMediaState> {
+            if (incoming.uid.isBlank() || incoming.roomId.isBlank()) return current
+            val existing = current[incoming.uid]
+            if (existing != null && existing.roomId == incoming.roomId && existing.nonce > incoming.nonce) {
+                return current
+            }
+            if (incoming.seatIndex == SEAT_INDEX_LEFT) {
+                return if (incoming.uid in current) current - incoming.uid else current
+            }
+            val merged = if (existing != null && existing.roomId == incoming.roomId) {
+                incoming.copy(
+                    displayName = incoming.displayName.ifBlank { existing.displayName },
+                    avatarUrl = incoming.avatarUrl.ifBlank { existing.avatarUrl }
+                )
+            } else {
+                incoming
+            }
+            return current + (incoming.uid to merged)
+        }
+
+        fun mergeMediaStateMaps(
+            roomId: String,
+            localStates: Map<String, LiveParticipantMediaState>,
+            remoteStates: Map<String, LiveParticipantMediaState>
+        ): Map<String, LiveParticipantMediaState> {
+            if (roomId.isBlank()) return emptyMap()
+            var acc = linkedMapOf<String, LiveParticipantMediaState>()
+            remoteStates.values.forEach { st ->
+                if (st.roomId == roomId && st.uid.isNotBlank() && st.seatIndex != SEAT_INDEX_LEFT) {
+                    acc = LinkedHashMap(mergeMediaState(acc, st))
+                }
+            }
+            localStates.values.forEach { st ->
+                if (st.roomId == roomId && st.uid.isNotBlank()) {
+                    acc = LinkedHashMap(mergeMediaState(acc, st))
+                }
+            }
+            return acc
+        }
     }
 
     private fun startSpeakerMonitor(lkRoom: Room) {
@@ -915,6 +1148,20 @@ class LiveKitRoomController(
         }
 
         if (camNeedsUpdate) {
+            if (effectiveCam) {
+                val justStartedAcquiring = !_isAcquiringLocalCamera.value
+                _isAcquiringLocalCamera.value = true
+                if (justStartedAcquiring) {
+                    // Brief handoff yield so Compose's local CameraX preview releases Camera2 cleanly before WebRTC opens it
+                    delay(65L)
+                    if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) {
+                        _isAcquiringLocalCamera.value = false
+                        return
+                    }
+                }
+            } else {
+                _isAcquiringLocalCamera.value = false
+            }
             val applied = runCatching {
                 lkRoom.localParticipant.setCameraEnabled(effectiveCam)
             }.getOrElse {
@@ -923,6 +1170,31 @@ class LiveKitRoomController(
             }
             lastAppliedCam = if (!effectiveCam || applied) effectiveCam else null
             runCatching { refreshVideoTracks() }
+        } else if (!effectiveCam && _isAcquiringLocalCamera.value) {
+            _isAcquiringLocalCamera.value = false
+        }
+
+        val activeId = currentRoomId
+        if (!activeId.isNullOrBlank() && canPublish) {
+            buildCurrentLocalMediaState(activeId)?.let { syncedState ->
+                val prev = localPublishedMediaState
+                if (prev == null ||
+                    prev.roomId != syncedState.roomId ||
+                    prev.isCameraOn != syncedState.isCameraOn ||
+                    prev.isMicOn != syncedState.isMicOn ||
+                    prev.seatIndex != syncedState.seatIndex
+                ) {
+                    localPublishedMediaState = syncedState
+                    _mediaStatesByUid.value = mergeMediaState(_mediaStatesByUid.value, syncedState)
+                    scope.launch {
+                        lkRoom.localParticipant.publishData(
+                            data = encodeMediaStatePayload(syncedState),
+                            reliability = DataPublishReliability.RELIABLE,
+                            topic = MEDIA_STATE_TOPIC
+                        )
+                    }
+                }
+            }
         }
 
         val micPubAfter = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
@@ -944,7 +1216,7 @@ class LiveKitRoomController(
         if (!needMic && !needCam) return
 
         mediaEnsureJob = scope.launch {
-            val delays = longArrayOf(150L, 320L, 600L, 1000L, 1600L)
+            val delays = longArrayOf(90L, 190L, 360L, 700L, 1200L)
             for (waitMs in delays) {
                 delay(waitMs)
                 if (!isActive || room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) return@launch
@@ -1049,9 +1321,12 @@ class LiveKitRoomController(
         if (_activeCameraParticipantUids.value.isNotEmpty()) _activeCameraParticipantUids.value = emptySet()
         if (_firstFrameRenderedUids.value.isNotEmpty()) _firstFrameRenderedUids.value = emptySet()
         if (_seatReactions.value.isNotEmpty()) _seatReactions.value = emptyList()
+        if (_mediaStatesByUid.value.isNotEmpty()) _mediaStatesByUid.value = emptyMap()
+        if (_isAcquiringLocalCamera.value) _isAcquiringLocalCamera.value = false
         if (_youtubeStateByRoom.value.isNotEmpty()) _youtubeStateByRoom.value = emptyMap()
         hostedYouTubeState = null
         hasExplicitHostedYouTubeUpdate = false
+        localPublishedMediaState = null
         _status.value = LiveKitStatus.IDLE
         _statusMessage.value = null
     }

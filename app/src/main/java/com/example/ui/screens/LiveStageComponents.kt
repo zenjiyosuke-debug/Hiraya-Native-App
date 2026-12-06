@@ -171,6 +171,7 @@ import com.example.core.LocalNetworkAppState
 import com.example.data.model.BeautyAdjustState
 import com.example.data.model.GiftTransaction
 import com.example.data.model.HirayaEvent
+import com.example.data.model.LiveParticipantMediaState
 import com.example.data.model.LiveRoom
 import com.example.data.model.LiveRoomMessage
 import com.example.data.model.LiveRoomSeat
@@ -1261,7 +1262,10 @@ internal fun StageMultiGuestGrid(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String> = emptySet(),
+    isAcquiringLocalCamera: Boolean = false,
+    liveMediaStatesByUid: Map<String, LiveParticipantMediaState> = emptyMap(),
     hostCameraEnabled: Boolean = true,
     hostMicEnabled: Boolean = true,
     localCameraEnabled: Boolean = true,
@@ -1304,7 +1308,10 @@ internal fun StageMultiGuestGrid(
             liveKitStatus = liveKitStatus,
             liveKitTracks = liveKitTracks,
             activeSpeakerUids = activeSpeakerUids,
+            subscribedAudioUids = subscribedAudioUids,
             remoteMutedAudioUids = remoteMutedAudioUids,
+            isAcquiringLocalCamera = isAcquiringLocalCamera,
+            liveMediaStatesByUid = liveMediaStatesByUid,
             hostCameraEnabled = hostCameraEnabled,
             hostMicEnabled = hostMicEnabled,
             localCameraEnabled = localCameraEnabled,
@@ -1411,7 +1418,9 @@ internal fun StageMultiGuestGrid(
                             giftTransactions = giftTransactions,
                             liveKitStatus = liveKitStatus,
                             activeSpeakerUids = activeSpeakerUids,
+                            subscribedAudioUids = subscribedAudioUids,
                             remoteMutedAudioUids = remoteMutedAudioUids,
+                            liveMediaState = occupant?.uid?.let { liveMediaStatesByUid[it] },
                             localMicEnabled = localMicEnabled,
                             hasAudioPermission = hasAudioPermission,
                             micDecorId = micDecorId,
@@ -1694,6 +1703,8 @@ internal fun StageMultiGuestGrid(
                             isHostSpeaking = room.hostUid in activeSpeakerUids,
                             hostTrack = liveKitTracks[room.hostUid],
                             liveKitStatus = liveKitStatus,
+                            isAcquiringLocalCamera = isAcquiringLocalCamera,
+                            hostExplicitlyCameraOff = !isHost && liveMediaStatesByUid[room.hostUid]?.isCameraOn == false,
                             hostCameraEnabled = hostCameraEnabled,
                             hostMicEnabled = hostMicEnabled,
                             hasCameraPermission = hasCameraPermission,
@@ -1742,7 +1753,10 @@ internal fun StageMultiGuestGrid(
                                 liveKitStatus = liveKitStatus,
                                 liveKitTracks = liveKitTracks,
                                 activeSpeakerUids = activeSpeakerUids,
+                                subscribedAudioUids = subscribedAudioUids,
                                 remoteMutedAudioUids = remoteMutedAudioUids,
+                                isAcquiringLocalCamera = isAcquiringLocalCamera,
+                                liveMediaState = occupant?.uid?.let { liveMediaStatesByUid[it] },
                                 localCameraEnabled = localCameraEnabled,
                                 localMicEnabled = localMicEnabled,
                                 hasCameraPermission = hasCameraPermission,
@@ -1839,7 +1853,10 @@ private fun YouTubeStageSeatGrid(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String>,
+    isAcquiringLocalCamera: Boolean = false,
+    liveMediaStatesByUid: Map<String, LiveParticipantMediaState> = emptyMap(),
     hostCameraEnabled: Boolean,
     hostMicEnabled: Boolean,
     localCameraEnabled: Boolean,
@@ -1916,7 +1933,10 @@ private fun YouTubeStageSeatGrid(
                         liveKitStatus = liveKitStatus,
                         liveKitTracks = liveKitTracks,
                         activeSpeakerUids = activeSpeakerUids,
+                        subscribedAudioUids = subscribedAudioUids,
                         remoteMutedAudioUids = remoteMutedAudioUids,
+                        isAcquiringLocalCamera = isAcquiringLocalCamera,
+                        liveMediaState = occupant?.uid?.let { liveMediaStatesByUid[it] },
                         localCameraEnabled = localCameraEnabled,
                         localMicEnabled = localMicEnabled,
                         hasCameraPermission = hasCameraPermission,
@@ -1957,6 +1977,8 @@ private fun YouTubeStageSeatGrid(
                         isHostSpeaking = room.hostUid in activeSpeakerUids,
                         hostTrack = liveKitTracks[room.hostUid],
                         liveKitStatus = liveKitStatus,
+                        isAcquiringLocalCamera = isAcquiringLocalCamera,
+                        hostExplicitlyCameraOff = !isHost && liveMediaStatesByUid[room.hostUid]?.isCameraOn == false,
                         hostCameraEnabled = hostCameraEnabled,
                         hostMicEnabled = hostMicEnabled,
                         hasCameraPermission = hasCameraPermission,
@@ -2010,6 +2032,8 @@ private fun YouTubeStageHostTile(
     isHostSpeaking: Boolean,
     hostTrack: VideoTrack?,
     liveKitStatus: LiveKitStatus,
+    isAcquiringLocalCamera: Boolean = false,
+    hostExplicitlyCameraOff: Boolean = false,
     hostCameraEnabled: Boolean,
     hostMicEnabled: Boolean,
     hasCameraPermission: Boolean,
@@ -2031,9 +2055,15 @@ private fun YouTubeStageHostTile(
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING
         )
-    val showHostLocalCamera = !room.typeEnum.isVoiceOnly && isHost && hostCameraEnabled &&
-        hasCameraPermission && !showHostLiveKitVideo &&
-        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val showHostLocalCamera = LiveRoomStageCoordinator.shouldShowLocalCameraBridge(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalPublisher = isHost,
+        localCameraEnabled = hostCameraEnabled,
+        hasCameraPermission = hasCameraPermission,
+        hasLiveKitTrack = showHostLiveKitVideo,
+        isAcquiringLocalCamera = isAcquiringLocalCamera,
+        liveKitStatus = liveKitStatus
+    )
     val avatarSize = (tileSize * 0.48f).coerceIn(24.dp, 50.dp)
     val ringSize = avatarSize + 6.dp
     val hostPillFont = (7.4f * tileScale).coerceIn(6.5f, 9f).sp
@@ -2112,9 +2142,9 @@ private fun YouTubeStageHostTile(
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                val hostCamConnecting = !room.typeEnum.isVoiceOnly && (
-                    liveKitStatus == LiveKitStatus.CONNECTING ||
-                        (isHost && hostCameraEnabled && liveKitStatus == LiveKitStatus.CONNECTED)
+                val hostCamConnecting = !room.typeEnum.isVoiceOnly && !hostExplicitlyCameraOff && (
+                    (!isHost && liveKitStatus == LiveKitStatus.CONNECTING) ||
+                        (isHost && hostCameraEnabled && (liveKitStatus == LiveKitStatus.CONNECTED || isAcquiringLocalCamera))
                     )
                 Box(
                     modifier = Modifier.fillMaxSize(),
@@ -2239,7 +2269,10 @@ private fun YouTubeStageGuestTile(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String>,
+    isAcquiringLocalCamera: Boolean = false,
+    liveMediaState: LiveParticipantMediaState? = null,
     localCameraEnabled: Boolean,
     localMicEnabled: Boolean,
     hasCameraPermission: Boolean,
@@ -2267,10 +2300,20 @@ private fun YouTubeStageGuestTile(
         giftTransactions = giftTransactions
     )
     val isLocalGuest = occupant?.uid == account.uid
-    val guestMicOn = when {
-        occupant == null -> false
-        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
-        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    val guestMicOn = if (occupant == null) {
+        false
+    } else {
+        LiveRoomStageCoordinator.resolveGuestMicEnabled(
+            isLocalGuest = isLocalGuest,
+            localMicEnabled = localMicEnabled,
+            hasAudioPermission = hasAudioPermission,
+            seatMicOn = occupant.isMicOn,
+            liveKitStatus = liveKitStatus,
+            uid = occupant.uid,
+            subscribedAudioUids = subscribedAudioUids,
+            remoteMutedAudioUids = remoteMutedAudioUids,
+            liveMediaState = liveMediaState
+        )
     }
     val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
     val guestWantsCamera = occupant != null && LiveRoomStageCoordinator.shouldRenderRemoteOrLocalGuestCamera(
@@ -2284,9 +2327,15 @@ private fun YouTubeStageGuestTile(
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING
         )
-    val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission &&
-        !showLiveKitVideo &&
-        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val showLocalFallbackCamera = LiveRoomStageCoordinator.shouldShowLocalCameraBridge(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalPublisher = isLocalGuest,
+        localCameraEnabled = guestWantsCamera,
+        hasCameraPermission = hasCameraPermission,
+        hasLiveKitTrack = showLiveKitVideo,
+        isAcquiringLocalCamera = isAcquiringLocalCamera,
+        liveKitStatus = liveKitStatus
+    )
     val activeReaction = occupant?.uid?.let { seatReactionsByUid[it] }
     val avatarSize = (tileSize * 0.46f).coerceIn(24.dp, 46.dp)
     val ringSize = avatarSize + 6.dp
@@ -2641,7 +2690,9 @@ private fun VoiceStageSeatCell(
     giftTransactions: List<GiftTransaction>,
     liveKitStatus: LiveKitStatus,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String>,
+    liveMediaState: LiveParticipantMediaState? = null,
     localMicEnabled: Boolean,
     hasAudioPermission: Boolean,
     micDecorId: String,
@@ -2657,10 +2708,20 @@ private fun VoiceStageSeatCell(
 ) {
     val isLocked = seatIdx in room.lockedSeats
     val isLocalGuest = occupant?.uid == account.uid
-    val guestMicOn = when {
-        occupant == null -> false
-        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
-        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    val guestMicOn = if (occupant == null) {
+        false
+    } else {
+        LiveRoomStageCoordinator.resolveGuestMicEnabled(
+            isLocalGuest = isLocalGuest,
+            localMicEnabled = localMicEnabled,
+            hasAudioPermission = hasAudioPermission,
+            seatMicOn = occupant.isMicOn,
+            liveKitStatus = liveKitStatus,
+            uid = occupant.uid,
+            subscribedAudioUids = subscribedAudioUids,
+            remoteMutedAudioUids = remoteMutedAudioUids,
+            liveMediaState = liveMediaState
+        )
     }
     val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
     val guestBeans = rememberSeatSessionBeans(
@@ -2774,6 +2835,8 @@ private fun StageHostVideoTile(
     isHostSpeaking: Boolean,
     hostTrack: VideoTrack?,
     liveKitStatus: LiveKitStatus,
+    isAcquiringLocalCamera: Boolean = false,
+    hostExplicitlyCameraOff: Boolean = false,
     hostCameraEnabled: Boolean,
     hostMicEnabled: Boolean,
     hasCameraPermission: Boolean,
@@ -2797,9 +2860,15 @@ private fun StageHostVideoTile(
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING
         )
-    val showHostLocalCamera = isHost && hostCameraEnabled && hasCameraPermission &&
-        !showHostLiveKitVideo &&
-        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val showHostLocalCamera = LiveRoomStageCoordinator.shouldShowLocalCameraBridge(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalPublisher = isHost,
+        localCameraEnabled = hostCameraEnabled,
+        hasCameraPermission = hasCameraPermission,
+        hasLiveKitTrack = showHostLiveKitVideo,
+        isAcquiringLocalCamera = isAcquiringLocalCamera,
+        liveKitStatus = liveKitStatus
+    )
     val isCameraActive = showHostLiveKitVideo || showHostLocalCamera
     val showTileFrame = renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)
     val showRichBadges = renderPhase.isAtLeast(LiveRoomRenderPhase.SECONDARY_UI)
@@ -2900,9 +2969,9 @@ private fun StageHostVideoTile(
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (renderPhase.isAtLeast(LiveRoomRenderPhase.ACTIVE_CAMERAS)) {
-                val hostCamConnecting = !room.typeEnum.isVoiceOnly && (
-                    liveKitStatus == LiveKitStatus.CONNECTING ||
-                        (isHost && hostCameraEnabled && liveKitStatus == LiveKitStatus.CONNECTED)
+                val hostCamConnecting = !room.typeEnum.isVoiceOnly && !hostExplicitlyCameraOff && (
+                    (!isHost && liveKitStatus == LiveKitStatus.CONNECTING) ||
+                        (isHost && hostCameraEnabled && (liveKitStatus == LiveKitStatus.CONNECTED || isAcquiringLocalCamera))
                     )
                 Box(
                     modifier = Modifier
@@ -3158,7 +3227,10 @@ private fun StageMultiGuestSeatCard(
     liveKitStatus: LiveKitStatus,
     liveKitTracks: Map<String, VideoTrack>,
     activeSpeakerUids: Set<String>,
+    subscribedAudioUids: Set<String> = emptySet(),
     remoteMutedAudioUids: Set<String>,
+    isAcquiringLocalCamera: Boolean = false,
+    liveMediaState: LiveParticipantMediaState? = null,
     localCameraEnabled: Boolean,
     localMicEnabled: Boolean,
     hasCameraPermission: Boolean,
@@ -3193,10 +3265,20 @@ private fun StageMultiGuestSeatCard(
         giftTransactions = giftTransactions
     )
     val isLocalGuest = occupant?.uid == account.uid
-    val guestMicOn = when {
-        occupant == null -> false
-        isLocalGuest -> localMicEnabled && hasAudioPermission && occupant.isMicOn
-        else -> occupant.isMicOn && !(liveKitStatus == LiveKitStatus.CONNECTED && occupant.uid in remoteMutedAudioUids)
+    val guestMicOn = if (occupant == null) {
+        false
+    } else {
+        LiveRoomStageCoordinator.resolveGuestMicEnabled(
+            isLocalGuest = isLocalGuest,
+            localMicEnabled = localMicEnabled,
+            hasAudioPermission = hasAudioPermission,
+            seatMicOn = occupant.isMicOn,
+            liveKitStatus = liveKitStatus,
+            uid = occupant.uid,
+            subscribedAudioUids = subscribedAudioUids,
+            remoteMutedAudioUids = remoteMutedAudioUids,
+            liveMediaState = liveMediaState
+        )
     }
     val isSpeaking = occupant != null && guestMicOn && occupant.uid in activeSpeakerUids
     val guestWantsCamera = occupant != null && LiveRoomStageCoordinator.shouldRenderRemoteOrLocalGuestCamera(
@@ -3210,9 +3292,15 @@ private fun StageMultiGuestSeatCard(
         liveKitStatus == LiveKitStatus.CONNECTED ||
             liveKitStatus == LiveKitStatus.CONNECTING
         )
-    val showLocalFallbackCamera = guestWantsCamera && isLocalGuest && hasCameraPermission &&
-        !showLiveKitVideo &&
-        (liveKitStatus == LiveKitStatus.FALLBACK_LOCAL || liveKitStatus == LiveKitStatus.ERROR)
+    val showLocalFallbackCamera = LiveRoomStageCoordinator.shouldShowLocalCameraBridge(
+        isVoiceOnly = room.typeEnum.isVoiceOnly,
+        isLocalPublisher = isLocalGuest,
+        localCameraEnabled = guestWantsCamera,
+        hasCameraPermission = hasCameraPermission,
+        hasLiveKitTrack = showLiveKitVideo,
+        isAcquiringLocalCamera = isAcquiringLocalCamera,
+        liveKitStatus = liveKitStatus
+    )
     val activeReaction = occupant?.uid?.let { seatReactionsByUid[it] }
 
     Surface(
