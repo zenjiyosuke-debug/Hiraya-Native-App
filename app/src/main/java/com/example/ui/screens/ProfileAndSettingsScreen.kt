@@ -121,6 +121,7 @@ import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.StartupDiagnosticsDialog
 import com.example.ui.components.formatCompactCount
+import com.example.ui.components.stableNavigationBarsPadding
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaBorder
@@ -166,7 +167,8 @@ fun ProfileScreen(
     rankingStandings: List<GlobalRankEntry> = emptyList(),
     onEquipInventoryItem: (UserInventoryItem, Boolean) -> Unit = { _, _ -> },
     isLocalGuestSession: Boolean = LocalIsGuestPreviewSession.current,
-    onRefreshNetwork: () -> Unit = {}
+    onRefreshNetwork: () -> Unit = {},
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     val networkState = LocalNetworkAppState.current
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
@@ -206,12 +208,13 @@ fun ProfileScreen(
     val likesCount = remember(myPosts) { myPosts.sumOf { it.reactions.size } }
     val memberSinceText = remember(account.createdAt) {
         val dt = account.createdAt?.toDate()
-        if (dt != null) SimpleDateFormat("dd/MM/yyyy", Locale.US).format(dt) else "Member"
+        if (dt != null) TimeUtils.formatDayMonthYear(dt.time) else "Member"
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         HirayaAppBackdrop()
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1514,7 +1517,7 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
                 .imePadding()
         ) {
         Row(

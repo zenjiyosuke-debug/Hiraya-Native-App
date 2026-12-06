@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -86,8 +88,10 @@ import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocalIsGuestPreviewSession
 import com.example.core.LocalNetworkAppState
+import com.example.core.LocalRealtimeConnectionSnapshot
 import com.example.core.NetworkLoadingPolicy
 import com.example.core.PermissionUtils
+import com.example.core.RealtimeConnectionManager
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
 import com.example.core.rememberDebouncedBlurredLoading
@@ -427,19 +431,42 @@ fun HirayaAppRoot(
     }
 }
 
-private fun NavHostController.safeNavigate(
+private class NavGuardEntry(
+    val guard: com.example.ui.navigation.RapidNavigationGuard = com.example.ui.navigation.RapidNavigationGuard(),
+    var isNavigatingViaGuard: Boolean = false
+)
+
+private val navGuards = java.util.WeakHashMap<NavHostController, NavGuardEntry>()
+
+internal fun NavHostController.safeNavigate(
     route: Any,
     sourceTag: String,
     builder: NavOptionsBuilder.() -> Unit = {}
 ) {
-    runCatching {
+    val entry = navGuards.getOrPut(this) {
+        val created = NavGuardEntry()
+        addOnDestinationChangedListener { _, _, _ ->
+            if (!created.isNavigatingViaGuard) {
+                created.guard.reset()
+            }
+        }
+        created
+    }
+    if (!entry.guard.shouldAllow(route, android.os.SystemClock.elapsedRealtime())) {
+        return
+    }
+    entry.isNavigatingViaGuard = true
+    try {
         navigate(route, builder)
-    }.onFailure { err ->
+    } catch (err: Throwable) {
+        entry.guard.reset()
         StartupDiagnostics.recordNavigationFailure(
             stage = "navController.navigate($sourceTag)",
             detail = "Failed navigating to ${route::class.simpleName}",
             throwable = err
         )
+    } finally {
+        entry.isNavigatingViaGuard = false
     }
 }
 
@@ -453,9 +480,12 @@ private fun AuthenticatedAppShell(
     val activeTab by viewModel.activeTab.collectAsStateWithLifecycle()
     val isImmersiveLiveRoute = remember(currentBackStackEntry, activeTab) {
         val dest = currentBackStackEntry?.destination
-        dest?.hasRoute<LiveSetupRoute>() == true ||
-            dest?.hasRoute<LiveStageRoute>() == true ||
-            (dest?.hasRoute<HomeRoute>() == true && activeTab == HirayaMainTab.FEED)
+        com.example.ui.components.FullscreenInsetsPolicy.shouldKeepImmersiveRoute(
+            isLiveSetup = dest?.hasRoute<LiveSetupRoute>() == true,
+            isLiveStage = dest?.hasRoute<LiveStageRoute>() == true,
+            isHome = dest?.hasRoute<HomeRoute>() == true,
+            isFeedTab = activeTab == HirayaMainTab.FEED
+        )
     }
     ImmersiveFullscreenController(enabled = isImmersiveLiveRoute)
     val liveRooms by viewModel.liveRooms.collectAsStateWithLifecycle()
@@ -580,9 +610,19 @@ private fun AuthenticatedAppShell(
     val pushDurationMs = remember(deviceTier) { HirayaNavigationTransitions.pushDurationMs(deviceTier) }
     val tabDurationMs = remember(deviceTier) { HirayaNavigationTransitions.tabDurationMs(deviceTier) }
 
+    // Preserve exact vertical scroll position when switching between top-level tabs or returning from sub-screens
+    val popularListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val partyListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val feedPostListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val chatsHubListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val profileListState = androidx.compose.foundation.lazy.rememberLazyListState()
+
+    val connectionSnapshot by viewModel.connectionSnapshot.collectAsStateWithLifecycle()
+
     CompositionLocalProvider(
         LocalImmersiveFullscreen provides isImmersiveLiveRoute,
         LocalNetworkAppState provides networkState,
+        LocalRealtimeConnectionSnapshot provides connectionSnapshot,
         LocalIsGuestPreviewSession provides isLocalGuestSession
     ) {
     Box(
@@ -629,6 +669,7 @@ private fun AuthenticatedAppShell(
 
                         Scaffold(
                             containerColor = if (isDiscoveryHome && !isFeaturedDiscoveryMode) Color(0xFF141216) else Color.Black,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
                             bottomBar = {
                                 if (!useRail && !isFeedFullscreen) {
                                     HirayaBottomNavBar(
@@ -646,6 +687,7 @@ private fun AuthenticatedAppShell(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(bottom = innerPadding.calculateBottomPadding())
+                                    .consumeWindowInsets(innerPadding)
                             ) {
                                 AnimatedContent(
                                     targetState = activeTab,
@@ -713,7 +755,8 @@ private fun AuthenticatedAppShell(
                                             isLoadingRooms = !hasLoadedLiveRooms,
                                             isLocalGuestSession = isLocalGuestSession,
                                             onRefreshNetwork = { viewModel.refreshNetworkContent() },
-                                            onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() }
+                                            onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() },
+                                            popularListState = popularListState
                                         )
                                     }
 
@@ -746,7 +789,8 @@ private fun AuthenticatedAppShell(
                                                 isLoadingRooms = !hasLoadedLiveRooms,
                                                 isLocalGuestSession = isLocalGuestSession,
                                                 onRefreshNetwork = { viewModel.refreshNetworkContent() },
-                                                onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() }
+                                                onBlockedOfflineAction = { viewModel.notifyBlockedOfflineAction() },
+                                                listState = partyListState
                                             )
                                         }
                                     }
@@ -785,7 +829,8 @@ private fun AuthenticatedAppShell(
                                             onLeaveMedia = { viewModel.selectTab(HirayaMainTab.LIVE) },
                                             isLoadingPosts = !hasLoadedMediaPosts,
                                             isLocalGuestSession = isLocalGuestSession,
-                                            onRefreshNetwork = { viewModel.refreshNetworkContent() }
+                                            onRefreshNetwork = { viewModel.refreshNetworkContent() },
+                                            postListState = feedPostListState
                                         )
                                     }
 
@@ -794,6 +839,7 @@ private fun AuthenticatedAppShell(
                                         val selectedConversationId by viewModel.selectedConversationId.collectAsStateWithLifecycle()
                                         val directMessages by viewModel.directMessages.collectAsStateWithLifecycle()
                                         val isSendingChat by viewModel.isSendingChat.collectAsStateWithLifecycle()
+                                        val outgoingMessages by viewModel.outgoingMessageRecords.collectAsStateWithLifecycle()
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
@@ -813,7 +859,12 @@ private fun AuthenticatedAppShell(
                                                 onOpenConversationWithMember = viewModel::openConversationWithMember,
                                                 onSendDirectMessage = viewModel::sendDirectMessage,
                                                 isLocalGuestSession = isLocalGuestSession,
-                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() },
+                                                outgoingMessages = outgoingMessages,
+                                                onRetryGroupMessage = viewModel::retryOutgoingGroupMessage,
+                                                onRetryDirectMessage = viewModel::retryOutgoingDirectMessage,
+                                                onDismissOutgoingMessage = viewModel::dismissOutgoingMessage,
+                                                hubListState = chatsHubListState
                                             )
                                         }
                                     }
@@ -892,15 +943,24 @@ private fun AuthenticatedAppShell(
                                                     richRanks.firstOrNull { it.uid == account.uid }
                                                 )
                                             }
+                                            val myPosts = remember(mediaPosts, account.uid) {
+                                                mediaPosts.filter { it.authorUid == account.uid }
+                                            }
+                                            val myRooms = remember(liveRooms, account.uid) {
+                                                liveRooms.filter { it.hostUid == account.uid }
+                                            }
+                                            val myGifts = remember(giftTransactions, account.uid) {
+                                                giftTransactions.filter {
+                                                    it.receiverUid == account.uid || it.senderUid == account.uid
+                                                }
+                                            }
                                             ProfileScreen(
                                                 account = account,
                                                 wallet = wallet,
                                                 follows = follows,
-                                                myPosts = mediaPosts.filter { it.authorUid == account.uid },
-                                                myRooms = liveRooms.filter { it.hostUid == account.uid },
-                                                myGifts = giftTransactions.filter {
-                                                    it.receiverUid == account.uid || it.senderUid == account.uid
-                                                },
+                                                myPosts = myPosts,
+                                                myRooms = myRooms,
+                                                myGifts = myGifts,
                                                 onOpenWallet = { navController.safeNavigate(WalletRoute, "profileWallet") },
                                                  onOpenEvents = {
                                                      if (canExecuteOnline) {
@@ -926,7 +986,8 @@ private fun AuthenticatedAppShell(
                                                 rankingStandings = myStandings,
                                                 onEquipInventoryItem = viewModel::equipInventoryItem,
                                                 isLocalGuestSession = isLocalGuestSession,
-                                                onRefreshNetwork = { viewModel.refreshNetworkContent() }
+                                                onRefreshNetwork = { viewModel.refreshNetworkContent() },
+                                                listState = profileListState
                                             )
                                         }
                                     }
@@ -1134,36 +1195,31 @@ private fun AuthenticatedAppShell(
                         return@LaunchedEffect
                     }
                     if (room == null) {
-                        if (hasObservedActiveRoom) {
-                            delay(600L)
+                        // Response-driven verification with single-flight fetch deduplication and
+                        // capped exponential backoff only on transient failure (no stacked blind delays).
+                        val maxAttempts = if (hasObservedActiveRoom) 2 else 3
+                        var resolved = false
+                        for (attempt in 0 until maxAttempts) {
+                            if (attempt > 0) {
+                                delay(
+                                    RealtimeConnectionManager.computeBackoffDelayMs(
+                                        attempt = attempt - 1,
+                                        baseMs = 750L,
+                                        maxMs = 3_000L
+                                    )
+                                )
+                            }
                             val check = viewModel.refreshRoomFromServer(args.roomId)
-                            val serverRoom = check.getOrNull()
-                            if (check.isSuccess && (serverRoom == null || !serverRoom.isActive)) {
-                                confirmedEnded = true
-                            } else if (check.isFailure) {
-                                delay(2_000L)
-                                val retryCheck = viewModel.refreshRoomFromServer(args.roomId)
-                                val retryRoom = retryCheck.getOrNull()
-                                if (retryCheck.isSuccess && (retryRoom == null || !retryRoom.isActive)) {
+                            if (check.isSuccess) {
+                                val serverRoom = check.getOrNull()
+                                if (serverRoom == null || !serverRoom.isActive) {
                                     confirmedEnded = true
-                                } else if (retryRoom == null) {
-                                    timedOutLoading = true
                                 }
+                                resolved = true
+                                break
                             }
-                        } else {
-                            delay(900L)
-                            val firstCheck = viewModel.refreshRoomFromServer(args.roomId)
-                            if (firstCheck.isSuccess && firstCheck.getOrNull() == null) {
-                                confirmedEnded = true
-                                return@LaunchedEffect
-                            }
-                            delay(2_000L)
-                            val secondCheck = viewModel.refreshRoomFromServer(args.roomId)
-                            if (secondCheck.isSuccess && secondCheck.getOrNull() == null) {
-                                confirmedEnded = true
-                                return@LaunchedEffect
-                            }
-                            delay(2_500L)
+                        }
+                        if (!resolved) {
                             timedOutLoading = true
                         }
                     }
@@ -1386,6 +1442,8 @@ private fun AuthenticatedAppShell(
                     val rankingSnapshots by viewModel.rankingSnapshots.collectAsStateWithLifecycle()
                     val rankingSyncState by viewModel.rankingSyncState.collectAsStateWithLifecycle()
                     val roomTelemetryByRoom by viewModel.roomTelemetryByRoom.collectAsStateWithLifecycle()
+                    val liveRoomJoinProgress by viewModel.liveRoomJoinProgress.collectAsStateWithLifecycle()
+                    val outgoingMessages by viewModel.outgoingMessageRecords.collectAsStateWithLifecycle()
                     val isFollowingHost = remember(follows, account.uid, effectiveRoom.hostUid) {
                         follows.any { it.followerUid == account.uid && it.targetUid == effectiveRoom.hostUid }
                     }
@@ -1584,7 +1642,11 @@ private fun AuthenticatedAppShell(
                         roomTelemetryByRoom = roomTelemetryByRoom,
                         onRefreshGlobalRankings = viewModel::refreshGlobalRankings,
                         onRecordHeartInteraction = viewModel::recordRoomHeartInteraction,
-                        onInspectMember = { m -> inspectedMember = m }
+                        onInspectMember = { m -> inspectedMember = m },
+                        liveRoomJoinProgress = liveRoomJoinProgress,
+                        outgoingMessages = outgoingMessages,
+                        onRetryOutgoingRoomMessage = viewModel::retryOutgoingRoomMessage,
+                        onDismissOutgoingMessage = viewModel::dismissOutgoingMessage
                     )
                 }
             }

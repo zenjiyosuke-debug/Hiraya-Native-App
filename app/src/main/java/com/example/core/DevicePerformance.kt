@@ -100,4 +100,34 @@ object DevicePerformance {
     }
 
     fun isLowEndDevice(context: Context): Boolean = tier(context) == DeviceTier.LOW
+
+    /**
+     * Scales Coil's in-memory bitmap cache by hardware/thermal tier to reduce GC churn on
+     * budget phones while keeping more avatars/thumbnails hot on high-RAM devices.
+     */
+    fun recommendedCoilMemoryPercent(tier: DeviceTier): Double = when (tier) {
+        DeviceTier.LOW -> 0.14
+        DeviceTier.MID -> 0.20
+        DeviceTier.HIGH -> 0.25
+    }
+
+    /**
+     * Picks a smooth supported display refresh rate without exceeding 120 Hz.
+     * LOW tier devices remain at 60 Hz to protect thermal headroom and battery life.
+     */
+    fun selectPreferredRefreshRate(
+        tier: DeviceTier,
+        supportedRefreshRates: List<Float>
+    ): Float? {
+        if (supportedRefreshRates.isEmpty()) return null
+        val valid = supportedRefreshRates.filter { it.isFinite() && it >= 50f }
+        if (valid.isEmpty()) return null
+        if (tier == DeviceTier.LOW) {
+            return valid.minByOrNull { kotlin.math.abs(it - 60f) }
+        }
+        val capped = valid.filter { it <= 121f }
+        val target = (if (capped.isNotEmpty()) capped else valid).maxOrNull() ?: return null
+        return if (target > 61f) target else null
+    }
 }
+

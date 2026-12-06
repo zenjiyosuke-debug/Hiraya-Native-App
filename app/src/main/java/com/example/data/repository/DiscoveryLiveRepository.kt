@@ -37,11 +37,14 @@ import com.google.firebase.firestore.Source
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
@@ -84,6 +87,7 @@ class DiscoveryLiveRepository(
         SupervisorJob() + Dispatchers.IO +
             StartupDiagnostics.coroutineExceptionHandler("DiscoveryLiveRepository", context)
     )
+    private val inFlightRoomFetches = ConcurrentHashMap<String, Deferred<Result<LiveRoom?>>>()
     private val androidCertSha1: String? by lazy {
         runCatching {
             val pm = context.packageManager
@@ -227,6 +231,52 @@ class DiscoveryLiveRepository(
 
     suspend fun fetchRoomOnceResult(roomId: String): Result<LiveRoom?> {
         if (roomId.isBlank()) return Result.success(null)
+        while (true) {
+            val existing = inFlightRoomFetches[roomId]
+            if (existing != null && existing.isActive) {
+                try {
+                    return existing.await()
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw e
+                    inFlightRoomFetches.remove(roomId, existing)
+                    continue
+                }
+            }
+            var retryForeignCancel = false
+            val outcome: Result<LiveRoom?>? = coroutineScope {
+                val created = async { executeFetchRoomOnceResult(roomId) }
+                val raced = inFlightRoomFetches.putIfAbsent(roomId, created)
+                if (raced != null && raced.isActive) {
+                    created.cancel()
+                    try {
+                        raced.await()
+                    } catch (e: CancellationException) {
+                        if (!currentCoroutineContext().isActive) throw e
+                        inFlightRoomFetches.remove(roomId, raced)
+                        retryForeignCancel = true
+                        null
+                    }
+                } else {
+                    if (raced != null) {
+                        inFlightRoomFetches[roomId] = created
+                    }
+                    try {
+                        created.await()
+                    } catch (e: CancellationException) {
+                        created.cancel(e)
+                        throw e
+                    } finally {
+                        inFlightRoomFetches.remove(roomId, created)
+                    }
+                }
+            }
+            if (!retryForeignCancel && outcome != null) {
+                return outcome
+            }
+        }
+    }
+
+    private suspend fun executeFetchRoomOnceResult(roomId: String): Result<LiveRoom?> {
         val rest = restClient
         if (rest == null) {
             val serverSnap = try {
@@ -1890,18 +1940,9 @@ class DiscoveryLiveRepository(
     private fun parseTimestampAny(raw: Any?): Timestamp? {
         if (raw is Timestamp) return raw
         if (raw is String && raw.isNotBlank()) {
-            val patterns = listOf(
-                "yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-                "yyyy-MM-dd'T'HH:mm:ss'Z'"
-            )
-            for (pattern in patterns) {
-                val parsed = runCatching {
-                    val sdf = SimpleDateFormat(pattern, Locale.US).apply {
-                        timeZone = TimeZone.getTimeZone("UTC")
-                    }
-                    sdf.parse(raw)
-                }.getOrNull()
+            val formatters = ISO_PARSERS.get().orEmpty()
+            for (i in formatters.indices) {
+                val parsed = runCatching { formatters[i].parse(raw) }.getOrNull()
                 if (parsed != null) return Timestamp(parsed)
             }
         }
@@ -1911,5 +1952,15 @@ class DiscoveryLiveRepository(
     companion object {
         private const val DIAG_TAG = "HirayaLiveRepo"
         private const val SEAT_PREFETCH_TTL_MS = 12_000L
+        private val UTC_TZ: TimeZone = TimeZone.getTimeZone("UTC")
+        private val ISO_PARSERS: ThreadLocal<List<SimpleDateFormat>> = ThreadLocal.withInitial {
+            listOf(
+                "yyyy-MM-dd'T'HH:mm:ss.SSSSSSSSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+                "yyyy-MM-dd'T'HH:mm:ss'Z'"
+            ).map { pattern ->
+                SimpleDateFormat(pattern, Locale.US).apply { timeZone = UTC_TZ }
+            }
+        }
     }
 }

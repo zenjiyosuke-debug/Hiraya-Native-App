@@ -108,6 +108,9 @@ import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaGradientButton
+import com.example.ui.components.stableModalBottomSheetWindowInsets
+import com.example.ui.components.stableNavigationBarsPadding
+import com.example.ui.components.stableStatusBarsPadding
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.NetworkBlurredLoadingOverlay
 import com.example.ui.components.RoleBadge
@@ -149,7 +152,8 @@ fun MediaFeedScreen(
     onLeaveMedia: () -> Unit = {},
     isLoadingPosts: Boolean = false,
     isLocalGuestSession: Boolean = false,
-    onRefreshNetwork: () -> Unit = {}
+    onRefreshNetwork: () -> Unit = {},
+    postListState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     BackHandler(onBack = onLeaveMedia)
 
@@ -220,6 +224,7 @@ fun MediaFeedScreen(
             HirayaAppBackdrop()
             // Post Feed
             LazyColumn(
+                state = postListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     top = 74.dp,
@@ -314,7 +319,7 @@ fun MediaFeedScreen(
                         }
                     }
                 } else {
-                    items(posts, key = { it.id }) { post ->
+                    items(posts, key = { it.id }, contentType = { "media_post_card" }) { post ->
                         MediaPostCardItem(
                             post = post,
                             account = account,
@@ -421,7 +426,7 @@ fun MediaFeedScreen(
                         )
                     )
                 )
-                .statusBarsPadding()
+                .stableStatusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
@@ -556,7 +561,8 @@ fun MediaFeedScreen(
     if (showComposerSheet) {
         ModalBottomSheet(
             onDismissRequest = { showComposerSheet = false },
-            containerColor = MediaCardSurface
+            containerColor = MediaCardSurface,
+            contentWindowInsets = { stableModalBottomSheetWindowInsets() }
         ) {
             SyncImmersiveDialogWindow()
             Column(
@@ -761,7 +767,8 @@ fun MediaFeedScreen(
     if (showAnnouncementsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAnnouncementsSheet = false },
-            containerColor = MediaCardSurface
+            containerColor = MediaCardSurface,
+            contentWindowInsets = { stableModalBottomSheetWindowInsets() }
         ) {
             SyncImmersiveDialogWindow()
             Column(
@@ -779,7 +786,7 @@ fun MediaFeedScreen(
                     modifier = Modifier.height(340.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(announcements, key = { it.id }) { ann ->
+                    items(announcements, key = { it.id }, contentType = { "announcement_row" }) { ann ->
                         Surface(
                             color = MediaVoid,
                             shape = RoundedCornerShape(14.dp),
@@ -825,10 +832,10 @@ fun MediaFeedScreen(
 
     // Comments Bottom Sheet
     if (!selectedPostIdForComments.isNullOrBlank()) {
-        var commentText by remember { mutableStateOf("") }
         ModalBottomSheet(
             onDismissRequest = { onOpenComments(null) },
-            containerColor = MediaCardSurface
+            containerColor = MediaCardSurface,
+            contentWindowInsets = { stableModalBottomSheetWindowInsets() }
         ) {
             SyncImmersiveDialogWindow()
             Column(
@@ -844,14 +851,14 @@ fun MediaFeedScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (comments.isEmpty()) {
-                        item {
+                        item(key = "comments_empty", contentType = "comments_empty") {
                             Text(
                                 "No comments yet. Be the first to reply!",
                                 style = MaterialTheme.typography.bodySmall.copy(color = HirayaTextMuted)
                             )
                         }
                     } else {
-                        items(comments, key = { it.id }) { c ->
+                        items(comments, key = { it.id }, contentType = { "media_comment_row" }) { c ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.Top
@@ -868,49 +875,72 @@ fun MediaFeedScreen(
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = commentText,
-                        onValueChange = { commentText = it },
-                        placeholder = { Text("Write a comment...", color = Color(0xFF9F8EC7)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MediaChipSurface,
-                            unfocusedContainerColor = MediaChipSurface,
-                            focusedBorderColor = HirayaViolet,
-                            unfocusedBorderColor = Color.Transparent,
-                            focusedTextColor = Color(0xFFF3EEFD),
-                            unfocusedTextColor = Color(0xFFF3EEFD)
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = {
-                            if (isLocalGuestSession || networkState.canExecuteOnlineAction) {
-                                onAddComment(selectedPostIdForComments, commentText)
-                                commentText = ""
-                            } else {
-                                // Invoke callback so ViewModel displays offline feedback WITHOUT clearing draft text.
-                                onAddComment(selectedPostIdForComments, commentText)
-                            }
-                        },
-                        enabled = commentText.isNotBlank() && !account.isMuted,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .testTag("media_send_comment_button")
-                            .background(
-                                Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
-                            )
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send comment", tint = Color(0xFF14110A), modifier = Modifier.size(18.dp))
-                    }
-                }
+                MediaCommentComposerBar(
+                    postId = selectedPostIdForComments,
+                    isMuted = account.isMuted,
+                    canClearOnSubmit = isLocalGuestSession || networkState.canExecuteOnlineAction,
+                    onAddComment = onAddComment
+                )
             }
+        }
+    }
+}
+
+/**
+ * Isolates comment typing inside its own recomposition scope so keystrokes do not recompose the
+ * comments LazyColumn or parent MediaFeedScreen.
+ */
+@Composable
+private fun MediaCommentComposerBar(
+    postId: String,
+    isMuted: Boolean,
+    canClearOnSubmit: Boolean,
+    onAddComment: (String, String) -> Unit
+) {
+    var commentText by androidx.compose.runtime.saveable.rememberSaveable(postId) { mutableStateOf("") }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            value = commentText,
+            onValueChange = { commentText = it },
+            placeholder = { Text("Write a comment...", color = Color(0xFF9F8EC7)) },
+            singleLine = true,
+            shape = RoundedCornerShape(999.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MediaChipSurface,
+                unfocusedContainerColor = MediaChipSurface,
+                focusedBorderColor = HirayaViolet,
+                unfocusedBorderColor = Color.Transparent,
+                focusedTextColor = Color(0xFFF3EEFD),
+                unfocusedTextColor = Color(0xFFF3EEFD)
+            ),
+            modifier = Modifier
+                .weight(1f)
+                .testTag("media_comment_input")
+        )
+        IconButton(
+            onClick = {
+                val draft = commentText
+                if (canClearOnSubmit) {
+                    onAddComment(postId, draft)
+                    commentText = ""
+                } else {
+                    // Invoke callback so ViewModel displays offline feedback WITHOUT clearing draft text.
+                    onAddComment(postId, draft)
+                }
+            },
+            enabled = commentText.isNotBlank() && !isMuted,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .testTag("media_send_comment_button")
+                .background(
+                    Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
+                )
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send comment", tint = Color(0xFF14110A), modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1154,8 +1184,6 @@ private fun VideoReelPage(
     }
     var userPaused by remember(post.id) { mutableStateOf(false) }
     var showCenterControls by remember(post.id) { mutableStateOf(false) }
-    var positionMs by remember(post.id) { mutableIntStateOf(0) }
-    var durationMs by remember(post.id) { mutableIntStateOf(0) }
     var playbackState by remember(post.id) { mutableIntStateOf(player.playbackState) }
     var hasRenderedFirstFrame by remember(post.id) { mutableStateOf(false) }
 
@@ -1164,16 +1192,6 @@ private fun VideoReelPage(
     val allowVideoStreaming = videoIsGuest || videoNetState.canExecuteOnlineAction
     LaunchedEffect(isPlayingPage, userPaused, allowVideoStreaming) {
         player.playWhenReady = isPlayingPage && !userPaused && allowVideoStreaming
-    }
-    LaunchedEffect(player, isPlayingPage, userPaused, allowVideoStreaming) {
-        positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
-        durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
-        if (!isPlayingPage || userPaused || !allowVideoStreaming) return@LaunchedEffect
-        while (true) {
-            delay(250L)
-            positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
-            durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
-        }
     }
     LaunchedEffect(muted) {
         player.volume = if (muted) 0f else 1f
@@ -1213,7 +1231,9 @@ private fun VideoReelPage(
         NetworkLoadingPolicy.loadingStatusLabel(signalInfo)
     }
 
-    val likeCount = post.reactions.values.count { it == MediaReactionKey.HEART.key }
+    val likeCount = remember(post.reactions) {
+        post.reactions.values.count { it == MediaReactionKey.HEART.key }
+    }
     val isLiked = post.reactions[account.uid] == MediaReactionKey.HEART.key
     val canDelete = post.authorUid == account.uid || account.roleEnum.isAdminRole
 
@@ -1334,7 +1354,7 @@ private fun VideoReelPage(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
                 .padding(start = 14.dp, end = 86.dp, bottom = 52.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1373,7 +1393,7 @@ private fun VideoReelPage(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
                 .padding(end = 12.dp, bottom = 52.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -1474,52 +1494,87 @@ private fun VideoReelPage(
             }
         }
 
-        // Compact Bottom Video Scrubber Bar (Play/Pause + 0:00 track 0:00) matching website video reel
-        Row(
+        // Compact Bottom Video Scrubber Bar (owns 250ms position polling so AndroidView & action rail don't recompose 4x/sec)
+        VideoReelScrubberBar(
+            postId = post.id,
+            player = player,
+            isPlayingPage = isPlayingPage,
+            userPaused = userPaused,
+            allowVideoStreaming = allowVideoStreaming,
+            onTogglePlayPause = { userPaused = !userPaused },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .stableNavigationBarsPadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+        )
+    }
+}
+
+@Composable
+private fun VideoReelScrubberBar(
+    postId: String,
+    player: ExoPlayer,
+    isPlayingPage: Boolean,
+    userPaused: Boolean,
+    allowVideoStreaming: Boolean,
+    onTogglePlayPause: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var positionMs by remember(postId) { mutableIntStateOf(0) }
+    var durationMs by remember(postId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(player, isPlayingPage, userPaused, allowVideoStreaming) {
+        positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
+        durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
+        if (!isPlayingPage || userPaused || !allowVideoStreaming) return@LaunchedEffect
+        while (true) {
+            delay(250L)
+            positionMs = player.currentPosition.coerceAtLeast(0L).toInt()
+            durationMs = player.duration.takeIf { it > 0L }?.toInt() ?: 0
+        }
+    }
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        IconButton(
+            onClick = onTogglePlayPause,
+            modifier = Modifier.size(28.dp)
         ) {
-            IconButton(
-                onClick = { userPaused = !userPaused },
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = if (userPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                    contentDescription = if (userPaused) "Play video" else "Pause video",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Text(
-                text = formatReelSeconds(positionMs / 1000),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 10.5.sp
-                )
-            )
-            val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
-            LinearProgressIndicator(
-                progress = { progress },
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.28f),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(999.dp))
-            )
-            Text(
-                text = formatReelSeconds(durationMs / 1000),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 10.5.sp
-                )
+            Icon(
+                imageVector = if (userPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                contentDescription = if (userPaused) "Play video" else "Pause video",
+                tint = Color.White,
+                modifier = Modifier.size(18.dp)
             )
         }
+        Text(
+            text = formatReelSeconds(positionMs / 1000),
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 10.5.sp
+            )
+        )
+        val progress = if (durationMs > 0) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+        LinearProgressIndicator(
+            progress = { progress },
+            color = Color.White,
+            trackColor = Color.White.copy(alpha = 0.28f),
+            modifier = Modifier
+                .weight(1f)
+                .height(3.dp)
+                .clip(RoundedCornerShape(999.dp))
+        )
+        Text(
+            text = formatReelSeconds(durationMs / 1000),
+            style = MaterialTheme.typography.labelSmall.copy(
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 10.5.sp
+            )
+        )
     }
 }
 

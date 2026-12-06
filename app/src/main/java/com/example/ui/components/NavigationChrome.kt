@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -72,6 +76,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -142,7 +147,7 @@ fun HirayaTopBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .stableStatusBarsPadding()
             ) {
                 // Top-right Search / Notification obsidian-gold glass circles letting img_discover_bg art shine
                 Row(
@@ -235,7 +240,7 @@ fun HirayaTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .stableStatusBarsPadding()
                     .height(50.dp)
                     .padding(start = 14.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -565,6 +570,27 @@ private fun DiscoveryTabPill(
         listOf(Color(0xFFF7D57E), Color(0xFFFFF4D6), Color(0xFFD69F3A))
     )
 
+    val textScale by animateFloatAsState(
+        targetValue = if (active) 1.03f else 0.97f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "discovery_pill_text_scale"
+    )
+    val indicatorAlpha by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "discovery_pill_indicator_alpha"
+    )
+    val indicatorScaleX by animateFloatAsState(
+        targetValue = if (active) 1f else 0.4f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "discovery_pill_indicator_scale"
+    )
+    val animatedTextColor by animateColorAsState(
+        targetValue = textColor,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "discovery_pill_text_color"
+    )
+
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 40.dp)
@@ -577,15 +603,20 @@ private fun DiscoveryTabPill(
         verticalArrangement = Arrangement.Center
     ) {
         Row(
+            modifier = Modifier.graphicsLayer {
+                scaleX = textScale
+                scaleY = textScale
+            },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
                 style = TextStyle(
-                    fontSize = if (active) 14.sp else 13.sp,
+                    fontSize = 13.5.sp,
+                    lineHeight = 16.sp,
                     fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                    color = textColor,
+                    color = animatedTextColor,
                     shadow = textShadow
                 ),
                 maxLines = 1
@@ -594,21 +625,23 @@ private fun DiscoveryTabPill(
                 Icon(
                     imageVector = Icons.Rounded.KeyboardArrowDown,
                     contentDescription = "More discovery modes",
-                    tint = if (active) Color(0xFFF5CA69) else textColor,
+                    tint = if (active) Color(0xFFF5CA69) else animatedTextColor,
                     modifier = Modifier.size(15.dp)
                 )
             }
         }
-        if (active) {
-            Spacer(Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .width(20.dp)
-                    .height(2.5.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(indicatorBrush)
-            )
-        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .width(20.dp)
+                .height(2.5.dp)
+                .graphicsLayer {
+                    alpha = indicatorAlpha
+                    scaleX = indicatorScaleX
+                }
+                .clip(RoundedCornerShape(999.dp))
+                .background(indicatorBrush)
+        )
     }
 }
 
@@ -649,7 +682,7 @@ fun HirayaBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
                 .height(62.dp)
                 .padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -803,6 +836,27 @@ private fun BottomNavTabItem(
     underlineColor: Color = Color(0xFFF5CA69),
     icon: @Composable () -> Unit
 ) {
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.06f else 1.0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "bottom_nav_icon_scale"
+    )
+    val underlineAlpha by animateFloatAsState(
+        targetValue = if (showUnderline) 1f else 0f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "bottom_nav_underline_alpha"
+    )
+    val underlineScaleX by animateFloatAsState(
+        targetValue = if (showUnderline) 1f else 0.45f,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "bottom_nav_underline_scale"
+    )
+    val animatedLabelColor by animateColorAsState(
+        targetValue = labelColor,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "bottom_nav_label_color"
+    )
+
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
@@ -812,26 +866,36 @@ private fun BottomNavTabItem(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        icon()
+        Box(
+            modifier = Modifier.graphicsLayer {
+                scaleX = iconScale
+                scaleY = iconScale
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            icon()
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,
             fontSize = 10.5.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = labelColor,
+            color = animatedLabelColor,
             lineHeight = 12.sp,
             maxLines = 1
         )
-        if (showUnderline) {
-            Spacer(Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .width(16.dp)
-                    .height(2.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(underlineColor)
-            )
-        }
+        Spacer(Modifier.height(2.dp))
+        Box(
+            modifier = Modifier
+                .width(16.dp)
+                .height(2.dp)
+                .graphicsLayer {
+                    alpha = underlineAlpha
+                    scaleX = underlineScaleX
+                }
+                .clip(RoundedCornerShape(999.dp))
+                .background(underlineColor)
+        )
     }
 }
 
@@ -964,16 +1028,25 @@ private fun CenterMediaEmblem(
     isFeaturedMode: Boolean,
     modifier: Modifier = Modifier
 ) {
-    // Obsidian & Champagne-Gold Globe Medallion (replacing the crown)
-    val badgeSize = when {
-        isFeaturedMode && isActive -> 48.dp
-        isFeaturedMode -> 45.dp
-        isActive -> 54.dp
-        else -> 51.dp
+    // Obsidian & Champagne-Gold Globe Medallion (fixed layout slot + GPU scale so taps never shift bounds)
+    val slotSize = if (isFeaturedMode) 48.dp else 54.dp
+    val targetScale = when {
+        isActive -> 1.0f
+        isFeaturedMode -> 45f / 48f
+        else -> 51f / 54f
     }
+    val emblemScale by animateFloatAsState(
+        targetValue = targetScale,
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "center_media_emblem_scale"
+    )
     Box(
         modifier = modifier
-            .size(badgeSize)
+            .size(slotSize)
+            .graphicsLayer {
+                scaleX = emblemScale
+                scaleY = emblemScale
+            }
             .clip(CircleShape)
             .background(
                 Brush.linearGradient(
@@ -1284,30 +1357,39 @@ fun SearchOverlayDialog(
     onSelectRoom: (LiveRoom) -> Unit,
     onSelectMember: (MemberDirectoryProfile) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    val cleanQuery = query.trim().lowercase()
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var debouncedQuery by remember { mutableStateOf(query.trim()) }
+    androidx.compose.runtime.LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            debouncedQuery = ""
+        } else {
+            kotlinx.coroutines.delay(100L)
+            debouncedQuery = trimmed
+        }
+    }
 
-    val matchedRooms = remember(cleanQuery, liveRooms) {
-        if (cleanQuery.isBlank()) liveRooms.take(6)
+    val matchedRooms = remember(debouncedQuery, liveRooms) {
+        if (debouncedQuery.isEmpty()) liveRooms.take(6)
         else liveRooms.filter {
-            it.title.lowercase().contains(cleanQuery) ||
-                it.hostName.lowercase().contains(cleanQuery) ||
-                it.hostBigoId.lowercase().contains(cleanQuery)
+            it.title.contains(debouncedQuery, ignoreCase = true) ||
+                it.hostName.contains(debouncedQuery, ignoreCase = true) ||
+                it.hostBigoId.contains(debouncedQuery, ignoreCase = true)
         }.take(12)
     }
 
-    val matchedMembers = remember(cleanQuery, members) {
-        if (cleanQuery.isBlank()) members.take(8)
+    val matchedMembers = remember(debouncedQuery, members) {
+        if (debouncedQuery.isEmpty()) members.take(8)
         else members.filter {
-            it.displayName.lowercase().contains(cleanQuery) ||
-                it.username.lowercase().contains(cleanQuery) ||
-                it.bigoId.lowercase().contains(cleanQuery)
+            it.displayName.contains(debouncedQuery, ignoreCase = true) ||
+                it.username.contains(debouncedQuery, ignoreCase = true) ||
+                it.bigoId.contains(debouncedQuery, ignoreCase = true)
         }.take(20)
     }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = immersiveDialogProperties(usePlatformDefaultWidth = false)
     ) {
         SyncImmersiveDialogWindow()
         Surface(
@@ -1357,7 +1439,11 @@ fun SearchOverlayDialog(
                                 style = MaterialTheme.typography.labelMedium.copy(color = HirayaChampagneGold)
                             )
                         }
-                        items(matchedRooms, key = { "room_${it.id}" }) { room ->
+                        items(
+                            items = matchedRooms,
+                            key = { "room_${it.id}" },
+                            contentType = { "search_room_row" }
+                        ) { room ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1395,7 +1481,11 @@ fun SearchOverlayDialog(
                                 style = MaterialTheme.typography.labelMedium.copy(color = HirayaSkyBlue)
                             )
                         }
-                        items(matchedMembers, key = { "mem_${it.uid}" }) { m ->
+                        items(
+                            items = matchedMembers,
+                            key = { "mem_${it.uid}" },
+                            contentType = { "search_member_row" }
+                        ) { m ->
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1439,7 +1529,8 @@ fun NotificationCenterSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xFF0E0E11)
+        containerColor = Color(0xFF0E0E11),
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -1467,7 +1558,11 @@ fun NotificationCenterSheet(
                     modifier = Modifier.height(320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(notifications, key = { it.id }) { item ->
+                    items(
+                        items = notifications,
+                        key = { it.id },
+                        contentType = { "notification_row" }
+                    ) { item ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()

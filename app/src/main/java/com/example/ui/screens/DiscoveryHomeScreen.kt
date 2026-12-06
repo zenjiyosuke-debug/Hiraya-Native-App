@@ -152,7 +152,8 @@ fun DiscoveryHomeScreen(
     isLoadingRooms: Boolean = false,
     isLocalGuestSession: Boolean = false,
     onRefreshNetwork: () -> Unit = {},
-    onBlockedOfflineAction: () -> Unit = {}
+    onBlockedOfflineAction: () -> Unit = {},
+    popularListState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     val scope = rememberCoroutineScope()
     val tabs = DiscoveryTab.entries
@@ -235,18 +236,30 @@ fun DiscoveryHomeScreen(
             .build()
     }
 
+    val followingRooms = remember(sortedRooms, followAndFriendIds, followRoomTypes) {
+        sortedRooms.filter { it.hostUid in followAndFriendIds && it.typeEnum in followRoomTypes }
+    }
+    val pkRooms = remember(sortedRooms) {
+        sortedRooms.filter { it.pkBattleId.isNotBlank() || it.category.equals("PK", true) }
+    }
     val networkState = LocalNetworkAppState.current
     val signalInfo = networkState.signalInfo
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
-    val guardedEnterRoom: (LiveRoom) -> Unit = { room ->
-        if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+    val guardedEnterRoom: (LiveRoom) -> Unit = remember(canExecuteOnline, onEnterRoom, onBlockedOfflineAction) {
+        { room ->
+            if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+        }
     }
-    val guardedOpenLiveSetup: () -> Unit = {
-        if (canExecuteOnline) onOpenLiveSetup() else onBlockedOfflineAction()
+    val guardedOpenLiveSetup: () -> Unit = remember(canExecuteOnline, onOpenLiveSetup, onBlockedOfflineAction) {
+        {
+            if (canExecuteOnline) onOpenLiveSetup() else onBlockedOfflineAction()
+        }
     }
-    val guardedOpenEvents: () -> Unit = {
-        if (canExecuteOnline) onOpenEvents() else onBlockedOfflineAction()
+    val guardedOpenEvents: () -> Unit = remember(canExecuteOnline, onOpenEvents, onBlockedOfflineAction) {
+        {
+            if (canExecuteOnline) onOpenEvents() else onBlockedOfflineAction()
+        }
     }
     val showBlurredLoading = rememberDebouncedBlurredLoading(
         isPendingNetworkWork = isLoadingRooms && !hideOnlineContent && canExecuteOnline,
@@ -352,9 +365,7 @@ fun DiscoveryHomeScreen(
                 Box(modifier = Modifier.fillMaxSize().then(pageTopModifier)) {
                     when (tabForPage) {
                         DiscoveryTab.FOLLOW -> FollowDiscoveryPage(
-                            followingRooms = sortedRooms.filter {
-                                it.hostUid in followAndFriendIds && it.typeEnum in followRoomTypes
-                            },
+                            followingRooms = followingRooms,
                             memberByUid = memberByUid,
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onEnterRoom = guardedEnterRoom,
@@ -370,7 +381,8 @@ fun DiscoveryHomeScreen(
                             onSelectCategory = onSelectCategory,
                             onEnterRoom = guardedEnterRoom,
                             onOpenEvents = guardedOpenEvents,
-                            onOpenLiveSetup = guardedOpenLiveSetup
+                            onOpenLiveSetup = guardedOpenLiveSetup,
+                            listState = popularListState
                         )
 
                         DiscoveryTab.FEATURED -> FeaturedSwipePage(
@@ -384,9 +396,7 @@ fun DiscoveryHomeScreen(
                         )
 
                         DiscoveryTab.PK -> PkDiscoveryPage(
-                            pkRooms = sortedRooms.filter {
-                                it.pkBattleId.isNotBlank() || it.category.equals("PK", true)
-                            },
+                            pkRooms = pkRooms,
                             memberByUid = memberByUid,
                             suppressEmptyState = isLoadingRooms && liveRooms.isEmpty(),
                             onEnterRoom = guardedEnterRoom,
@@ -537,7 +547,8 @@ private fun PopularDiscoveryPage(
     onSelectCategory: (DiscoveryCategory) -> Unit,
     onEnterRoom: (LiveRoom) -> Unit,
     onOpenEvents: () -> Unit,
-    onOpenLiveSetup: () -> Unit
+    onOpenLiveSetup: () -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val gridCols = if (maxWidth >= 840.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
@@ -546,6 +557,7 @@ private fun PopularDiscoveryPage(
         val remainingRows = remember(rows) { if (rows.size > 3) rows.drop(3) else emptyList() }
 
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -983,7 +995,11 @@ private fun FeaturedSwipePage(
                 .padding(top = topOverlayPadding + 8.dp, start = 12.dp, end = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(DiscoveryCategory.entries) { cat ->
+            items(
+                items = DiscoveryCategory.entries,
+                key = { it.name },
+                contentType = { "category_pill" }
+            ) { cat ->
                 val active = cat == activeCategory
                 Surface(
                     modifier = Modifier
@@ -1655,7 +1671,11 @@ private fun NearbyDiscoveryPage(
 
                 if (cityPickerOpen) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(HirayaCatalogs.PH_CITIES) { c ->
+                        items(
+                            items = HirayaCatalogs.PH_CITIES,
+                            key = { it },
+                            contentType = { "city_pill" }
+                        ) { c ->
                             val selected = selectedCity.equals(c, ignoreCase = true)
                             Surface(
                                 modifier = Modifier

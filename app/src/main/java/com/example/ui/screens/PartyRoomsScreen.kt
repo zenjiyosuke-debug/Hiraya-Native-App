@@ -59,6 +59,9 @@ import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVoid
 
+private val PartyFilterTabs = listOf("All", "Multi-Guest", "Voice")
+private val PartyGoldPillBrush = Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
+
 @Composable
 fun PartyRoomsScreen(
     liveRooms: List<LiveRoom>,
@@ -68,7 +71,8 @@ fun PartyRoomsScreen(
     isLoadingRooms: Boolean = false,
     isLocalGuestSession: Boolean = false,
     onRefreshNetwork: () -> Unit = {},
-    onBlockedOfflineAction: () -> Unit = {}
+    onBlockedOfflineAction: () -> Unit = {},
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Multi-Guest, 2=Voice
 
@@ -103,11 +107,15 @@ fun PartyRoomsScreen(
     val signalInfo = networkState.signalInfo
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
     val canExecuteOnline = isLocalGuestSession || networkState.canExecuteOnlineAction
-    val guardedEnterRoom: (LiveRoom) -> Unit = { room ->
-        if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+    val guardedEnterRoom: (LiveRoom) -> Unit = remember(canExecuteOnline, onEnterRoom, onBlockedOfflineAction) {
+        { room ->
+            if (canExecuteOnline) onEnterRoom(room) else onBlockedOfflineAction()
+        }
     }
-    val guardedStartPartyRoom: (LiveRoomType) -> Unit = { type ->
-        if (canExecuteOnline) onStartPartyRoom(type) else onBlockedOfflineAction()
+    val guardedStartPartyRoom: (LiveRoomType) -> Unit = remember(canExecuteOnline, onStartPartyRoom, onBlockedOfflineAction) {
+        { type ->
+            if (canExecuteOnline) onStartPartyRoom(type) else onBlockedOfflineAction()
+        }
     }
     val showBlurredLoading = rememberDebouncedBlurredLoading(
         isPendingNetworkWork = isLoadingRooms && !hideOnlineContent && canExecuteOnline,
@@ -130,6 +138,7 @@ fun PartyRoomsScreen(
         val multiGuestRows = remember(multiGuestRooms, multiGuestCols) { multiGuestRooms.chunked(multiGuestCols) }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .hirayaLoadingBlur(showBlurredLoading),
@@ -165,16 +174,14 @@ fun PartyRoomsScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf("All", "Multi-Guest", "Voice").forEachIndexed { idx, label ->
+                            PartyFilterTabs.forEachIndexed { idx, label ->
                                 val active = filterTab == idx
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
                                         .then(
                                             if (active) {
-                                                Modifier.background(
-                                                    Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
-                                                )
+                                                Modifier.background(PartyGoldPillBrush)
                                             } else {
                                                 Modifier
                                             }
@@ -210,7 +217,11 @@ fun PartyRoomsScreen(
             // Multi-Guest Grid or Empty State
             if (showMultiGuest) {
                 if (multiGuestRooms.isNotEmpty()) {
-                    items(multiGuestRows, key = { row -> row.joinToString("|") { it.id } }) { rowRooms ->
+                    items(
+                        items = multiGuestRows,
+                        key = { row -> row.joinToString("|") { it.id } },
+                        contentType = { "multiguest_row" }
+                    ) { rowRooms ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -258,9 +269,7 @@ fun PartyRoomsScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
-                                        )
+                                        .background(PartyGoldPillBrush)
                                         .clickable { guardedStartPartyRoom(LiveRoomType.MULTI_GUEST) }
                                         .heightIn(min = 40.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -296,7 +305,11 @@ fun PartyRoomsScreen(
             // Voice Rooms Cards or Empty State
             if (showVoice) {
                 if (voiceRooms.isNotEmpty()) {
-                    itemsIndexed(voiceRooms, key = { _, r -> r.id }) { idx, room ->
+                    itemsIndexed(
+                        items = voiceRooms,
+                        key = { _, r -> r.id },
+                        contentType = { _, _ -> "voice_room" }
+                    ) { idx, room ->
                         VoiceRoomCard(
                             room = room,
                             accentIndex = idx,
@@ -328,11 +341,7 @@ fun PartyRoomsScreen(
                                 Box(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))
-                                            )
-                                        )
+                                        .background(PartyGoldPillBrush)
                                         .clickable { guardedStartPartyRoom(LiveRoomType.VOICE) }
                                         .heightIn(min = 40.dp)
                                         .padding(horizontal = 16.dp, vertical = 10.dp)

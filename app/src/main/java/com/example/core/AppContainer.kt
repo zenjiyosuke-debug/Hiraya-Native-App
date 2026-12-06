@@ -6,6 +6,7 @@ import com.example.data.repository.AdminRepository
 import com.example.data.repository.AiModerationRepository
 import com.example.data.repository.AuthRepository
 import com.example.data.repository.BackendBridgeClient
+import com.example.data.repository.BackendFailureCategory
 import com.example.data.repository.CommunityRepository
 import com.example.data.repository.DiscoveryLiveRepository
 import com.example.data.repository.EconomyRepository
@@ -64,6 +65,10 @@ class AppContainer(context: Context) {
         )
     }
 
+    val connectionManager: RealtimeConnectionManager by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        RealtimeConnectionManager()
+    }
+
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
 
     // Always bind to the named Firestore database ID from firebase_applet_config.xml
@@ -88,13 +93,54 @@ class AppContainer(context: Context) {
 
     val backendBridge = BackendBridgeClient(
         auth = auth,
-        httpClient = sharedHttpClient
+        httpClient = sharedHttpClient,
+        onApiTelemetry = { event ->
+            if (event.succeeded) {
+                connectionManager.recordApiSuccess(
+                    latencyMs = event.latencyMs,
+                    httpStatus = event.httpStatus
+                )
+            } else {
+                val cat = event.failureCategory
+                if (cat == BackendFailureCategory.NETWORK) {
+                    networkMonitor.reportObservedNetworkFailure()
+                }
+                connectionManager.recordApiFailure(
+                    latencyMs = event.latencyMs,
+                    httpStatus = event.httpStatus,
+                    isServerError = cat == BackendFailureCategory.SERVER_5XX,
+                    isTimeout = cat == BackendFailureCategory.TIMEOUT,
+                    isTransportError = cat == BackendFailureCategory.NETWORK,
+                    reason = event.reason
+                )
+            }
+        }
     )
     val firestoreRestClient = FirestoreRestClient(
         context = appContext,
         auth = auth,
         firestore = firestore,
-        httpClient = sharedHttpClient
+        httpClient = sharedHttpClient,
+        onTelemetry = { event ->
+            if (event.succeeded) {
+                connectionManager.recordApiSuccess(
+                    latencyMs = event.latencyMs,
+                    httpStatus = event.httpStatus
+                )
+            } else {
+                if (event.isTransportError) {
+                    networkMonitor.reportObservedNetworkFailure()
+                }
+                connectionManager.recordApiFailure(
+                    latencyMs = event.latencyMs,
+                    httpStatus = event.httpStatus,
+                    isServerError = event.isServerError,
+                    isTimeout = event.isTimeout,
+                    isTransportError = event.isTransportError,
+                    reason = event.reason
+                )
+            }
+        }
     )
     val authRepository = AuthRepository(
         context = appContext,
@@ -158,7 +204,9 @@ class AppContainer(context: Context) {
         liveKitInitialized = true
         LiveKitRoomController(
             appContext = appContext,
-            backendBridge = backendBridge
+            backendBridge = backendBridge,
+            connectionManager = connectionManager,
+            networkStateProvider = { networkMonitor.currentState }
         )
     }
 

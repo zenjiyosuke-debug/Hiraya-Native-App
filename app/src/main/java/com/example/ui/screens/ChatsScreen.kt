@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -72,9 +73,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.core.LocalIsGuestPreviewSession
 import com.example.core.LocalNetworkAppState
+import com.example.core.MessageChannelType
+import com.example.core.MessageDeliveryStatus
+import com.example.core.OutgoingMessageRecord
 import com.example.core.TimeUtils
 import com.example.data.model.Conversation
 import com.example.data.model.DirectMessage
@@ -87,6 +93,7 @@ import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RoleBadge
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.immersiveDialogProperties
 import com.example.ui.theme.HirayaAmber
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaEmerald
@@ -124,7 +131,12 @@ fun ChatsScreen(
     onOpenConversationWithMember: (MemberDirectoryProfile) -> Unit,
     onSendDirectMessage: (peer: MemberDirectoryProfile, text: String, imageUri: Uri?, onSent: () -> Unit) -> Unit,
     isLocalGuestSession: Boolean = LocalIsGuestPreviewSession.current,
-    onRefreshNetwork: () -> Unit = {}
+    onRefreshNetwork: () -> Unit = {},
+    outgoingMessages: List<OutgoingMessageRecord> = emptyList(),
+    onRetryGroupMessage: ((OutgoingMessageRecord) -> Unit)? = null,
+    onRetryDirectMessage: ((MemberDirectoryProfile, OutgoingMessageRecord) -> Unit)? = null,
+    onDismissOutgoingMessage: ((String) -> Unit)? = null,
+    hubListState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState()
 ) {
     val networkState = LocalNetworkAppState.current
     val hideOnlineContent = !isLocalGuestSession && networkState.isContentHiddenForOffline
@@ -324,10 +336,14 @@ fun ChatsScreen(
             GroupChatPanel(
                 account = account,
                 messages = groupMessages,
+                outgoingMessages = outgoingMessages,
+                canExecuteOnline = canExecuteOnline,
                 onlineCount = onlineCount,
                 isBusy = isBusy,
                 onBackToHub = { mode = 1 },
                 onSend = onSendGroupMessage,
+                onRetryMessage = onRetryGroupMessage,
+                onDismissOutgoingMessage = onDismissOutgoingMessage,
                 onDelete = onDeleteGroupMessage,
                 modifier = Modifier.weight(1f)
             )
@@ -337,6 +353,8 @@ fun ChatsScreen(
                 conversations = conversations,
                 selectedConversationId = selectedConversationId,
                 directMessages = directMessages,
+                outgoingMessages = outgoingMessages,
+                canExecuteOnline = canExecuteOnline,
                 members = members,
                 onlineCount = onlineCount,
                 isBusy = isBusy,
@@ -344,6 +362,9 @@ fun ChatsScreen(
                 onSelectConversation = onSelectConversation,
                 onOpenConversationWithMember = onOpenConversationWithMember,
                 onSendDirectMessage = onSendDirectMessage,
+                onRetryDirectMessage = onRetryDirectMessage,
+                onDismissOutgoingMessage = onDismissOutgoingMessage,
+                hubListState = hubListState,
                 modifier = Modifier.weight(1f)
             )
         }
@@ -355,25 +376,30 @@ fun ChatsScreen(
 private fun GroupChatPanel(
     account: UserAccount,
     messages: List<GroupMessage>,
+    outgoingMessages: List<OutgoingMessageRecord>,
+    canExecuteOnline: Boolean,
     onlineCount: Int,
     isBusy: Boolean,
     onBackToHub: () -> Unit,
     onSend: (String, Uri?, GroupMessage?, () -> Unit) -> Unit,
+    onRetryMessage: ((OutgoingMessageRecord) -> Unit)?,
+    onDismissOutgoingMessage: ((String) -> Unit)?,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBackToHub)
-    var input by remember { mutableStateOf("") }
-    var imageUri by remember { mutableStateOf<Uri?>(null) }
     var replyTo by remember { mutableStateOf<GroupMessage?>(null) }
     val listState = rememberLazyListState()
+    val pendingGroupRecords = remember(outgoingMessages) {
+        outgoingMessages.filter {
+            it.channelType == MessageChannelType.FAMILY_GROUP &&
+                (it.status == MessageDeliveryStatus.SENDING || it.status == MessageDeliveryStatus.FAILED)
+        }
+    }
 
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri -> if (uri != null) imageUri = uri }
-
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, pendingGroupRecords.size) {
+        val total = messages.size + pendingGroupRecords.size
+        if (total > 0) listState.animateScrollToItem(total - 1)
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -444,7 +470,7 @@ private fun GroupChatPanel(
             contentPadding = PaddingValues(12.dp, 8.dp, 12.dp, 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(messages, key = { it.id }) { msg ->
+            items(messages, key = { it.id }, contentType = { "group_message" }) { msg ->
                 val isMine = msg.senderUid == account.uid
                 val canDelete = !msg.isDeleted && (isMine || account.roleEnum.isAdminRole)
                 Surface(
@@ -518,6 +544,22 @@ private fun GroupChatPanel(
                     }
                 }
             }
+            items(
+                pendingGroupRecords,
+                key = { "out_${it.clientMessageId}" },
+                contentType = { "group_outgoing" }
+            ) { rec ->
+                OptimisticOutgoingMessageBubble(
+                    record = rec,
+                    onRetry = if (onRetryMessage != null) {
+                        { onRetryMessage(rec) }
+                    } else null,
+                    onDismiss = if (onDismissOutgoingMessage != null) {
+                        { onDismissOutgoingMessage(rec.clientMessageId) }
+                    } else null,
+                    tagPrefix = "group"
+                )
+            }
         }
 
         if (replyTo != null) {
@@ -538,100 +580,140 @@ private fun GroupChatPanel(
             }
         }
 
-        if (imageUri != null) {
-            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                AsyncImage(
-                    model = imageUri,
-                    contentDescription = "Attachment",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                )
-                IconButton(
-                    onClick = { imageUri = null },
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(24.dp)
-                        .background(Color.Black.copy(0.7f), CircleShape)
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Remove photo", tint = Color.White, modifier = Modifier.size(14.dp))
-                }
+        GroupChatComposerBar(
+            isMuted = account.isMuted,
+            isBusy = isBusy,
+            canExecuteOnline = canExecuteOnline,
+            hasRetryHandler = onRetryMessage != null,
+            replyTo = replyTo,
+            onClearReply = { replyTo = null },
+            onSend = onSend
+        )
+    }
+}
+
+/**
+ * Isolated composer scope so typing inside the community group chat does not recompose the
+ * message history LazyColumn or member avatars.
+ */
+@Composable
+private fun GroupChatComposerBar(
+    isMuted: Boolean,
+    isBusy: Boolean,
+    canExecuteOnline: Boolean,
+    hasRetryHandler: Boolean,
+    replyTo: GroupMessage?,
+    onClearReply: () -> Unit,
+    onSend: (String, Uri?, GroupMessage?, () -> Unit) -> Unit
+) {
+    var input by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var imageUri by remember { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) imageUri = uri }
+
+    if (imageUri != null) {
+        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+            AsyncImage(
+                model = imageUri,
+                contentDescription = "Attachment",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(72.dp)
+                    .clip(RoundedCornerShape(10.dp))
+            )
+            IconButton(
+                onClick = { imageUri = null },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(24.dp)
+                    .background(Color.Black.copy(0.7f), CircleShape)
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Remove photo", tint = Color.White, modifier = Modifier.size(14.dp))
             }
         }
+    }
 
-        Surface(
-            color = Color(0xFF08080A),
-            border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+    Surface(
+        color = Color(0xFF08080A),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Row(
+            IconButton(
+                onClick = {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF16161B))
             ) {
-                IconButton(
-                    onClick = {
-                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    },
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF16161B))
-                ) {
-                    Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = HirayaGold, modifier = Modifier.size(20.dp))
-                }
-                OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    placeholder = {
-                        Text(
-                            if (account.isMuted) "You are muted" else "Message HIRAYA community...",
-                            color = HirayaTextMuted
-                        )
-                    },
-                    enabled = !account.isMuted,
-                    singleLine = true,
-                    shape = RoundedCornerShape(999.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF16161B),
-                        unfocusedContainerColor = Color(0xFF101014),
-                        focusedBorderColor = HirayaGold,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                        focusedTextColor = HirayaTextPrimary,
-                        unfocusedTextColor = HirayaTextPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("group_chat_input")
-                )
-                IconButton(
-                    onClick = {
-                        onSend(input, imageUri, replyTo) {
+                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach image", tint = HirayaGold, modifier = Modifier.size(20.dp))
+            }
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = {
+                    Text(
+                        if (isMuted) "You are muted" else "Message HIRAYA community...",
+                        color = HirayaTextMuted
+                    )
+                },
+                enabled = !isMuted,
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF16161B),
+                    unfocusedContainerColor = Color(0xFF101014),
+                    focusedBorderColor = HirayaGold,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+                    focusedTextColor = HirayaTextPrimary,
+                    unfocusedTextColor = HirayaTextPrimary
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("group_chat_input")
+            )
+            IconButton(
+                onClick = {
+                    val draft = input
+                    val attached = imageUri
+                    val replyTarget = replyTo
+                    if (attached == null && canExecuteOnline && hasRetryHandler) {
+                        input = ""
+                        onClearReply()
+                        onSend(draft, null, replyTarget) {}
+                    } else {
+                        onSend(draft, attached, replyTarget) {
                             input = ""
                             imageUri = null
-                            replyTo = null
+                            onClearReply()
                         }
-                    },
-                    enabled = !isBusy && !account.isMuted && (input.isNotBlank() || imageUri != null),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
-                        )
-                        .testTag("group_chat_send_button")
-                ) {
-                    if (isBusy) {
-                        CircularProgressIndicator(
-                            color = Color(0xFF14110A),
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color(0xFF14110A))
                     }
+                },
+                enabled = (!isBusy || imageUri == null) && !isMuted && (input.isNotBlank() || imageUri != null),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A)))
+                    )
+                    .testTag("group_chat_send_button")
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF14110A),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", tint = Color(0xFF14110A))
                 }
             }
         }
@@ -644,6 +726,8 @@ private fun DirectMessagesPanel(
     conversations: List<Conversation>,
     selectedConversationId: String?,
     directMessages: List<DirectMessage>,
+    outgoingMessages: List<OutgoingMessageRecord>,
+    canExecuteOnline: Boolean,
     members: List<MemberDirectoryProfile>,
     onlineCount: Int,
     isBusy: Boolean,
@@ -651,12 +735,27 @@ private fun DirectMessagesPanel(
     onSelectConversation: (Conversation?) -> Unit,
     onOpenConversationWithMember: (MemberDirectoryProfile) -> Unit,
     onSendDirectMessage: (MemberDirectoryProfile, String, Uri?, () -> Unit) -> Unit,
+    onRetryDirectMessage: ((MemberDirectoryProfile, OutgoingMessageRecord) -> Unit)?,
+    onDismissOutgoingMessage: ((String) -> Unit)?,
+    hubListState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     var showNewDmDialog by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var debouncedSearchQuery by remember { mutableStateOf(searchQuery.trim()) }
+    LaunchedEffect(searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed.isEmpty()) {
+            debouncedSearchQuery = ""
+        } else {
+            kotlinx.coroutines.delay(100L)
+            debouncedSearchQuery = trimmed
+        }
+    }
 
-    val activeConv = conversations.firstOrNull { it.id == selectedConversationId }
+    val activeConv = remember(conversations, selectedConversationId) {
+        conversations.firstOrNull { it.id == selectedConversationId }
+    }
     val peerProfile = remember(selectedConversationId, activeConv, members) {
         if (selectedConversationId.isNullOrBlank()) null
         else {
@@ -677,15 +776,18 @@ private fun DirectMessagesPanel(
 
     if (selectedConversationId != null && peerProfile != null) {
         BackHandler { onSelectConversation(null) }
-        var dmInput by remember { mutableStateOf("") }
-        var dmImage by remember { mutableStateOf<Uri?>(null) }
-        val picker = rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickVisualMedia()
-        ) { uri -> if (uri != null) dmImage = uri }
         val listState = rememberLazyListState()
+        val pendingDmRecords = remember(outgoingMessages, selectedConversationId) {
+            outgoingMessages.filter {
+                it.channelType == MessageChannelType.DIRECT_MESSAGE &&
+                    it.targetId == selectedConversationId &&
+                    (it.status == MessageDeliveryStatus.SENDING || it.status == MessageDeliveryStatus.FAILED)
+            }
+        }
 
-        LaunchedEffect(directMessages.size) {
-            if (directMessages.isNotEmpty()) listState.animateScrollToItem(directMessages.lastIndex)
+        LaunchedEffect(directMessages.size, pendingDmRecords.size) {
+            val total = directMessages.size + pendingDmRecords.size
+            if (total > 0) listState.animateScrollToItem(total - 1)
         }
 
         Column(modifier = modifier.fillMaxWidth()) {
@@ -719,7 +821,7 @@ private fun DirectMessagesPanel(
                 contentPadding = PaddingValues(14.dp, 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(directMessages, key = { it.id }) { m ->
+                items(directMessages, key = { it.id }, contentType = { "dm_message" }) { m ->
                     val mine = m.senderUid == account.uid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -754,142 +856,55 @@ private fun DirectMessagesPanel(
                         }
                     }
                 }
-            }
-
-            if (dmImage != null) {
-                Surface(
-                    color = HirayaSurfaceElevated,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dm_attachment_preview")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box {
-                            AsyncImage(
-                                model = dmImage,
-                                contentDescription = "DM photo attachment preview",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            IconButton(
-                                onClick = { dmImage = null },
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(22.dp)
-                                    .background(Color.Black.copy(0.75f), CircleShape)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Close,
-                                    contentDescription = "Remove attached photo",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Photo ready — tap Send",
-                            style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
-
-            Surface(
-                color = Color(0xFF08080A),
-                border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        },
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFF16161B))
-                            .testTag("dm_attach_photo_button")
-                    ) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach photo", tint = HirayaGold, modifier = Modifier.size(20.dp))
-                    }
-                    OutlinedTextField(
-                        value = dmInput,
-                        onValueChange = { dmInput = it },
-                        placeholder = { Text("Message ${peerProfile.displayName}...", color = HirayaTextMuted) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(999.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color(0xFF16161B),
-                            unfocusedContainerColor = Color(0xFF101014),
-                            focusedBorderColor = HirayaGold,
-                            unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                            focusedTextColor = HirayaTextPrimary,
-                            unfocusedTextColor = HirayaTextPrimary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dm_input")
+                items(
+                    pendingDmRecords,
+                    key = { "out_${it.clientMessageId}" },
+                    contentType = { "dm_outgoing" }
+                ) { rec ->
+                    OptimisticOutgoingMessageBubble(
+                        record = rec,
+                        onRetry = if (onRetryDirectMessage != null) {
+                            { onRetryDirectMessage(peerProfile, rec) }
+                        } else null,
+                        onDismiss = if (onDismissOutgoingMessage != null) {
+                            { onDismissOutgoingMessage(rec.clientMessageId) }
+                        } else null,
+                        tagPrefix = "dm"
                     )
-                    IconButton(
-                        onClick = {
-                            onSendDirectMessage(peerProfile, dmInput, dmImage) {
-                                dmInput = ""
-                                dmImage = null
-                            }
-                        },
-                        enabled = !isBusy && (dmInput.isNotBlank() || dmImage != null),
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .background(Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))))
-                            .testTag("dm_send_button")
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                color = Color(0xFF14110A),
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send DM", tint = Color(0xFF14110A))
-                        }
-                    }
                 }
             }
+
+            DirectMessageComposerBar(
+                conversationId = selectedConversationId,
+                peerProfile = peerProfile,
+                isBusy = isBusy,
+                canExecuteOnline = canExecuteOnline,
+                hasRetryHandler = onRetryDirectMessage != null,
+                onSendDirectMessage = onSendDirectMessage
+            )
         }
     } else {
         // Unified CHATS Hub matching Web screenshot (`00:32–00:34`)
-        val filteredMembers = remember(members, searchQuery, account.uid) {
+        val filteredMembers = remember(members, debouncedSearchQuery, account.uid) {
             val others = members.filter { it.uid != account.uid }
-            val q = searchQuery.trim()
-            if (q.isBlank()) others
+            if (debouncedSearchQuery.isEmpty()) others
             else others.filter {
-                it.displayName.contains(q, ignoreCase = true) ||
-                    it.username.contains(q, ignoreCase = true) ||
-                    it.familyRole.contains(q, ignoreCase = true)
+                it.displayName.contains(debouncedSearchQuery, ignoreCase = true) ||
+                    it.username.contains(debouncedSearchQuery, ignoreCase = true) ||
+                    it.familyRole.contains(debouncedSearchQuery, ignoreCase = true)
             }
         }
-        val filteredConversations = remember(conversations, searchQuery, account.uid) {
-            val q = searchQuery.trim()
-            if (q.isBlank()) conversations
+        val quickOnlineMembers = remember(filteredMembers) {
+            filteredMembers.sortedByDescending { it.isOnline }.take(15)
+        }
+        val filteredConversations = remember(conversations, debouncedSearchQuery, account.uid) {
+            if (debouncedSearchQuery.isEmpty()) conversations
             else conversations.filter { conv ->
                 val peerUid = conv.participantUids.firstOrNull { it != account.uid }.orEmpty()
                 val profile = conv.participantProfiles[peerUid]
-                (profile?.displayName?.contains(q, ignoreCase = true) == true) ||
-                    (profile?.username?.contains(q, ignoreCase = true) == true) ||
-                    conv.lastMessage.contains(q, ignoreCase = true)
+                (profile?.displayName?.contains(debouncedSearchQuery, ignoreCase = true) == true) ||
+                    (profile?.username?.contains(debouncedSearchQuery, ignoreCase = true) == true) ||
+                    conv.lastMessage.contains(debouncedSearchQuery, ignoreCase = true)
             }
         }
 
@@ -903,6 +918,7 @@ private fun DirectMessagesPanel(
                 .padding(bottom = 84.dp)
         ) {
             LazyColumn(
+                state = hubListState,
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -1044,7 +1060,11 @@ private fun DirectMessagesPanel(
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(filteredMembers.sortedByDescending { it.isOnline }.take(15), key = { "strip_${it.uid}" }) { member ->
+                            items(
+                                items = quickOnlineMembers,
+                                key = { "strip_${it.uid}" },
+                                contentType = { "quick_online_member" }
+                            ) { member ->
                                 Column(
                                     modifier = Modifier
                                         .width(56.dp)
@@ -1157,7 +1177,11 @@ private fun DirectMessagesPanel(
                             )
                         )
                     }
-                    items(filteredConversations, key = { "conv_${it.id}" }) { conv ->
+                    items(
+                        items = filteredConversations,
+                        key = { "conv_${it.id}" },
+                        contentType = { "conversation_row" }
+                    ) { conv ->
                         val peerUid = conv.participantUids.firstOrNull { it != account.uid }.orEmpty()
                         val profile = conv.participantProfiles[peerUid]
                         val unread = conv.unreadCounts[account.uid] ?: 0
@@ -1232,7 +1256,11 @@ private fun DirectMessagesPanel(
                     )
                 }
 
-                items(filteredMembers, key = { "member_${it.uid}" }) { member ->
+                items(
+                    items = filteredMembers,
+                    key = { "member_${it.uid}" },
+                    contentType = { "member_directory_row" }
+                ) { member ->
                     Surface(
                         onClick = { onOpenConversationWithMember(member) },
                         color = Color(0xFF131317),
@@ -1296,6 +1324,7 @@ private fun DirectMessagesPanel(
         val candidates = members.filter { it.uid != account.uid }
         AlertDialog(
             onDismissRequest = { showNewDmDialog = false },
+            properties = immersiveDialogProperties(),
             containerColor = Color(0xFF0E0E12),
             title = {
                 SyncImmersiveDialogWindow()
@@ -1303,7 +1332,11 @@ private fun DirectMessagesPanel(
             },
             text = {
                 LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(candidates, key = { it.uid }) { m ->
+                    items(
+                        items = candidates,
+                        key = { it.uid },
+                        contentType = { "new_dm_candidate" }
+                    ) { m ->
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1331,3 +1364,225 @@ private fun DirectMessagesPanel(
         )
     }
 }
+
+@Composable
+private fun OptimisticOutgoingMessageBubble(
+    record: OutgoingMessageRecord,
+    onRetry: (() -> Unit)?,
+    onDismiss: (() -> Unit)?,
+    tagPrefix: String
+) {
+    val isFailed = record.status == MessageDeliveryStatus.FAILED
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("${tagPrefix}_outgoing_msg_${record.clientMessageId}"),
+        horizontalArrangement = Arrangement.End
+    ) {
+        Surface(
+            color = if (isFailed) Color(0xFF3A121C) else HirayaGold.copy(alpha = 0.14f),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(
+                width = 0.8.dp,
+                color = if (isFailed) HirayaCrimson.copy(alpha = 0.7f) else HirayaGold.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier.widthIn(max = 280.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = record.text,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = if (isFailed) Color.White else HirayaTextPrimary.copy(alpha = 0.85f)
+                    )
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isFailed) {
+                        if (onRetry != null) {
+                            Text(
+                                text = stringResource(R.string.message_failed_retry),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = Color(0xFFFCA5A5),
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onRetry() }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("${tagPrefix}_retry_msg_${record.clientMessageId}")
+                            )
+                        }
+                        if (onDismiss != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.message_dismiss_action),
+                                tint = HirayaTextSecondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { onDismiss() }
+                                    .testTag("${tagPrefix}_dismiss_msg_${record.clientMessageId}")
+                            )
+                        }
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(11.dp),
+                            strokeWidth = 1.6.dp,
+                            color = HirayaGold
+                        )
+                        Text(
+                            text = stringResource(R.string.message_sending_label),
+                            style = MaterialTheme.typography.labelSmall.copy(color = HirayaTextSecondary)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Isolated composer scope so typing inside a direct message thread does not recompose the
+ * message history LazyColumn or peer avatar header.
+ */
+@Composable
+private fun DirectMessageComposerBar(
+    conversationId: String,
+    peerProfile: MemberDirectoryProfile,
+    isBusy: Boolean,
+    canExecuteOnline: Boolean,
+    hasRetryHandler: Boolean,
+    onSendDirectMessage: (MemberDirectoryProfile, String, Uri?, () -> Unit) -> Unit
+) {
+    var dmInput by androidx.compose.runtime.saveable.rememberSaveable(conversationId) { mutableStateOf("") }
+    var dmImage by remember(conversationId) { mutableStateOf<Uri?>(null) }
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) dmImage = uri }
+
+    if (dmImage != null) {
+        Surface(
+            color = HirayaSurfaceElevated,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("dm_attachment_preview")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box {
+                    AsyncImage(
+                        model = dmImage,
+                        contentDescription = "DM photo attachment preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    IconButton(
+                        onClick = { dmImage = null },
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(22.dp)
+                            .background(Color.Black.copy(0.75f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Remove attached photo",
+                            tint = Color.White,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "Photo ready — tap Send",
+                    style = MaterialTheme.typography.labelMedium.copy(color = HirayaGold),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+
+    Surface(
+        color = Color(0xFF08080A),
+        border = BorderStroke(0.5.dp, Color.White.copy(alpha = 0.08f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            IconButton(
+                onClick = {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF16161B))
+                    .testTag("dm_attach_photo_button")
+            ) {
+                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = "Attach photo", tint = HirayaGold, modifier = Modifier.size(20.dp))
+            }
+            OutlinedTextField(
+                value = dmInput,
+                onValueChange = { dmInput = it },
+                placeholder = { Text("Message ${peerProfile.displayName}...", color = HirayaTextMuted) },
+                singleLine = true,
+                shape = RoundedCornerShape(999.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color(0xFF16161B),
+                    unfocusedContainerColor = Color(0xFF101014),
+                    focusedBorderColor = HirayaGold,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+                    focusedTextColor = HirayaTextPrimary,
+                    unfocusedTextColor = HirayaTextPrimary
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("dm_input")
+            )
+            IconButton(
+                onClick = {
+                    val draft = dmInput
+                    val attached = dmImage
+                    if (attached == null && canExecuteOnline && hasRetryHandler) {
+                        dmInput = ""
+                        onSendDirectMessage(peerProfile, draft, null) {}
+                    } else {
+                        onSendDirectMessage(peerProfile, draft, attached) {
+                            dmInput = ""
+                            dmImage = null
+                        }
+                    }
+                },
+                enabled = (!isBusy || dmImage == null) && (dmInput.isNotBlank() || dmImage != null),
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(Brush.horizontalGradient(listOf(Color(0xFFF3C35F), Color(0xFFC58A2A))))
+                    .testTag("dm_send_button")
+            ) {
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF14110A),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send DM", tint = Color(0xFF14110A))
+                }
+            }
+        }
+    }
+}
+
+

@@ -72,6 +72,7 @@ import com.example.ui.components.GlobalRankingRowCard
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.RankingSyncStatusBanner
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.stableModalBottomSheetWindowInsets
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaGold
@@ -266,7 +267,8 @@ fun LiveRankingBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.White,
-        dragHandle = null
+        dragHandle = null,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(

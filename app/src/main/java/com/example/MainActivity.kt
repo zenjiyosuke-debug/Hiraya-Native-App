@@ -34,6 +34,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
+import com.example.ui.components.FullscreenInsetsPolicy
+import com.example.ui.components.applyImmersiveSystemBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -81,33 +83,12 @@ class MainActivity : ComponentActivity() {
     private var preloadClassesRunnable: Runnable? = null
     private var preMountComposeRunnable: Runnable? = null
 
-    fun setImmersiveFullscreenLocked(locked: Boolean) {
-        immersiveFullscreenLocked = locked
-        applySystemBars(window, window.decorView, locked)
-    }
+    fun isImmersiveFullscreenLocked(): Boolean = immersiveFullscreenLocked
 
-    private fun applySystemBars(win: Window, view: View, enabled: Boolean) {
-        val controller = WindowCompat.getInsetsController(win, view)
-        if (enabled) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                win.attributes = win.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                win.attributes = win.attributes.apply {
-                    layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.isAppearanceLightStatusBars = false
-            controller.show(WindowInsetsCompat.Type.statusBars())
-            controller.hide(WindowInsetsCompat.Type.navigationBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
-        }
+    fun setImmersiveFullscreenLocked(locked: Boolean) {
+        if (immersiveFullscreenLocked == locked) return
+        immersiveFullscreenLocked = locked
+        applyImmersiveSystemBars(window, window.decorView, enabled = locked)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -128,6 +109,26 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
+        runCatching {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            }
+            val rates = activeDisplay?.supportedModes?.map { it.refreshRate }.orEmpty()
+            val preferred = com.example.core.DevicePerformance.selectPreferredRefreshRate(
+                tier = com.example.core.DevicePerformance.hardwareTier(this),
+                supportedRefreshRates = rates
+            )
+            if (preferred != null) {
+                val attrs = window.attributes
+                if (attrs.preferredRefreshRate != preferred) {
+                    attrs.preferredRefreshRate = preferred
+                    window.attributes = attrs
+                }
+            }
+        }
 
         // Pure Android framework views only -> zero Compose / Media3 / Firebase classloading before Frame 1
         setContentView(R.layout.activity_main_intro)
@@ -170,14 +171,29 @@ class MainActivity : ComponentActivity() {
 
         val density = resources.displayMetrics.density
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
-            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            (skipButton.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-                lp.topMargin = sysBars.top + (10f * density).toInt()
-                skipButton.layoutParams = lp
+            if (
+                FullscreenInsetsPolicy.shouldSkipIntroInsetsDispatch(
+                    videoExiting = videoExiting,
+                    skipButtonVisible = skipButton.visibility == View.VISIBLE,
+                    progressTrackVisible = progressTrack.visibility == View.VISIBLE
+                )
+            ) {
+                return@setOnApplyWindowInsetsListener insets
             }
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val desiredTopMargin = sysBars.top + (10f * density).toInt()
+            (skipButton.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                if (lp.topMargin != desiredTopMargin) {
+                    lp.topMargin = desiredTopMargin
+                    skipButton.layoutParams = lp
+                }
+            }
+            val desiredBottomMargin = sysBars.bottom + (24f * density).toInt()
             (progressTrack.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
-                lp.bottomMargin = sysBars.bottom + (24f * density).toInt()
-                progressTrack.layoutParams = lp
+                if (lp.bottomMargin != desiredBottomMargin) {
+                    lp.bottomMargin = desiredBottomMargin
+                    progressTrack.layoutParams = lp
+                }
             }
             insets
         }
@@ -692,14 +708,14 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (immersiveFullscreenLocked) {
-            applySystemBars(window, window.decorView, true)
+            applyImmersiveSystemBars(window, window.decorView, enabled = true)
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && immersiveFullscreenLocked) {
-            applySystemBars(window, window.decorView, true)
+            applyImmersiveSystemBars(window, window.decorView, enabled = true)
         }
     }
 

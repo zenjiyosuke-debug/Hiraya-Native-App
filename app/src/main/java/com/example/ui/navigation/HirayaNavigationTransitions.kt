@@ -222,3 +222,35 @@ object HirayaNavigationTransitions {
         }
     }
 }
+
+/**
+ * Zero-delay duplicate-navigation guard: the first tap always executes immediately (0 ms delay),
+ * distinct destination routes always execute immediately, and repeated identical route taps
+ * inside [windowMs] are dropped so rapid double-taps cannot push duplicate backstack entries.
+ */
+class RapidNavigationGuard(
+    private val windowMs: Long = DEFAULT_WINDOW_MS
+) {
+    private var lastRoute: Any? = null
+    private var lastAcceptedAtMs: Long = Long.MIN_VALUE
+
+    fun shouldAllow(route: Any, nowMs: Long): Boolean {
+        val elapsed = if (lastAcceptedAtMs == Long.MIN_VALUE) Long.MAX_VALUE else nowMs - lastAcceptedAtMs
+        if (route == lastRoute && elapsed in 0 until windowMs) {
+            return false
+        }
+        lastRoute = route
+        lastAcceptedAtMs = nowMs
+        return true
+    }
+
+    fun reset() {
+        lastRoute = null
+        lastAcceptedAtMs = Long.MIN_VALUE
+    }
+
+    companion object {
+        const val DEFAULT_WINDOW_MS = 320L
+    }
+}
+

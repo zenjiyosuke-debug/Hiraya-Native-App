@@ -152,6 +152,10 @@ import com.example.ui.components.BeautyFilterControlPanel
 import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.immersiveDialogProperties
+import com.example.ui.components.stableModalBottomSheetWindowInsets
+import com.example.ui.components.stableNavigationBarsPadding
+import com.example.ui.components.stableStatusAndCutoutTopPadding
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaEmerald
@@ -528,12 +532,8 @@ fun LiveSetupStudioScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(
-                    WindowInsets.statusBars.union(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
-                    )
-                )
-                .windowInsetsPadding(WindowInsets.navigationBars)
+                .stableStatusAndCutoutTopPadding()
+                .stableNavigationBarsPadding()
                 .padding(top = 6.dp, bottom = 4.dp)
         ) {
             // Top bar: clean right-aligned X close icon matching reference video
@@ -1358,8 +1358,12 @@ fun LiveSetupStudioScreen(
     if (showMissingMicDialog) {
         AlertDialog(
             onDismissRequest = { showMissingMicDialog = false },
+            properties = immersiveDialogProperties(),
             containerColor = HirayaSurface,
-            title = { Text("Microphone Required", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = {
+                SyncImmersiveDialogWindow()
+                Text("Microphone Required", color = Color.White, fontWeight = FontWeight.Bold)
+            },
             text = {
                 Text(
                     "HIRAYA needs Microphone access so viewers can hear you when you Go LIVE.",
@@ -1399,8 +1403,12 @@ fun LiveSetupStudioScreen(
     if (showMissingCamDialog) {
         AlertDialog(
             onDismissRequest = { showMissingCamDialog = false },
+            properties = immersiveDialogProperties(),
             containerColor = HirayaSurface,
-            title = { Text("Camera Permission Off", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = {
+                SyncImmersiveDialogWindow()
+                Text("Camera Permission Off", color = Color.White, fontWeight = FontWeight.Bold)
+            },
             text = {
                 Text(
                     "Camera access is turned off. Enable Camera in Settings to stream video, or switch to Audio LIVE.",
@@ -1450,6 +1458,7 @@ fun LiveSetupStudioScreen(
             containerColor = if (isWhiteSheet) Color.White else HirayaSurface,
             scrimColor = if (sheet == StudioToolSheet.BEAUTY) Color.Black.copy(alpha = 0.14f) else BottomSheetDefaults.ScrimColor,
             shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            contentWindowInsets = { stableModalBottomSheetWindowInsets() },
             dragHandle = if (sheet == StudioToolSheet.SEATS) null else {
                 {
                     Box(

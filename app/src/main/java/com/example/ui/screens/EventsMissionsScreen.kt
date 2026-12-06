@@ -83,6 +83,7 @@ import com.example.ui.components.GlobalRankingPodium
 import com.example.ui.components.GlobalRankingRowCard
 import com.example.ui.components.HirayaAppBackdrop
 import com.example.ui.components.HirayaAvatar
+import com.example.ui.components.stableNavigationBarsPadding
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.RankingSyncStatusBanner
 import com.example.ui.components.formatCompactCount
@@ -106,6 +107,8 @@ import com.example.ui.theme.HirayaVioletSoft
 import com.example.ui.theme.HirayaVoid
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.delay
+
+private val VIP_TIERS: List<Int> = (1..10).toList()
 
 @Composable
 fun EventsMissionsScreen(
@@ -213,6 +216,8 @@ fun EventsMissionsScreen(
             GlobalRankCategory.ROOM -> entries.firstOrNull { it.hostUid == account.uid }
         }
     }
+    val topThreeEntries = remember(entries) { entries.take(3) }
+    val restEntries = remember(entries) { if (entries.size > 3) entries.drop(3).take(25) else emptyList() }
 
     val historySnapshots = remember(rankingSnapshots, rankCategory, rankPeriod) {
         rankingSnapshots.filter {
@@ -263,7 +268,7 @@ fun EventsMissionsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
         ) {
         Row(
             modifier = Modifier
@@ -647,7 +652,11 @@ fun EventsMissionsScreen(
                         }
                     }
 
-                    items((1..10).toList()) { tier ->
+                    items(
+                        items = VIP_TIERS,
+                        key = { "vip_tier_$it" },
+                        contentType = { "vip_tier" }
+                    ) { tier ->
                         val unlocked = account.vipLevel >= tier
                         Surface(
                             color = if (unlocked) HirayaSurfaceElevated else HirayaSurface,
@@ -997,16 +1006,23 @@ fun EventsMissionsScreen(
                                 }
                             }
                         } else if (entries.isNotEmpty()) {
-                            item(key = "events_podium_${rankCategory.id}_${rankPeriod.value}") {
+                            item(
+                                key = "events_podium_${rankCategory.id}_${rankPeriod.value}",
+                                contentType = "rank_podium"
+                            ) {
                                 GlobalRankingPodium(
-                                    topThree = entries.take(3),
+                                    topThree = topThreeEntries,
                                     category = rankCategory,
                                     scoreUnit = scoreUnit,
                                     onEntryClick = onEntryClick
                                 )
                             }
 
-                            items(entries.drop(3).take(25), key = { "${rankCategory.id}_${rankPeriod.value}_${it.id}" }) { row ->
+                            items(
+                                items = restEntries,
+                                key = { "${rankCategory.id}_${rankPeriod.value}_${it.id}" },
+                                contentType = { "rank_row" }
+                            ) { row ->
                                 val isMine = when (rankCategory) {
                                     GlobalRankCategory.RICH -> row.uid == account.uid
                                     GlobalRankCategory.POPULARITY -> row.uid == account.uid || row.hostUid == account.uid

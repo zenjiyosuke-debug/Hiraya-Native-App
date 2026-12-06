@@ -263,14 +263,28 @@ fun HirayaImage(
             val effectiveDecodePx = remember(maxDecodePx, netState.isWeakOrSlow) {
                 AdaptiveImageLoadingPolicy.effectiveDecodePx(maxDecodePx, netState)
             }
-            val memoryKeyString = "url_${urlOrKey}_$effectiveDecodePx"
-            val inMemoryCache = remember(context, urlOrKey, memoryKeyString, netState.phase) {
+            val fullResKeyString = "url_${urlOrKey}_$maxDecodePx"
+            val memoryKeyString = if (effectiveDecodePx == maxDecodePx) fullResKeyString else "url_${urlOrKey}_$effectiveDecodePx"
+            // Single memory-cache lookup pass: avoids double-hashing/locking on full-res hits.
+            val cacheStatus = remember(context, urlOrKey, fullResKeyString, memoryKeyString, netState.phase) {
                 runCatching {
-                    val cache = context.imageLoader.memoryCache
-                    cache?.get(MemoryCache.Key(memoryKeyString)) != null ||
-                        cache?.get(MemoryCache.Key(urlOrKey)) != null
-                }.getOrDefault(false)
+                    val cache = context.imageLoader.memoryCache ?: return@runCatching 0
+                    if (cache[MemoryCache.Key(fullResKeyString)] != null) {
+                        2 // full-res hit
+                    } else if (
+                        (memoryKeyString != fullResKeyString && cache[MemoryCache.Key(memoryKeyString)] != null) ||
+                        cache[MemoryCache.Key(urlOrKey)] != null
+                    ) {
+                        1 // scaled or raw-url hit
+                    } else {
+                        0 // miss
+                    }
+                }.getOrDefault(0)
             }
+            val cachedFullRes = cacheStatus == 2
+            val resolvedDecodePx = if (cachedFullRes) maxDecodePx else effectiveDecodePx
+            val resolvedMemoryKey = if (cachedFullRes) fullResKeyString else memoryKeyString
+            val inMemoryCache = cacheStatus != 0
             var hasRenderedOnce by remember(urlOrKey) { mutableStateOf(inMemoryCache) }
             if (inMemoryCache && !hasRenderedOnce) {
                 hasRenderedOnce = true
@@ -312,14 +326,14 @@ fun HirayaImage(
                 )
             } else {
                 val networkPolicy = if (allowNewRemoteFetch) CachePolicy.ENABLED else CachePolicy.DISABLED
-                val request = remember(context, urlOrKey, effectiveDecodePx, effectiveCrossfade, retryGen, networkPolicy) {
+                val request = remember(context, urlOrKey, resolvedDecodePx, resolvedMemoryKey, effectiveCrossfade, retryGen, networkPolicy) {
                     ImageRequest.Builder(context)
                         .data(urlOrKey)
-                        .memoryCacheKey(memoryKeyString)
+                        .memoryCacheKey(resolvedMemoryKey)
                         .diskCachePolicy(CachePolicy.ENABLED)
                         .memoryCachePolicy(CachePolicy.ENABLED)
                         .networkCachePolicy(networkPolicy)
-                        .size(effectiveDecodePx)
+                        .size(resolvedDecodePx)
                         .allowHardware(true)
                         .crossfade(effectiveCrossfade)
                         .build()
@@ -1030,7 +1044,8 @@ fun GiftPickerSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Color.White
+        containerColor = Color.White,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -1077,7 +1092,11 @@ fun GiftPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(recipients.size) { idx ->
+                    items(
+                        count = recipients.size,
+                        key = { idx -> "${recipients[idx].first}_$idx" },
+                        contentType = { "gift_recipient_pill" }
+                    ) { idx ->
                         val (uid, name) = recipients[idx]
                         val selected = uid == selectedRecipientUid
                         Surface(
@@ -1119,7 +1138,11 @@ fun GiftPickerSheet(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(usableFreeGifts.size) { idx ->
+                        items(
+                            count = usableFreeGifts.size,
+                            key = { idx -> usableFreeGifts[idx].id },
+                            contentType = { "free_heat_gift_pill" }
+                        ) { idx ->
                             val item = usableFreeGifts[idx]
                             Surface(
                                 onClick = {
@@ -1172,7 +1195,11 @@ fun GiftPickerSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(HirayaCatalogs.DEFAULT_VIRTUAL_GIFTS, key = { it.id }) { gift ->
+                items(
+                    items = HirayaCatalogs.DEFAULT_VIRTUAL_GIFTS,
+                    key = { it.id },
+                    contentType = { "virtual_gift_tile" }
+                ) { gift ->
                     val isSelected = selectedGift.id == gift.id
                     Surface(
                         modifier = Modifier
@@ -1314,7 +1341,8 @@ fun MemberProfileBottomSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = HirayaObsidian
+        containerColor = HirayaObsidian,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -1513,6 +1541,7 @@ fun ReportDialog(
     var reason by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = immersiveDialogProperties(),
         containerColor = HirayaObsidian,
         title = {
             SyncImmersiveDialogWindow()

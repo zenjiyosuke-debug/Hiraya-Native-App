@@ -7,7 +7,6 @@ import com.example.data.model.LiveRoomSeat
 import com.example.data.model.LiveRoomYouTubeState
 import com.example.data.model.LiveSeatReaction
 import com.example.data.repository.BackendBridgeClient
-import com.example.ui.screens.resolveOptimalCameraMaxFps
 import com.google.firebase.Timestamp
 import io.livekit.android.AudioOptions
 import io.livekit.android.AudioType
@@ -40,10 +39,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import livekit.org.webrtc.EglBase
+import livekit.org.webrtc.RTCStatsReport
 import livekit.org.webrtc.RendererCommon
+import kotlin.coroutines.resume
 
 enum class LiveKitStatus {
     IDLE,
@@ -55,7 +58,9 @@ enum class LiveKitStatus {
 
 class LiveKitRoomController(
     private val appContext: Context,
-    private val backendBridge: BackendBridgeClient
+    private val backendBridge: BackendBridgeClient,
+    private val connectionManager: RealtimeConnectionManager? = null,
+    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() }
 ) {
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.Main.immediate +
@@ -68,7 +73,10 @@ class LiveKitRoomController(
     private var swapCleanupJob: Job? = null
     private var eventJob: Job? = null
     private var speakerMonitorJob: Job? = null
+    private var rtcStatsMonitorJob: Job? = null
     private var mediaEnsureJob: Job? = null
+    private var lastOutboundVideoStatsSample: OutboundVideoStatsSample? = null
+    private var lowEncodedFpsStreak: Int = 0
     private var currentRoomId: String? = null
     private var currentHostUid: String? = null
     private var currentLocalUid: String? = null
@@ -133,7 +141,64 @@ class LiveKitRoomController(
     private var localPublishedMediaState: LiveParticipantMediaState? = null
     private val mediaStateNonceGen = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis() * 10L)
 
+    private var autoReconnectJob: Job? = null
+    private var reconnectAttemptCount: Int = 0
+    private var activeVideoProfile: CameraVideoProfile = CameraPipelineConfig.DEFAULT_PROFILE_720P30
+    private var lastQualityAdaptAtMs: Long = 0L
+
+    private val _joinProgress = MutableStateFlow(LiveRoomJoinProgress())
+    val joinProgress: StateFlow<LiveRoomJoinProgress> = _joinProgress.asStateFlow()
+
+    private val _voiceState = MutableStateFlow(VoiceConnectionState.IDLE)
+    val voiceState: StateFlow<VoiceConnectionState> = _voiceState.asStateFlow()
+
+    val videoTelemetry: StateFlow<VideoPerformanceTelemetry> = CameraPipelineConfig.telemetry
+
     private val connectionGuard = LiveKitConnectionGuard()
+
+    private fun updateJoinStage(
+        roomId: String?,
+        stage: LiveRoomJoinStage,
+        detail: String = "",
+        attempt: Int = reconnectAttemptCount
+    ) {
+        val now = System.currentTimeMillis()
+        val prev = _joinProgress.value
+        val started = if (stage == LiveRoomJoinStage.PREPARING_ROOM || prev.roomId != roomId || prev.startedAtMs == 0L) {
+            if (stage == LiveRoomJoinStage.IDLE) 0L else now
+        } else {
+            prev.startedAtMs
+        }
+        _joinProgress.value = LiveRoomJoinProgress(
+            roomId = if (stage == LiveRoomJoinStage.IDLE) null else roomId,
+            stage = stage,
+            detail = detail,
+            startedAtMs = started,
+            updatedAtMs = now,
+            attempt = attempt.coerceAtLeast(0)
+        )
+    }
+
+    private fun updateVoiceState(next: VoiceConnectionState) {
+        if (_voiceState.value != next) {
+            _voiceState.value = next
+        }
+        syncConnectionManager()
+    }
+
+    private fun setStatusAndNotify(next: LiveKitStatus, message: String? = null) {
+        _status.value = next
+        _statusMessage.value = message
+        syncConnectionManager()
+    }
+
+    private fun syncConnectionManager() {
+        connectionManager?.updateLiveKitState(
+            status = _status.value,
+            voiceState = _voiceState.value,
+            reconnectAttempt = reconnectAttemptCount
+        )
+    }
 
     fun isConnectingToRoom(roomId: String): Boolean =
         connectionGuard.isConnectingTo(roomId) ||
@@ -141,11 +206,14 @@ class LiveKitRoomController(
 
     fun disconnectForOffline() {
         val prevRoom = currentRoomId
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
         connectionGuard.release()
         disconnect()
         if (!prevRoom.isNullOrBlank()) {
-            _status.value = LiveKitStatus.ERROR
-            _statusMessage.value = "No internet connection. Tap Refresh after reconnecting."
+            _voiceState.value = VoiceConnectionState.ERROR
+            updateJoinStage(prevRoom, LiveRoomJoinStage.FAILED, detail = "No internet connection")
+            setStatusAndNotify(LiveKitStatus.ERROR, "No internet connection. Tap Refresh after reconnecting.")
         }
     }
 
@@ -208,6 +276,9 @@ class LiveKitRoomController(
             return
         }
 
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+
         val attemptId = attemptTracker.beginAttempt()
         val isSameRoomRoleSwitch = currentRoomId == roomId &&
             room != null &&
@@ -220,7 +291,9 @@ class LiveKitRoomController(
             } else {
                 emptyList()
             }
+            val retainedAttempt = if (currentRoomId == roomId && forceRetry) reconnectAttemptCount else 0
             disconnectInternal(cancelInFlight = false)
+            reconnectAttemptCount = retainedAttempt
             currentRoomId = roomId
             _activeRoomId.value = roomId
             currentHostUid = hostUid
@@ -237,17 +310,24 @@ class LiveKitRoomController(
         if (!backendBridge.isConfigured) {
             if (isSameRoomRoleSwitch) disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
-                _status.value = LiveKitStatus.FALLBACK_LOCAL
-                _statusMessage.value = "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
+                updateJoinStage(roomId, LiveRoomJoinStage.IDLE)
+                _voiceState.value = VoiceConnectionState.IDLE
+                setStatusAndNotify(
+                    LiveKitStatus.FALLBACK_LOCAL,
+                    "Local preview mode (configure HIRAYA_API_BASE_URL for LiveKit streaming)"
+                )
             }
             connectionGuard.release(roomId)
             return
         }
 
+        updateJoinStage(roomId, LiveRoomJoinStage.PREPARING_ROOM)
         if (!isSameRoomRoleSwitch) {
-            _status.value = LiveKitStatus.CONNECTING
+            _voiceState.value = VoiceConnectionState.INITIALIZING
+            setStatusAndNotify(LiveKitStatus.CONNECTING, null)
+        } else {
+            _statusMessage.value = null
         }
-        _statusMessage.value = null
 
         val payload = JSONObject().apply {
             put("roomId", roomId)
@@ -282,8 +362,9 @@ class LiveKitRoomController(
             if (isSameRoomRoleSwitch) disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
                 val err = tokenRes.exceptionOrNull()?.localizedMessage ?: "Failed to obtain LiveKit token."
-                _status.value = LiveKitStatus.ERROR
-                _statusMessage.value = err
+                _voiceState.value = VoiceConnectionState.ERROR
+                updateJoinStage(roomId, LiveRoomJoinStage.FAILED, detail = err)
+                setStatusAndNotify(LiveKitStatus.ERROR, err)
             }
             connectionGuard.release(roomId)
             return
@@ -303,8 +384,12 @@ class LiveKitRoomController(
         if (token.isBlank() || wsUrl.isBlank()) {
             if (isSameRoomRoleSwitch) disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
-                _status.value = LiveKitStatus.FALLBACK_LOCAL
-                _statusMessage.value = "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
+                updateJoinStage(roomId, LiveRoomJoinStage.IDLE)
+                _voiceState.value = VoiceConnectionState.IDLE
+                setStatusAndNotify(
+                    LiveKitStatus.FALLBACK_LOCAL,
+                    "LiveKit URL or token missing (check HIRAYA backend & LIVEKIT_URL)."
+                )
             }
             connectionGuard.release(roomId)
             return
@@ -331,38 +416,45 @@ class LiveKitRoomController(
             }
 
             val deviceTier = DevicePerformance.tier(appContext)
-            val tierMaxFps = 30
-            val targetFps = if (canPublish && cameraEnabled) {
-                resolveOptimalCameraMaxFps(appContext, useFrontCamera, targetMaxFps = tierMaxFps)
+            val supportedRanges = if (canPublish) {
+                CameraPipelineConfig.querySupportedFpsRanges(appContext, useFrontCamera)
             } else {
-                tierMaxFps
+                emptyList()
             }
-            val captureWidth = if (deviceTier == DeviceTier.HIGH) 720 else 540
-            val captureHeight = if (deviceTier == DeviceTier.HIGH) 1280 else 960
-            val targetBitrate = when (deviceTier) {
-                DeviceTier.LOW -> 850_000
-                DeviceTier.MID -> 1_100_000
-                DeviceTier.HIGH -> 1_450_000
-            }
+            val hardware60Supported = CameraPipelineConfig.supportsHardware60Fps(supportedRanges)
+            val profile = CameraPipelineConfig.resolveVideoProfile(
+                deviceTier = deviceTier,
+                networkState = networkStateProvider(),
+                supportedFpsRanges = supportedRanges,
+                allow60Fps = true
+            )
+            activeVideoProfile = profile
+            lastQualityAdaptAtMs = System.currentTimeMillis()
+            CameraPipelineConfig.recordActiveProfile(
+                profile = profile,
+                hardware60FpsSupported = hardware60Supported,
+                nowMs = lastQualityAdaptAtMs
+            )
 
-            // Disable adaptiveStream & dynacast so joining viewers immediately receive every active camera track
-            // without layout-size negotiation pauses or simulcast layer wake-up delays, and disable simulcast
-            // so the mobile hardware encoder runs one crisp 30fps stream cleanly without lag.
+            // Native landscape Camera2 sensor dimensions + adaptOutputToDimensions = false preserve
+            // the host's exact uncropped 16:9 field of view via rotation metadata instead of
+            // center-cropping into a zoomed-in portrait slice on viewer screens.
             val roomOptions = RoomOptions(
                 adaptiveStream = false,
                 dynacast = false,
                 videoTrackCaptureDefaults = LocalVideoTrackOptions(
                     position = if (useFrontCamera) CameraPosition.FRONT else CameraPosition.BACK,
                     captureParams = VideoCaptureParameter(
-                        width = captureWidth,
-                        height = captureHeight,
-                        maxFps = targetFps
+                        width = profile.captureWidth,
+                        height = profile.captureHeight,
+                        maxFps = profile.targetFps,
+                        adaptOutputToDimensions = profile.adaptOutputToDimensions
                     )
                 ),
                 videoTrackPublishDefaults = VideoTrackPublishDefaults(
                     videoEncoding = VideoEncoding(
-                        maxBitrate = targetBitrate,
-                        maxFps = targetFps
+                        maxBitrate = profile.maxBitrateBps,
+                        maxFps = profile.targetFps
                     ),
                     simulcast = false
                 )
@@ -496,26 +588,40 @@ class LiveKitRoomController(
 
                         is RoomEvent.Disconnected -> {
                             if (currentRoomId == roomId && room === lkRoom) {
-                                _status.value = LiveKitStatus.ERROR
-                                _statusMessage.value = "Disconnected from LiveKit room."
+                                stopRtcStatsMonitor()
+                                _voiceState.value = VoiceConnectionState.RECOVERING
+                                updateJoinStage(roomId, LiveRoomJoinStage.FAILED, detail = "Disconnected from Live server")
+                                setStatusAndNotify(LiveKitStatus.ERROR, "Disconnected from LiveKit room.")
+                                scheduleAutoReconnect(
+                                    roomId = roomId,
+                                    hostUid = currentHostUid.orEmpty(),
+                                    localUid = currentLocalUid.orEmpty()
+                                )
                             }
                         }
 
                         is RoomEvent.Reconnecting -> {
                             if (room === lkRoom) {
-                                _status.value = LiveKitStatus.CONNECTING
-                                _statusMessage.value = "Reconnecting LiveKit stream..."
+                                stopRtcStatsMonitor()
+                                _voiceState.value = VoiceConnectionState.RECOVERING
+                                updateJoinStage(roomId, LiveRoomJoinStage.CONNECTING_SERVER, detail = "Reconnecting stream...")
+                                setStatusAndNotify(LiveKitStatus.CONNECTING, "Reconnecting LiveKit stream...")
                             }
                         }
 
                         is RoomEvent.Reconnected -> {
                             if (room === lkRoom) {
-                                _status.value = LiveKitStatus.CONNECTED
-                                _statusMessage.value = null
+                                reconnectAttemptCount = 0
+                                autoReconnectJob?.cancel()
+                                autoReconnectJob = null
+                                updateJoinStage(roomId, LiveRoomJoinStage.CONNECTED)
+                                _voiceState.value = resolveLocalVoiceState(lkRoom)
+                                setStatusAndNotify(LiveKitStatus.CONNECTED, null)
                                 subscriptionDeduplicator.markRoomReconnected(roomId)
                                 _reconnectionGeneration.value = _reconnectionGeneration.value + 1L
                                 prioritizeRemoteSubscriptions(lkRoom)
                                 refreshVideoTracks()
+                                syncRtcStatsMonitor(lkRoom)
                             }
                         }
 
@@ -569,6 +675,7 @@ class LiveKitRoomController(
                 }
             }
 
+            updateJoinStage(roomId, LiveRoomJoinStage.CONNECTING_SERVER)
             withTimeout(LIVEKIT_CONNECT_TIMEOUT_MS) {
                 lkRoom.connect(url = wsUrl, token = token)
             }
@@ -581,13 +688,19 @@ class LiveKitRoomController(
                 connectionGuard.release(roomId)
                 return
             }
-            _status.value = LiveKitStatus.CONNECTED
-            _statusMessage.value = null
+            reconnectAttemptCount = 0
+            updateJoinStage(roomId, LiveRoomJoinStage.JOINING_ROOM)
+            setStatusAndNotify(LiveKitStatus.CONNECTED, null)
             connectionGuard.release(roomId)
-            // Priority 1 & 2: prioritize active speaker audio and already-active cameras concurrently
+            // Stage 4: Voice first — subscribe active speaker audio and enable local mic immediately
+            updateJoinStage(roomId, LiveRoomJoinStage.INITIALIZING_VOICE)
+            updateVoiceState(VoiceConnectionState.INITIALIZING)
             prioritizeRemoteSubscriptions(lkRoom)
-            refreshVideoTracks()
             syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
+            updateVoiceState(resolveLocalVoiceState(lkRoom))
+            // Stage 5: Synchronize active camera tracks & participant media state snapshot
+            updateJoinStage(roomId, LiveRoomJoinStage.SYNCHRONIZING_PARTICIPANTS)
+            refreshVideoTracks()
             if (desiredCanPublish) {
                 buildCurrentLocalMediaState(roomId)?.let { initialState ->
                     localPublishedMediaState = initialState
@@ -601,7 +714,10 @@ class LiveKitRoomController(
                     }
                 }
             }
+            // Stage 6: Essential connection requirements satisfied
+            updateJoinStage(roomId, LiveRoomJoinStage.CONNECTED)
             startSpeakerMonitor(lkRoom)
+            syncRtcStatsMonitor(lkRoom)
             if (hasExplicitHostedYouTubeUpdate && !currentLocalUid.isNullOrBlank() && currentLocalUid == currentHostUid) {
                 val activeYt = hostedYouTubeState
                 scope.launch {
@@ -652,8 +768,9 @@ class LiveKitRoomController(
             retiringRoom = null
             disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
-                _status.value = LiveKitStatus.ERROR
-                _statusMessage.value = "Live connection timed out. Check your connection and tap Retry."
+                _voiceState.value = VoiceConnectionState.ERROR
+                updateJoinStage(roomId, LiveRoomJoinStage.FAILED, detail = "Connection timed out")
+                setStatusAndNotify(LiveKitStatus.ERROR, "Live connection timed out. Check your connection and tap Retry.")
             }
             connectionGuard.release(roomId)
         } catch (e: CancellationException) {
@@ -669,8 +786,10 @@ class LiveKitRoomController(
             retiringRoom = null
             disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
-                _status.value = LiveKitStatus.ERROR
-                _statusMessage.value = e.localizedMessage ?: "Live stream connection failed. Tap Retry to reconnect."
+                val err = e.localizedMessage ?: "Live stream connection failed. Tap Retry to reconnect."
+                _voiceState.value = VoiceConnectionState.ERROR
+                updateJoinStage(roomId, LiveRoomJoinStage.FAILED, detail = err)
+                setStatusAndNotify(LiveKitStatus.ERROR, err)
             }
             connectionGuard.release(roomId)
         }
@@ -779,6 +898,7 @@ class LiveKitRoomController(
 
     companion object {
         const val LIVEKIT_CONNECT_TIMEOUT_MS = 15_000L
+        const val MAX_AUTO_RECONNECT_ATTEMPTS = 4
         const val SEAT_REACTION_TOPIC = "hiraya.seat_reaction.v1"
         const val MEDIA_STATE_TOPIC = "hiraya.media_state.v1"
         const val YOUTUBE_SYNC_TOPIC = "hiraya.youtube_sync.v1"
@@ -1073,6 +1193,146 @@ class LiveKitRoomController(
         }
     }
 
+    private fun stopRtcStatsMonitor() {
+        rtcStatsMonitorJob?.cancel()
+        rtcStatsMonitorJob = null
+        lastOutboundVideoStatsSample = null
+        lowEncodedFpsStreak = 0
+        CameraPipelineConfig.clearEncodedVideoStats()
+    }
+
+    /**
+     * Polls WebRTC `PeerConnection.getStats()` via LiveKit `LocalVideoTrack.getRTCStats(...)`
+     * every 1.5s while actively publishing camera video to record real outbound encoded FPS,
+     * resolution, bitrate, and encoder quality-limitation reason. Automatically cancels and clears
+     * telemetry whenever camera stops, role drops to viewer, or room disconnects.
+     */
+    private fun syncRtcStatsMonitor(lkRoom: Room?) {
+        if (lkRoom == null ||
+            room !== lkRoom ||
+            _status.value != LiveKitStatus.CONNECTED ||
+            !desiredCanPublish ||
+            !desiredCameraEnabled
+        ) {
+            stopRtcStatsMonitor()
+            return
+        }
+        if (rtcStatsMonitorJob?.isActive == true) return
+
+        lastOutboundVideoStatsSample = null
+        lowEncodedFpsStreak = 0
+        rtcStatsMonitorJob = scope.launch {
+            while (isActive &&
+                room === lkRoom &&
+                _status.value == LiveKitStatus.CONNECTED &&
+                desiredCanPublish &&
+                desiredCameraEnabled
+            ) {
+                val localTrack = lkRoom.localParticipant
+                    .getTrackPublication(Track.Source.CAMERA)
+                    ?.takeIf { !it.muted }
+                    ?.track as? LocalVideoTrack
+                if (localTrack != null) {
+                    val report = runCatching { queryLocalVideoRtcStats(localTrack) }.getOrNull()
+                    if (report != null) {
+                        val parsed = CameraPipelineConfig.extractOutboundVideoStats(
+                            report = report,
+                            previousSample = lastOutboundVideoStatsSample
+                        )
+                        if (parsed != null) {
+                            lastOutboundVideoStatsSample = parsed.nextSample
+                            CameraPipelineConfig.recordEncodedVideoStats(
+                                encodedFps = parsed.encodedFps,
+                                frameWidth = parsed.frameWidth,
+                                frameHeight = parsed.frameHeight,
+                                bitrateKbps = parsed.bitrateKbps,
+                                qualityLimitationReason = parsed.qualityLimitationReason
+                            )
+                            maybeStepDownUnstable60Fps(lkRoom, localTrack, parsed)
+                        }
+                    }
+                } else {
+                    lastOutboundVideoStatsSample = null
+                    lowEncodedFpsStreak = 0
+                    CameraPipelineConfig.clearEncodedVideoStats()
+                }
+                delay(1_500L)
+            }
+            lastOutboundVideoStatsSample = null
+            lowEncodedFpsStreak = 0
+            CameraPipelineConfig.clearEncodedVideoStats()
+        }
+    }
+
+    private suspend fun queryLocalVideoRtcStats(localTrack: LocalVideoTrack): RTCStatsReport? =
+        withTimeoutOrNull(1_200L) {
+            suspendCancellableCoroutine { cont ->
+                try {
+                    localTrack.getRTCStats { report ->
+                        if (cont.isActive) {
+                            cont.resume(report)
+                        }
+                    }
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(null)
+                }
+            }
+        }
+
+    private fun maybeStepDownUnstable60Fps(
+        lkRoom: Room,
+        localTrack: LocalVideoTrack,
+        parsed: ParsedOutboundVideoStats
+    ) {
+        if (!activeVideoProfile.isHighFps60 || parsed.encodedFps <= 0) {
+            lowEncodedFpsStreak = 0
+            return
+        }
+        val limited = parsed.qualityLimitationReason.equals("cpu", ignoreCase = true) ||
+            parsed.qualityLimitationReason.equals("bandwidth", ignoreCase = true)
+        if (parsed.encodedFps < 42 && limited) {
+            lowEncodedFpsStreak++
+        } else {
+            lowEncodedFpsStreak = 0
+        }
+        if (lowEncodedFpsStreak < 3) return
+        val now = System.currentTimeMillis()
+        if (now - lastQualityAdaptAtMs < CameraPipelineConfig.QUALITY_ADAPTATION_COOLDOWN_MS) return
+        if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) return
+
+        val supportedRanges = CameraPipelineConfig.querySupportedFpsRanges(appContext, currentUseFrontCamera)
+        val hw60 = CameraPipelineConfig.supportsHardware60Fps(supportedRanges)
+        val fallbackProfile = CameraPipelineConfig.resolveVideoProfile(
+            deviceTier = DevicePerformance.tier(appContext),
+            networkState = networkStateProvider(),
+            supportedFpsRanges = supportedRanges,
+            allow60Fps = false
+        )
+        lowEncodedFpsStreak = 0
+        lastQualityAdaptAtMs = now
+        activeVideoProfile = fallbackProfile
+        CameraPipelineConfig.recordActiveProfile(
+            profile = fallbackProfile,
+            hardware60FpsSupported = hw60,
+            nowMs = now
+        )
+        runCatching {
+            localTrack.restartTrack(
+                options = LocalVideoTrackOptions(
+                    position = if (currentUseFrontCamera) CameraPosition.FRONT else CameraPosition.BACK,
+                    captureParams = VideoCaptureParameter(
+                        width = fallbackProfile.captureWidth,
+                        height = fallbackProfile.captureHeight,
+                        maxFps = fallbackProfile.targetFps,
+                        adaptOutputToDimensions = fallbackProfile.adaptOutputToDimensions
+                    )
+                )
+            )
+        }.onFailure { err ->
+            Log.w("HirayaLiveKit", "60fps->30fps RTCStats step-down skipped: ${err.localizedMessage}")
+        }
+    }
+
     private fun updateActiveSpeakersSnapshot(lkRoom: Room) {
         val now = System.currentTimeMillis()
         val muted = _remoteMutedAudioUids.value
@@ -1159,6 +1419,7 @@ class LiveKitRoomController(
                     _activeSpeakerUids.value = _activeSpeakerUids.value - localId
                 }
             }
+            updateVoiceState(resolveLocalVoiceState(lkRoom))
         }
 
         if (camNeedsUpdate) {
@@ -1221,6 +1482,7 @@ class LiveKitRoomController(
             mediaEnsureJob?.cancel()
             mediaEnsureJob = null
         }
+        syncRtcStatsMonitor(lkRoom)
     }
 
     private fun scheduleMediaEnsure(lkRoom: Room) {
@@ -1259,8 +1521,119 @@ class LiveKitRoomController(
                 }
 
                 runCatching { refreshVideoTracks() }
+                updateVoiceState(resolveLocalVoiceState(lkRoom))
+                syncRtcStatsMonitor(lkRoom)
                 if (!anyPending) break
             }
+        }
+    }
+
+    private fun resolveLocalVoiceState(lkRoom: Room): VoiceConnectionState {
+        if (!desiredCanPublish) {
+            return if (_subscribedAudioUids.value.isNotEmpty()) VoiceConnectionState.ACTIVE else VoiceConnectionState.IDLE
+        }
+        if (!desiredMicEnabled) return VoiceConnectionState.MUTED
+        val micPub = lkRoom.localParticipant.getTrackPublication(Track.Source.MICROPHONE)
+        return if (micPub != null && !micPub.muted && micPub.track != null) {
+            VoiceConnectionState.ACTIVE
+        } else {
+            VoiceConnectionState.INITIALIZING
+        }
+    }
+
+    /**
+     * Dynamically adapts outgoing video resolution & FPS (24 / 30 / 60 FPS) when real network
+     * conditions shift, guarded by a 6-second cooldown to prevent oscillation. Never interrupts
+     * the active microphone/audio track.
+     */
+    fun adaptVideoQualityForNetwork(networkState: NetworkAppState) {
+        val lkRoom = room ?: return
+        if (_status.value != LiveKitStatus.CONNECTED) return
+        if (!desiredCanPublish || !desiredCameraEnabled) return
+        if (!networkState.canExecuteOnlineAction) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastQualityAdaptAtMs < CameraPipelineConfig.QUALITY_ADAPTATION_COOLDOWN_MS) return
+
+        val localTrack = lkRoom.localParticipant
+            .getTrackPublication(Track.Source.CAMERA)
+            ?.takeIf { !it.muted }
+            ?.track as? LocalVideoTrack ?: return
+
+        val deviceTier = DevicePerformance.tier(appContext)
+        val supportedRanges = CameraPipelineConfig.querySupportedFpsRanges(appContext, currentUseFrontCamera)
+        val hw60 = CameraPipelineConfig.supportsHardware60Fps(supportedRanges)
+        val nextProfile = CameraPipelineConfig.resolveVideoProfile(
+            deviceTier = deviceTier,
+            networkState = networkState,
+            supportedFpsRanges = supportedRanges,
+            allow60Fps = true
+        )
+        val cur = activeVideoProfile
+        if (cur.captureWidth == nextProfile.captureWidth &&
+            cur.captureHeight == nextProfile.captureHeight &&
+            cur.targetFps == nextProfile.targetFps
+        ) {
+            return
+        }
+
+        lastQualityAdaptAtMs = now
+        activeVideoProfile = nextProfile
+        CameraPipelineConfig.recordActiveProfile(
+            profile = nextProfile,
+            hardware60FpsSupported = hw60,
+            nowMs = now
+        )
+        runCatching {
+            localTrack.restartTrack(
+                options = LocalVideoTrackOptions(
+                    position = if (currentUseFrontCamera) CameraPosition.FRONT else CameraPosition.BACK,
+                    captureParams = VideoCaptureParameter(
+                        width = nextProfile.captureWidth,
+                        height = nextProfile.captureHeight,
+                        maxFps = nextProfile.targetFps,
+                        adaptOutputToDimensions = nextProfile.adaptOutputToDimensions
+                    )
+                )
+            )
+        }.onFailure { err ->
+            Log.w("HirayaLiveKit", "Adaptive video profile switch skipped: ${err.localizedMessage}")
+        }
+    }
+
+    /**
+     * Single-flight exponential backoff reconnection (1s -> 2s -> 4s -> 8s) triggered only on
+     * unexpected LiveKit disconnects while verified internet connectivity is present.
+     */
+    private fun scheduleAutoReconnect(roomId: String, hostUid: String, localUid: String) {
+        if (roomId.isBlank() || autoReconnectJob?.isActive == true) return
+        if (reconnectAttemptCount >= MAX_AUTO_RECONNECT_ATTEMPTS) return
+        val net = networkStateProvider()
+        if (!net.canExecuteOnlineAction) return
+
+        val nextAttempt = reconnectAttemptCount + 1
+        reconnectAttemptCount = nextAttempt
+        val waitMs = RealtimeConnectionManager.computeBackoffDelayMs(attempt = nextAttempt - 1)
+        syncConnectionManager()
+
+        autoReconnectJob = scope.launch {
+            delay(waitMs)
+            if (!isActive || currentRoomId != roomId || _status.value == LiveKitStatus.CONNECTED) {
+                return@launch
+            }
+            if (!networkStateProvider().canExecuteOnlineAction) {
+                return@launch
+            }
+            connectToRoom(
+                roomId = roomId,
+                hostUid = hostUid,
+                localUid = localUid,
+                canPublish = desiredCanPublish,
+                cameraEnabled = desiredCameraEnabled,
+                micEnabled = desiredMicEnabled,
+                useFrontCamera = currentUseFrontCamera,
+                forceRetry = true
+            )
         }
     }
 
@@ -1271,6 +1644,16 @@ class LiveKitRoomController(
             .getTrackPublication(Track.Source.CAMERA)
             ?.track as? LocalVideoTrack
         runCatching { localTrack?.switchCamera() }
+        val supportedRanges = CameraPipelineConfig.querySupportedFpsRanges(appContext, currentUseFrontCamera)
+        val hw60 = CameraPipelineConfig.supportsHardware60Fps(supportedRanges)
+        val lensProfile = CameraPipelineConfig.resolveVideoProfile(
+            deviceTier = DevicePerformance.tier(appContext),
+            networkState = networkStateProvider(),
+            supportedFpsRanges = supportedRanges,
+            allow60Fps = true
+        )
+        activeVideoProfile = lensProfile
+        CameraPipelineConfig.recordActiveProfile(lensProfile, hw60)
     }
 
     fun initRenderer(
@@ -1299,11 +1682,15 @@ class LiveKitRoomController(
         if (cancelInFlight) {
             attemptTracker.cancelAll()
         }
+        autoReconnectJob?.cancel()
+        autoReconnectJob = null
+        reconnectAttemptCount = 0
         swapCleanupJob?.cancel()
         swapCleanupJob = null
         swapFallbackTracks = emptyMap()
         mediaEnsureJob?.cancel()
         mediaEnsureJob = null
+        stopRtcStatsMonitor()
         speakerMonitorJob?.cancel()
         speakerMonitorJob = null
         eventJob?.cancel()
@@ -1346,8 +1733,14 @@ class LiveKitRoomController(
         hostedYouTubeState = null
         hasExplicitHostedYouTubeUpdate = false
         localPublishedMediaState = null
-        _status.value = LiveKitStatus.IDLE
-        _statusMessage.value = null
+        activeVideoProfile = CameraPipelineConfig.DEFAULT_PROFILE_720P30
+        lastQualityAdaptAtMs = 0L
+        CameraPipelineConfig.clearRenderedFps()
+        if (cancelInFlight) {
+            updateJoinStage(null, LiveRoomJoinStage.IDLE)
+        }
+        _voiceState.value = VoiceConnectionState.IDLE
+        setStatusAndNotify(LiveKitStatus.IDLE, null)
     }
 
     /**
@@ -1481,10 +1874,16 @@ class LiveKitRoomController(
         }
         if (_subscribedAudioUids.value != subscribedAudio) {
             _subscribedAudioUids.value = subscribedAudio
+            if (_status.value == LiveKitStatus.CONNECTED) {
+                updateVoiceState(resolveLocalVoiceState(lkRoom))
+            }
         }
         if (_activeCameraParticipantUids.value != activeCameras) {
             _activeCameraParticipantUids.value = activeCameras
         }
+        CameraPipelineConfig.pruneRenderedFps(
+            activeUids = prioritizedTracks.keys + if (localCam != null) setOf(CameraFrameSnapshotCache.LOCAL_KEY) else emptySet()
+        )
         if (_remoteMutedAudioUids.value != mutedAudio) {
             _remoteMutedAudioUids.value = mutedAudio
             val filtered = _activeSpeakerUids.value.filterNot { it in mutedAudio }.toSet()

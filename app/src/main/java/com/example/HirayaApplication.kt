@@ -4,9 +4,12 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import com.example.core.AppContainer
+import com.example.core.CameraFrameSnapshotCache
 import com.example.core.DevicePerformance
+import com.example.core.ImageUtils
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
 import java.util.concurrent.TimeUnit
@@ -20,18 +23,31 @@ class HirayaApplication : Application(), ImageLoaderFactory {
         StartupDiagnostics.recordStageCompleted(StartupStage.PROCESS_INIT, context = this)
     }
 
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         StartupDiagnostics.recordMemoryTrim(level = level, isLowMemory = false, context = this)
+        runCatching { imageLoader.memoryCache?.trimMemory(level) }
+        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+            ImageUtils.trimDecodedCache()
+            CameraFrameSnapshotCache.clearRemote()
+        }
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            ImageUtils.clearDecodedCache()
+        }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         StartupDiagnostics.recordMemoryTrim(level = 0, isLowMemory = true, context = this)
+        runCatching { imageLoader.memoryCache?.clear() }
+        ImageUtils.clearDecodedCache()
+        CameraFrameSnapshotCache.clearRemote()
     }
 
     override fun newImageLoader(): ImageLoader {
-        val lowEnd = DevicePerformance.isLowEndDevice(this)
+        val deviceTier = DevicePerformance.tier(this)
+        val lowEnd = deviceTier == com.example.core.DeviceTier.LOW
         val container = AppContainer.getOrCreate(this)
         val imageDispatcher = okhttp3.Dispatcher().apply {
             // Keep concurrency bounded so visible viewport avatars/covers load first on slow links
@@ -99,7 +115,7 @@ class HirayaApplication : Application(), ImageLoaderFactory {
             .respectCacheHeaders(false)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(if (lowEnd) 0.14 else 0.22)
+                    .maxSizePercent(DevicePerformance.recommendedCoilMemoryPercent(deviceTier))
                     .build()
             }
             .diskCache {

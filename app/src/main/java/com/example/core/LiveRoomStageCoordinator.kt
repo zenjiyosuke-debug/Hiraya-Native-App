@@ -18,6 +18,33 @@ data class InitialLiveKitJoinPolicy(
 )
 
 /**
+ * Six explicit, real-time stages for entering a Live Room (plus IDLE / FAILED), driven strictly
+ * by actual token, socket, voice, and participant synchronization callbacks — never fake timers.
+ */
+enum class LiveRoomJoinStage(val stepNumber: Int, val label: String) {
+    IDLE(0, ""),
+    PREPARING_ROOM(1, "Preparing room information..."),
+    CONNECTING_SERVER(2, "Connecting to Live server..."),
+    JOINING_ROOM(3, "Joining the room..."),
+    INITIALIZING_VOICE(4, "Initializing voice connection..."),
+    SYNCHRONIZING_PARTICIPANTS(5, "Synchronizing participants..."),
+    CONNECTED(6, "Connected"),
+    FAILED(0, "Connection failed");
+
+    val isInProgress: Boolean
+        get() = stepNumber in 1..5
+}
+
+data class LiveRoomJoinProgress(
+    val roomId: String? = null,
+    val stage: LiveRoomJoinStage = LiveRoomJoinStage.IDLE,
+    val detail: String = "",
+    val startedAtMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+    val attempt: Int = 0
+)
+
+/**
  * Explicit priority-ordered rendering phases for entering a Live Room:
  * 1. [SHELL_AND_MEDIA] — Immediate room shell, LiveKit connect/restore, audio priority.
  * 2. [ACTIVE_CAMERAS] — Attach/display already-active camera streams independently as frames arrive.

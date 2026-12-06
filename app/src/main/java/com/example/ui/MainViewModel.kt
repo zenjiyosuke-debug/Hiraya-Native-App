@@ -11,6 +11,7 @@ import com.example.core.ActionPermissionResult
 import com.example.core.AppContainer
 import com.example.core.AuthGender
 import com.example.core.AuthValidation
+import com.example.core.CameraPipelineConfig
 import com.example.core.DevicePerformance
 import com.example.core.GiftExecutionOutcome
 import com.example.core.GiftTransactionCoordinator
@@ -18,6 +19,7 @@ import com.example.core.GiftTransactionRecord
 import com.example.core.GiftTransactionStatus
 import com.example.core.ImageUtils
 import com.example.core.LiveKitRoomController
+import com.example.core.LiveRoomJoinProgress
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocationDetectionException
 import com.example.core.LocationErrorKind
@@ -32,9 +34,13 @@ import com.example.core.OnlineActionGuard
 import com.example.core.OutgoingMessageRecord
 import com.example.core.PendingSignupDraft
 import com.example.core.PermissionUtils
+import com.example.core.RealtimeConnectionManager
+import com.example.core.RealtimeConnectionSnapshot
 import com.example.core.StartupDiagnostics
 import com.example.core.StartupStage
 import com.example.core.TimeUtils
+import com.example.core.VideoPerformanceTelemetry
+import com.example.core.VoiceConnectionState
 import com.example.data.catalog.DebugGuestPreviewData
 import com.example.data.catalog.HirayaCatalogs
 import com.example.data.model.Announcement
@@ -174,6 +180,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val liveKitController: LiveKitRoomController get() = container.liveKitController
     val networkMonitor: NetworkConnectivityMonitor get() = container.networkMonitor
     val networkState: StateFlow<NetworkAppState> = container.networkMonitor.state
+    val connectionManager: RealtimeConnectionManager get() = container.connectionManager
+    val connectionSnapshot: StateFlow<RealtimeConnectionSnapshot> = container.connectionManager.snapshot
+    val videoTelemetry: StateFlow<VideoPerformanceTelemetry> = CameraPipelineConfig.telemetry
+    val liveRoomJoinProgress: StateFlow<LiveRoomJoinProgress> get() = liveKitController.joinProgress
+    val voiceConnectionState: StateFlow<VoiceConnectionState> get() = liveKitController.voiceState
     val giftTransactionCoordinator: GiftTransactionCoordinator get() = container.giftTransactionCoordinator
     val latestGiftTransaction: StateFlow<GiftTransactionRecord?> = container.giftTransactionCoordinator.latestTransaction
     val pendingUnknownGiftTransactions: StateFlow<List<GiftTransactionRecord>> =
@@ -242,6 +253,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissOutgoingMessage(clientMessageId: String) {
         messageDeliveryCoordinator.dismiss(clientMessageId)
+    }
+
+    fun retryOutgoingRoomMessage(record: OutgoingMessageRecord) {
+        if (record.channelType != MessageChannelType.LIVE_ROOM) return
+        sendRoomChatWithCallback(
+            roomId = record.targetId,
+            text = record.text,
+            clientMessageId = record.clientMessageId
+        )
+    }
+
+    fun retryOutgoingGroupMessage(record: OutgoingMessageRecord) {
+        if (record.channelType != MessageChannelType.FAMILY_GROUP) return
+        sendGroupMessageWithId(
+            text = record.text,
+            imageUri = null,
+            replyTo = null,
+            clientMessageId = record.clientMessageId
+        )
+    }
+
+    fun retryOutgoingDirectMessage(peer: MemberDirectoryProfile, record: OutgoingMessageRecord) {
+        if (record.channelType != MessageChannelType.DIRECT_MESSAGE) return
+        sendDirectMessageWithId(
+            peer = peer,
+            text = record.text,
+            imageUri = null,
+            clientMessageId = record.clientMessageId
+        )
     }
 
     private var silentSignInJob: Job? = null
@@ -1582,7 +1622,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         observeReadyAccountBootstrap()
         observeSeatPrefetchWarmup()
         observeNetworkOfflineLiveKitDisconnect()
+        observeRealtimeConnectionTelemetry()
         StartupDiagnostics.recordStageCompleted(StartupStage.VIEWMODEL_INITIALIZED, context = getApplication())
+    }
+
+    private fun observeRealtimeConnectionTelemetry() {
+        viewModelScope.launch {
+            networkState.collect { state ->
+                connectionManager.updateNetworkState(state)
+                if (container.isLiveKitInitialized()) {
+                    liveKitController.adaptVideoQualityForNetwork(state)
+                }
+            }
+        }
+        viewModelScope.launch {
+            outgoingMessageRecords.collect { records ->
+                connectionManager.updateMessageDeliveryCounts(records)
+            }
+        }
     }
 
     /**
@@ -3647,10 +3704,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onSent: () -> Unit = {}
     ) {
         val acc = currentAccount.value ?: return
-        if (_isSendingChat.value) return
+        val hasImageUpload = imageUri != null
+        if (hasImageUpload && _isSendingChat.value) return
         if (!isGuestAccount(acc) && !requireOnlineForAction(acc)) return
         viewModelScope.launch {
-            _isSendingChat.value = true
+            if (hasImageUpload) _isSendingChat.value = true
             try {
                 if (isGuestAccount(acc)) {
                     val msg = GroupMessage(
@@ -3703,7 +3761,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         showBanner(reason, isError = true)
                     }
             } finally {
-                _isSendingChat.value = false
+                if (hasImageUpload) _isSendingChat.value = false
             }
         }
     }
@@ -3782,10 +3840,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         onSent: () -> Unit = {}
     ) {
         val acc = currentAccount.value ?: return
-        if (_isSendingChat.value) return
+        val hasImageUpload = imageUri != null
+        if (hasImageUpload && _isSendingChat.value) return
         if (!isGuestAccount(acc) && !requireOnlineForAction(acc)) return
         viewModelScope.launch {
-            _isSendingChat.value = true
+            if (hasImageUpload) _isSendingChat.value = true
             try {
                 if (isGuestAccount(acc)) {
                     val convId = communityRepo.deterministicConversationId(acc.uid, peer.uid)
@@ -3852,7 +3911,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         showBanner(reason, isError = true)
                     }
             } finally {
-                _isSendingChat.value = false
+                if (hasImageUpload) _isSendingChat.value = false
             }
         }
     }
@@ -3990,6 +4049,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 notifAnnouncements = notifAnnouncements,
                 notifPushEnabled = notifPushEnabled
             ).onSuccess {
+                val appCtx = getApplication<Application>()
+                if (avatarUri != null) {
+                    ImageUtils.invalidateImageCache(appCtx, acc.profilePicture)
+                    if (avatarUrl != acc.profilePicture) {
+                        ImageUtils.invalidateImageCache(appCtx, avatarUrl)
+                    }
+                }
+                if (coverUri != null) {
+                    ImageUtils.invalidateImageCache(appCtx, acc.coverPhoto)
+                    if (coverUrl != acc.coverPhoto) {
+                        ImageUtils.invalidateImageCache(appCtx, coverUrl)
+                    }
+                }
                 showBanner("Profile & settings saved!", isError = false)
             }.onFailure { err ->
                 showBanner(err.message ?: "Failed to update profile.", isError = true)

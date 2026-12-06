@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -66,277 +67,298 @@ internal val LuxuryTextPlaceholder = Color(0xFF8C877D)
  * Full-screen deep-black luxury backdrop with subtle charcoal ambient depth,
  * flowing metallic-gold silk ribbons along outer edges & corners, and minimal gold bokeh.
  */
-@Composable
-internal fun LoginLuxuryBackground() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(LuxuryBlack)
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+private data class CachedSilkRibbonBand(
+    val topEdge: Path,
+    val bottomEdge: Path,
+    val topFillBrush: Brush,
+    val bottomFillBrush: Brush,
+    val topRimBrush: Brush,
+    val bottomRimBrush: Brush
+)
 
-            // Subtle charcoal and warm golden ambient depth
-            drawRect(
-                brush = Brush.verticalGradient(
-                    0.0f to Color(0xFF0A0805),
-                    0.28f to Color(0xFF060503),
-                    0.72f to Color(0xFF040302),
-                    1.0f to Color(0xFF090704)
-                )
-            )
+private data class CachedBokehParticle(
+    val center: Offset,
+    val glowRadius: Float,
+    val coreRadius: Float,
+    val glowBrush: Brush
+)
 
-            // Soft golden radial glow behind upper branding
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        LuxuryGoldBright.copy(alpha = 0.14f),
-                        LuxuryGoldMid.copy(alpha = 0.05f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.50f, h * 0.135f),
-                    radius = w * 0.56f
-                ),
-                radius = w * 0.56f,
-                center = Offset(w * 0.50f, h * 0.135f)
-            )
+private val LuxuryBokehSpecs = listOf(
+    Triple(0.08f, 0.22f, 2.0f),
+    Triple(0.24f, 0.14f, 1.4f),
+    Triple(0.79f, 0.09f, 1.7f),
+    Triple(0.92f, 0.24f, 1.8f),
+    Triple(0.06f, 0.36f, 1.4f),
+    Triple(0.94f, 0.44f, 1.6f),
+    Triple(0.07f, 0.77f, 1.6f),
+    Triple(0.92f, 0.80f, 1.8f),
+    Triple(0.38f, 0.94f, 1.5f),
+    Triple(0.76f, 0.92f, 2.0f),
+    Triple(0.58f, 0.90f, 1.4f)
+)
 
-            // Soft golden radial glow behind glassmorphism panel
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        LuxuryGoldMid.copy(alpha = 0.08f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.50f, h * 0.58f),
-                    radius = w * 0.72f
-                ),
-                radius = w * 0.72f,
-                center = Offset(w * 0.50f, h * 0.58f)
-            )
+private val LuxuryAmbientVerticalBrush = Brush.verticalGradient(
+    0.0f to Color(0xFF0A0805),
+    0.28f to Color(0xFF060503),
+    0.72f to Color(0xFF040302),
+    1.0f to Color(0xFF090704)
+)
 
-            // Top-left sweeping golden silk ribbon
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.24f)
-                    cubicTo(w * 0.14f, h * 0.16f, w * 0.24f, h * 0.06f, w * 0.42f, -h * 0.02f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.285f)
-                    cubicTo(w * 0.12f, h * 0.19f, w * 0.26f, h * 0.085f, w * 0.48f, -h * 0.02f)
-                },
-                fillAlpha = 0.18f,
-                rimAlpha = 0.76f,
-                w = w
-            )
+private val LuxuryUpperGlowColors = listOf(
+    LuxuryGoldBright.copy(alpha = 0.14f),
+    LuxuryGoldMid.copy(alpha = 0.05f),
+    Color.Transparent
+)
 
-            // Upper-left secondary silk sheen
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(-w * 0.05f, h * 0.16f)
-                    cubicTo(w * 0.09f, h * 0.13f, w * 0.22f, h * 0.05f, w * 0.30f, -h * 0.01f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(-w * 0.05f, h * 0.19f)
-                    cubicTo(w * 0.11f, h * 0.155f, w * 0.25f, h * 0.07f, w * 0.34f, -h * 0.01f)
-                },
-                fillAlpha = 0.11f,
-                rimAlpha = 0.40f,
-                w = w
-            )
+private val LuxuryPanelGlowColors = listOf(
+    LuxuryGoldMid.copy(alpha = 0.08f),
+    Color.Transparent
+)
 
-            // Top-right flowing ribbon curve
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(w * 0.68f, -h * 0.02f)
-                    cubicTo(w * 0.80f, h * 0.07f, w * 0.90f, h * 0.12f, w * 1.08f, h * 0.10f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(w * 0.62f, -h * 0.02f)
-                    cubicTo(w * 0.76f, h * 0.095f, w * 0.90f, h * 0.155f, w * 1.08f, h * 0.145f)
-                },
-                fillAlpha = 0.12f,
-                rimAlpha = 0.44f,
-                w = w
-            )
+private val LuxuryBokehGlowColors = listOf(
+    LuxuryGoldHighlight.copy(alpha = 0.50f),
+    LuxuryGoldBright.copy(alpha = 0.12f),
+    Color.Transparent
+)
 
-            // Right edge sweeping silk wave
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(w * 0.74f, h * 0.31f)
-                    cubicTo(w * 0.86f, h * 0.23f, w * 0.96f, h * 0.24f, w * 1.08f, h * 0.29f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(w * 0.78f, h * 0.335f)
-                    cubicTo(w * 0.90f, h * 0.28f, w * 0.98f, h * 0.30f, w * 1.08f, h * 0.36f)
-                },
-                fillAlpha = 0.18f,
-                rimAlpha = 0.66f,
-                w = w
-            )
+private val LuxuryBokehCoreColor = LuxuryGoldHighlight.copy(alpha = 0.72f)
 
-            // Mid-left soft outer silk fold
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.41f)
-                    cubicTo(w * 0.04f, h * 0.48f, w * 0.08f, h * 0.56f, -w * 0.04f, h * 0.66f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.45f)
-                    cubicTo(w * 0.06f, h * 0.51f, w * 0.10f, h * 0.60f, -w * 0.04f, h * 0.72f)
-                },
-                fillAlpha = 0.14f,
-                rimAlpha = 0.54f,
-                w = w
-            )
-
-            // Mid-right soft outer silk fold
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(w * 1.06f, h * 0.54f)
-                    cubicTo(w * 0.94f, h * 0.60f, w * 0.92f, h * 0.68f, w * 1.06f, h * 0.74f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(w * 1.06f, h * 0.58f)
-                    cubicTo(w * 0.96f, h * 0.64f, w * 0.94f, h * 0.72f, w * 1.06f, h * 0.79f)
-                },
-                fillAlpha = 0.13f,
-                rimAlpha = 0.48f,
-                w = w
-            )
-
-            // Bottom sweeping layered silk ribbons
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.855f)
-                    cubicTo(w * 0.28f, h * 0.96f, w * 0.64f, h * 0.91f, w * 1.08f, h * 0.835f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(-w * 0.08f, h * 0.905f)
-                    cubicTo(w * 0.28f, h * 1.01f, w * 0.66f, h * 0.955f, w * 1.08f, h * 0.885f)
-                },
-                fillAlpha = 0.20f,
-                rimAlpha = 0.74f,
-                w = w
-            )
-
-            drawSilkRibbonBand(
-                topEdge = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.94f)
-                    cubicTo(w * 0.26f, h * 0.885f, w * 0.68f, h * 0.94f, w * 1.08f, h * 0.99f)
-                },
-                bottomEdge = Path().apply {
-                    moveTo(-w * 0.06f, h * 0.995f)
-                    cubicTo(w * 0.26f, h * 0.935f, w * 0.68f, h * 0.985f, w * 1.08f, h * 1.04f)
-                },
-                fillAlpha = 0.17f,
-                rimAlpha = 0.62f,
-                w = w
-            )
-
-            // Minimal subtle gold bokeh & dust reflections
-            val particles = listOf(
-                Triple(0.08f, 0.22f, 2.0f),
-                Triple(0.24f, 0.14f, 1.4f),
-                Triple(0.79f, 0.09f, 1.7f),
-                Triple(0.92f, 0.24f, 1.8f),
-                Triple(0.06f, 0.36f, 1.4f),
-                Triple(0.94f, 0.44f, 1.6f),
-                Triple(0.07f, 0.77f, 1.6f),
-                Triple(0.92f, 0.80f, 1.8f),
-                Triple(0.38f, 0.94f, 1.5f),
-                Triple(0.76f, 0.92f, 2.0f),
-                Triple(0.58f, 0.90f, 1.4f)
-            )
-            particles.forEach { (px, py, radiusDp) ->
-                val center = Offset(w * px, h * py)
-                val r = radiusDp.dp.toPx()
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            LuxuryGoldHighlight.copy(alpha = 0.50f),
-                            LuxuryGoldBright.copy(alpha = 0.12f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = r * 4.0f
-                    ),
-                    radius = r * 4.0f,
-                    center = center
-                )
-                drawCircle(
-                    color = LuxuryGoldHighlight.copy(alpha = 0.72f),
-                    radius = r * 0.60f,
-                    center = center
-                )
-            }
-        }
-    }
-}
-
-private fun DrawScope.drawSilkRibbonBand(
+private fun buildSilkRibbonBand(
     topEdge: Path,
     bottomEdge: Path,
     fillAlpha: Float,
     rimAlpha: Float,
     w: Float
-) {
-    drawPath(
-        path = topEdge,
-        brush = Brush.horizontalGradient(
+): CachedSilkRibbonBand {
+    val startX = -w * 0.05f
+    val endX = w * 1.05f
+    return CachedSilkRibbonBand(
+        topEdge = topEdge,
+        bottomEdge = bottomEdge,
+        topFillBrush = Brush.horizontalGradient(
             listOf(
                 Color.Transparent,
                 LuxuryGoldMid.copy(alpha = fillAlpha),
                 LuxuryGoldBright.copy(alpha = fillAlpha * 1.1f),
                 Color.Transparent
             ),
-            startX = -w * 0.05f,
-            endX = w * 1.05f
+            startX = startX,
+            endX = endX
         ),
-        style = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
-    )
-    drawPath(
-        path = bottomEdge,
-        brush = Brush.horizontalGradient(
+        bottomFillBrush = Brush.horizontalGradient(
             listOf(
                 Color.Transparent,
                 LuxuryGoldDeep.copy(alpha = fillAlpha * 0.9f),
                 LuxuryGoldMid.copy(alpha = fillAlpha),
                 Color.Transparent
             ),
-            startX = -w * 0.05f,
-            endX = w * 1.05f
+            startX = startX,
+            endX = endX
         ),
-        style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round)
-    )
-    drawPath(
-        path = topEdge,
-        brush = Brush.horizontalGradient(
+        topRimBrush = Brush.horizontalGradient(
             listOf(
                 Color.Transparent,
                 LuxuryGoldHighlight.copy(alpha = rimAlpha),
                 LuxuryGoldBright.copy(alpha = rimAlpha * 0.7f),
                 Color.Transparent
             ),
-            startX = -w * 0.05f,
-            endX = w * 1.05f
+            startX = startX,
+            endX = endX
         ),
-        style = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
-    )
-    drawPath(
-        path = bottomEdge,
-        brush = Brush.horizontalGradient(
+        bottomRimBrush = Brush.horizontalGradient(
             listOf(
                 Color.Transparent,
                 LuxuryGoldBright.copy(alpha = rimAlpha * 0.65f),
                 LuxuryGoldMid.copy(alpha = rimAlpha * 0.45f),
                 Color.Transparent
             ),
-            startX = -w * 0.05f,
-            endX = w * 1.05f
-        ),
-        style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+            startX = startX,
+            endX = endX
+        )
+    )
+}
+
+@Composable
+internal fun LoginLuxuryBackground() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(LuxuryBlack)
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+
+                val upperCenter = Offset(w * 0.50f, h * 0.135f)
+                val upperRadius = (w * 0.56f).coerceAtLeast(1f)
+                val upperGlowBrush = Brush.radialGradient(
+                    colors = LuxuryUpperGlowColors,
+                    center = upperCenter,
+                    radius = upperRadius
+                )
+
+                val panelCenter = Offset(w * 0.50f, h * 0.58f)
+                val panelRadius = (w * 0.72f).coerceAtLeast(1f)
+                val panelGlowBrush = Brush.radialGradient(
+                    colors = LuxuryPanelGlowColors,
+                    center = panelCenter,
+                    radius = panelRadius
+                )
+
+                val topFillStroke = Stroke(width = 24.dp.toPx(), cap = StrokeCap.Round)
+                val bottomFillStroke = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round)
+                val topRimStroke = Stroke(width = 1.3.dp.toPx(), cap = StrokeCap.Round)
+                val bottomRimStroke = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round)
+
+                val ribbons = listOf(
+                    // Top-left sweeping golden silk ribbon
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(-w * 0.08f, h * 0.24f)
+                            cubicTo(w * 0.14f, h * 0.16f, w * 0.24f, h * 0.06f, w * 0.42f, -h * 0.02f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(-w * 0.08f, h * 0.285f)
+                            cubicTo(w * 0.12f, h * 0.19f, w * 0.26f, h * 0.085f, w * 0.48f, -h * 0.02f)
+                        },
+                        fillAlpha = 0.18f,
+                        rimAlpha = 0.76f,
+                        w = w
+                    ),
+                    // Upper-left secondary silk sheen
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(-w * 0.05f, h * 0.16f)
+                            cubicTo(w * 0.09f, h * 0.13f, w * 0.22f, h * 0.05f, w * 0.30f, -h * 0.01f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(-w * 0.05f, h * 0.19f)
+                            cubicTo(w * 0.11f, h * 0.155f, w * 0.25f, h * 0.07f, w * 0.34f, -h * 0.01f)
+                        },
+                        fillAlpha = 0.11f,
+                        rimAlpha = 0.40f,
+                        w = w
+                    ),
+                    // Top-right flowing ribbon curve
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(w * 0.68f, -h * 0.02f)
+                            cubicTo(w * 0.80f, h * 0.07f, w * 0.90f, h * 0.12f, w * 1.08f, h * 0.10f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(w * 0.62f, -h * 0.02f)
+                            cubicTo(w * 0.76f, h * 0.095f, w * 0.90f, h * 0.155f, w * 1.08f, h * 0.145f)
+                        },
+                        fillAlpha = 0.12f,
+                        rimAlpha = 0.44f,
+                        w = w
+                    ),
+                    // Right edge sweeping silk wave
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(w * 0.74f, h * 0.31f)
+                            cubicTo(w * 0.86f, h * 0.23f, w * 0.96f, h * 0.24f, w * 1.08f, h * 0.29f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(w * 0.78f, h * 0.335f)
+                            cubicTo(w * 0.90f, h * 0.28f, w * 0.98f, h * 0.30f, w * 1.08f, h * 0.36f)
+                        },
+                        fillAlpha = 0.18f,
+                        rimAlpha = 0.66f,
+                        w = w
+                    ),
+                    // Mid-left soft outer silk fold
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(-w * 0.06f, h * 0.41f)
+                            cubicTo(w * 0.04f, h * 0.48f, w * 0.08f, h * 0.56f, -w * 0.04f, h * 0.66f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(-w * 0.06f, h * 0.45f)
+                            cubicTo(w * 0.06f, h * 0.51f, w * 0.10f, h * 0.60f, -w * 0.04f, h * 0.72f)
+                        },
+                        fillAlpha = 0.14f,
+                        rimAlpha = 0.54f,
+                        w = w
+                    ),
+                    // Mid-right soft outer silk fold
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(w * 1.06f, h * 0.54f)
+                            cubicTo(w * 0.94f, h * 0.60f, w * 0.92f, h * 0.68f, w * 1.06f, h * 0.74f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(w * 1.06f, h * 0.58f)
+                            cubicTo(w * 0.96f, h * 0.64f, w * 0.94f, h * 0.72f, w * 1.06f, h * 0.79f)
+                        },
+                        fillAlpha = 0.13f,
+                        rimAlpha = 0.48f,
+                        w = w
+                    ),
+                    // Bottom sweeping layered silk ribbons
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(-w * 0.08f, h * 0.855f)
+                            cubicTo(w * 0.28f, h * 0.96f, w * 0.64f, h * 0.91f, w * 1.08f, h * 0.835f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(-w * 0.08f, h * 0.905f)
+                            cubicTo(w * 0.28f, h * 1.01f, w * 0.66f, h * 0.955f, w * 1.08f, h * 0.885f)
+                        },
+                        fillAlpha = 0.20f,
+                        rimAlpha = 0.74f,
+                        w = w
+                    ),
+                    buildSilkRibbonBand(
+                        topEdge = Path().apply {
+                            moveTo(-w * 0.06f, h * 0.94f)
+                            cubicTo(w * 0.26f, h * 0.885f, w * 0.68f, h * 0.94f, w * 1.08f, h * 0.99f)
+                        },
+                        bottomEdge = Path().apply {
+                            moveTo(-w * 0.06f, h * 0.995f)
+                            cubicTo(w * 0.26f, h * 0.935f, w * 0.68f, h * 0.985f, w * 1.08f, h * 1.04f)
+                        },
+                        fillAlpha = 0.17f,
+                        rimAlpha = 0.62f,
+                        w = w
+                    )
+                )
+
+                val bokeh = LuxuryBokehSpecs.map { (px, py, radiusDp) ->
+                    val center = Offset(w * px, h * py)
+                    val r = radiusDp.dp.toPx()
+                    val glowR = (r * 4.0f).coerceAtLeast(1f)
+                    CachedBokehParticle(
+                        center = center,
+                        glowRadius = glowR,
+                        coreRadius = r * 0.60f,
+                        glowBrush = Brush.radialGradient(
+                            colors = LuxuryBokehGlowColors,
+                            center = center,
+                            radius = glowR
+                        )
+                    )
+                }
+
+                onDrawBehind {
+                    drawRect(brush = LuxuryAmbientVerticalBrush)
+                    drawCircle(brush = upperGlowBrush, radius = upperRadius, center = upperCenter)
+                    drawCircle(brush = panelGlowBrush, radius = panelRadius, center = panelCenter)
+
+                    for (i in ribbons.indices) {
+                        val band = ribbons[i]
+                        drawPath(path = band.topEdge, brush = band.topFillBrush, style = topFillStroke)
+                        drawPath(path = band.bottomEdge, brush = band.bottomFillBrush, style = bottomFillStroke)
+                        drawPath(path = band.topEdge, brush = band.topRimBrush, style = topRimStroke)
+                        drawPath(path = band.bottomEdge, brush = band.bottomRimBrush, style = bottomRimStroke)
+                    }
+
+                    for (i in bokeh.indices) {
+                        val p = bokeh[i]
+                        drawCircle(brush = p.glowBrush, radius = p.glowRadius, center = p.center)
+                        drawCircle(color = LuxuryBokehCoreColor, radius = p.coreRadius, center = p.center)
+                    }
+                }
+            }
     )
 }
 

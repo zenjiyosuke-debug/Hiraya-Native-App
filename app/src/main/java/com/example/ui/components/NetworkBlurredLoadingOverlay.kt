@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -61,11 +62,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.core.AppConnectionState
 import com.example.core.GiftTransactionRecord
+import com.example.core.LocalRealtimeConnectionSnapshot
 import com.example.core.ManualRefreshState
 import com.example.core.NetworkAppState
 import com.example.core.NetworkConnectivityTier
 import com.example.core.NetworkPhase
+import com.example.core.RealtimeConnectionSnapshot
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaEmerald
 import com.example.ui.theme.HirayaPink
@@ -91,13 +95,19 @@ fun Modifier.hirayaLoadingBlur(
  * Lightweight dark-luxury shimmer skeleton used for slow-loading remote avatars, profile photos,
  * and room covers on weak connections. Bounded externally by [AdaptiveImageLoadingPolicy].
  */
+private val SkeletonShimmerColors = listOf(
+    HirayaSurfaceElevated,
+    Color(0xFF3A3550),
+    HirayaSurfaceElevated
+)
+
 @Composable
 fun HirayaSkeletonShimmer(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(8.dp)
 ) {
     val transition = rememberInfiniteTransition(label = "hiraya_skeleton_shimmer")
-    val shimmerOffset by transition.animateFloat(
+    val shimmerOffsetState = transition.animateFloat(
         initialValue = -1f,
         targetValue = 2f,
         animationSpec = infiniteRepeatable(
@@ -106,19 +116,19 @@ fun HirayaSkeletonShimmer(
         ),
         label = "hiraya_skeleton_offset"
     )
-    val shimmerBrush = Brush.linearGradient(
-        colors = listOf(
-            HirayaSurfaceElevated,
-            Color(0xFF3A3550),
-            HirayaSurfaceElevated
-        ),
-        start = Offset(shimmerOffset * 260f, 0f),
-        end = Offset((shimmerOffset + 1f) * 260f, 260f)
-    )
     Box(
         modifier = modifier
             .clip(shape)
-            .background(shimmerBrush)
+            .drawBehind {
+                val offset = shimmerOffsetState.value
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = SkeletonShimmerColors,
+                        start = Offset(offset * 260f, 0f),
+                        end = Offset((offset + 1f) * 260f, 260f)
+                    )
+                )
+            }
     )
 }
 
@@ -621,6 +631,7 @@ fun NetworkGraceStatusBanner(
     networkState: NetworkAppState,
     modifier: Modifier = Modifier,
     showWeakConnectionPill: Boolean = false,
+    connectionSnapshot: RealtimeConnectionSnapshot = LocalRealtimeConnectionSnapshot.current,
     testTag: String = "network_grace_banner"
 ) {
     val label: String? = when {
@@ -630,14 +641,19 @@ fun NetworkGraceStatusBanner(
             stringResource(R.string.network_reconnecting_pill)
         networkState.showBackOnlineBanner && networkState.hasInternetAccess ->
             stringResource(R.string.network_back_online_pill)
+        networkState.hasInternetAccess && connectionSnapshot.overallState == AppConnectionState.SERVER_UNAVAILABLE ->
+            stringResource(R.string.network_server_unavailable_pill)
         showWeakConnectionPill && networkState.phase == NetworkPhase.WEAK_CONNECTION ->
             stringResource(R.string.network_weak_connection_pill)
+        showWeakConnectionPill && networkState.hasInternetAccess && connectionSnapshot.isServerSlow ->
+            stringResource(R.string.network_slow_server_pill)
         else -> null
     }
     val accent: Color = when {
         networkState.phase == NetworkPhase.CONNECTION_LOST_GRACE_PERIOD -> HirayaChampagneGold
         networkState.phase == NetworkPhase.RECONNECTING -> Color(0xFF93C5FD)
         networkState.showBackOnlineBanner && networkState.hasInternetAccess -> HirayaEmerald
+        connectionSnapshot.overallState == AppConnectionState.SERVER_UNAVAILABLE -> Color(0xFFFCA5A5)
         else -> Color(0xFFFBBF24)
     }
 

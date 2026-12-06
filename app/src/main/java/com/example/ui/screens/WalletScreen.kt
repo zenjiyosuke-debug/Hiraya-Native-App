@@ -77,6 +77,7 @@ import com.example.data.model.WalletTransaction
 import com.example.data.model.WithdrawalRequest
 import com.example.ui.components.GoldButton
 import com.example.ui.components.HirayaAppBackdrop
+import com.example.ui.components.stableNavigationBarsPadding
 import com.example.ui.theme.CinzelFamily
 import com.example.ui.theme.HirayaCardDark
 import com.example.ui.theme.HirayaCyan
@@ -158,7 +159,7 @@ fun WalletScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
         ) {
         Row(
             modifier = Modifier
@@ -181,6 +182,7 @@ fun WalletScreen(
 
         BoxWithConstraints(modifier = Modifier.weight(1f)) {
             val cols = if (maxWidth >= 600.dp) 3 else 2
+            val packageRows = remember(packages, cols) { packages.chunked(cols) }
 
             LazyColumn(
                 contentPadding = PaddingValues(14.dp, 6.dp, 14.dp, 32.dp),
@@ -397,8 +399,11 @@ fun WalletScreen(
                             }
                         }
 
-                        val rows = packages.chunked(cols)
-                        items(rows) { rowPkgs ->
+                        items(
+                            items = packageRows,
+                            key = { row -> row.joinToString("|") { it.id } },
+                            contentType = { "diamond_pkg_row" }
+                        ) { rowPkgs ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)

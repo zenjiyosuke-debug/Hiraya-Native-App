@@ -148,6 +148,8 @@ import com.example.ui.components.NeonBorderCard
 import com.example.ui.components.SEAT_ANIMATED_EMOJIS
 import com.example.ui.components.SeatAnimatedEmojiPreset
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.immersiveDialogProperties
+import com.example.ui.components.stableModalBottomSheetWindowInsets
 import com.example.R
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCardDark
@@ -343,7 +345,8 @@ internal fun ThreeLineMenuBottomSheet(
         sheetState = sheetState,
         containerColor = Color.White,
         contentColor = Color(0xFF0F172A),
-        dragHandle = null
+        dragHandle = null,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -543,7 +546,8 @@ internal fun GuestSeatSelfControlSheet(
         sheetState = sheetState,
         containerColor = Color.White,
         contentColor = Color(0xFF0F172A),
-        dragHandle = null
+        dragHandle = null,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -593,7 +597,8 @@ internal fun LiveStickersBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
         contentColor = Color(0xFF0F172A),
-        dragHandle = null
+        dragHandle = null,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -672,7 +677,8 @@ internal fun RoomStageCustomizeSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
         contentColor = Color(0xFF0F172A),
-        scrimColor = if (!isVoiceOnly) Color.Black.copy(alpha = 0.16f) else BottomSheetDefaults.ScrimColor
+        scrimColor = if (!isVoiceOnly) Color.Black.copy(alpha = 0.16f) else BottomSheetDefaults.ScrimColor,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -946,7 +952,8 @@ internal fun LiveViewersSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        contentColor = Color(0xFF0F172A)
+        contentColor = Color(0xFF0F172A),
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -998,7 +1005,8 @@ internal fun LiveSeatRequestsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        contentColor = Color(0xFF0F172A)
+        contentColor = Color(0xFF0F172A),
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -1326,7 +1334,8 @@ internal fun LiveDailyTasksSheet(
         sheetState = sheetState,
         containerColor = Color.White,
         contentColor = Color(0xFF0F172A),
-        dragHandle = null
+        dragHandle = null,
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -3280,7 +3289,8 @@ internal fun LiveYouTubeSearchSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        contentColor = Color(0xFF0F172A)
+        contentColor = Color(0xFF0F172A),
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -3430,7 +3440,8 @@ internal fun LiveEventInfoSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
-        contentColor = Color(0xFF0F172A)
+        contentColor = Color(0xFF0F172A),
+        contentWindowInsets = { stableModalBottomSheetWindowInsets() }
     ) {
         SyncImmersiveDialogWindow()
         Column(
@@ -3479,7 +3490,10 @@ internal fun MysteryPackRevealDialog(
         RoomTaskRarity.RARE -> Color(0xFF0284C7)
         else -> Color(0xFF059669)
     }
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = immersiveDialogProperties()
+    ) {
         SyncImmersiveDialogWindow()
         Surface(
             color = Color.White,

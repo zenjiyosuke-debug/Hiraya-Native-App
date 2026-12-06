@@ -10,17 +10,35 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+data class FirestoreRestTelemetryEvent(
+    val latencyMs: Long,
+    val httpStatus: Int? = null,
+    val succeeded: Boolean,
+    val isServerError: Boolean = false,
+    val isTimeout: Boolean = false,
+    val isTransportError: Boolean = false,
+    val reason: String = ""
+)
 
 data class FirestoreRestWrite(
     val documentPath: String,
@@ -35,9 +53,29 @@ class FirestoreRestClient(
     private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
-    private val httpClient: OkHttpClient
+    private val httpClient: OkHttpClient,
+    private val onTelemetry: ((FirestoreRestTelemetryEvent) -> Unit)? = null
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+
+    private suspend fun executeCancellable(req: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(req)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        runCatching { response.close() }
+                    }
+                }
+            })
+        }
 
     private val projectId: String
         get() = firestore.app.options.projectId.orEmpty().trim()
@@ -79,28 +117,72 @@ class FirestoreRestClient(
                 .addHeader("Authorization", "Bearer $idToken")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (resp.code == 404) {
-                    return@withContext Result.success(null)
-                }
-                if (!resp.isSuccessful) {
-                    val ex = buildRestFirestoreException(resp.code, raw, documentPath)
-                    Log.w(
-                        TAG,
-                        "REST getDocument failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId path=$documentPath: ${ex.message}"
+            val startedNs = System.nanoTime()
+            try {
+                executeCancellable(req).use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    if (resp.code == 404) {
+                        onTelemetry?.invoke(
+                            FirestoreRestTelemetryEvent(
+                                latencyMs = latencyMs,
+                                httpStatus = resp.code,
+                                succeeded = true
+                            )
+                        )
+                        return@withContext Result.success(null)
+                    }
+                    if (!resp.isSuccessful) {
+                        val ex = buildRestFirestoreException(resp.code, raw, documentPath)
+                        onTelemetry?.invoke(
+                            FirestoreRestTelemetryEvent(
+                                latencyMs = latencyMs,
+                                httpStatus = resp.code,
+                                succeeded = false,
+                                isServerError = resp.code in 500..599,
+                                isTimeout = resp.code == 408 || resp.code == 504,
+                                reason = ex.message.orEmpty()
+                            )
+                        )
+                        Log.w(
+                            TAG,
+                            "REST getDocument failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId path=$documentPath: ${ex.message}"
+                        )
+                        return@withContext Result.failure(ex)
+                    }
+                    onTelemetry?.invoke(
+                        FirestoreRestTelemetryEvent(
+                            latencyMs = latencyMs,
+                            httpStatus = resp.code,
+                            succeeded = true
+                        )
                     )
-                    return@withContext Result.failure(ex)
+                    val docJson = JSONObject(raw)
+                    val fieldsObj = docJson.optJSONObject("fields") ?: return@withContext Result.success(emptyMap())
+                    val out = linkedMapOf<String, Any?>()
+                    val keys = fieldsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        out[k] = decodeFirestoreValue(fieldsObj.optJSONObject(k))
+                    }
+                    Result.success(out)
                 }
-                val docJson = JSONObject(raw)
-                val fieldsObj = docJson.optJSONObject("fields") ?: return@withContext Result.success(emptyMap())
-                val out = linkedMapOf<String, Any?>()
-                val keys = fieldsObj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    out[k] = decodeFirestoreValue(fieldsObj.optJSONObject(k))
-                }
-                Result.success(out)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                val isTimeout = e is SocketTimeoutException || e.cause is SocketTimeoutException
+                onTelemetry?.invoke(
+                    FirestoreRestTelemetryEvent(
+                        latencyMs = latencyMs,
+                        succeeded = false,
+                        isTimeout = isTimeout,
+                        isTransportError = !isTimeout,
+                        reason = e.localizedMessage ?: "Network I/O error"
+                    )
+                )
+                Log.w(TAG, "REST getDocument failed for $documentPath: ${e.message}", e)
+                Result.failure(IllegalStateException(e.localizedMessage ?: "Database read failed.", e))
             }
         } catch (e: CancellationException) {
             throw e
@@ -208,18 +290,55 @@ class FirestoreRestClient(
                 .post(bodyJson.toRequestBody(jsonMediaType))
                 .build()
 
-            httpClient.newCall(req).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    val ex = buildRestFirestoreException(resp.code, raw, writes.first().documentPath)
-                    Log.e(
-                        TAG,
-                        "REST commit failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId paths=${writes.map { it.documentPath }}: ${ex.message}"
+            val startedNs = System.nanoTime()
+            try {
+                executeCancellable(req).use { resp ->
+                    val raw = resp.body?.string().orEmpty()
+                    val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    if (!resp.isSuccessful) {
+                        val ex = buildRestFirestoreException(resp.code, raw, writes.first().documentPath)
+                        onTelemetry?.invoke(
+                            FirestoreRestTelemetryEvent(
+                                latencyMs = latencyMs,
+                                httpStatus = resp.code,
+                                succeeded = false,
+                                isServerError = resp.code in 500..599,
+                                isTimeout = resp.code == 408 || resp.code == 504,
+                                reason = ex.message.orEmpty()
+                            )
+                        )
+                        Log.e(
+                            TAG,
+                            "REST commit failed (http=${resp.code}, fsCode=${ex.code.name}) project=$pid db=$databaseId paths=${writes.map { it.documentPath }}: ${ex.message}"
+                        )
+                        return@withContext Result.failure(ex)
+                    }
+                    onTelemetry?.invoke(
+                        FirestoreRestTelemetryEvent(
+                            latencyMs = latencyMs,
+                            httpStatus = resp.code,
+                            succeeded = true
+                        )
                     )
-                    return@withContext Result.failure(ex)
+                    Log.i(TAG, "REST commit succeeded project=$pid db=$databaseId paths=${writes.map { it.documentPath }}")
+                    Result.success(Unit)
                 }
-                Log.i(TAG, "REST commit succeeded project=$pid db=$databaseId paths=${writes.map { it.documentPath }}")
-                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                val isTimeout = e is SocketTimeoutException || e.cause is SocketTimeoutException
+                onTelemetry?.invoke(
+                    FirestoreRestTelemetryEvent(
+                        latencyMs = latencyMs,
+                        succeeded = false,
+                        isTimeout = isTimeout,
+                        isTransportError = !isTimeout,
+                        reason = e.localizedMessage ?: "Network I/O error"
+                    )
+                )
+                Log.e(TAG, "REST commit exception: ${e.message}", e)
+                Result.failure(IllegalStateException(e.localizedMessage ?: "Database write failed.", e))
             }
         } catch (e: CancellationException) {
             throw e

@@ -4,17 +4,29 @@ import com.example.core.SecretsConfig
 import com.example.core.StartupDiagnostics
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.InterruptedIOException
@@ -57,11 +69,21 @@ class BackendBridgeException(
     cause: Throwable? = null
 ) : IllegalStateException(message, cause)
 
+data class ApiTelemetryEvent(
+    val path: String,
+    val latencyMs: Long,
+    val httpStatus: Int? = null,
+    val succeeded: Boolean,
+    val failureCategory: BackendFailureCategory? = null,
+    val reason: String = ""
+)
+
 class BackendBridgeClient(
     private val auth: FirebaseAuth,
     val httpClient: OkHttpClient = createDefaultHttpClient(),
     private val baseUrlProvider: () -> String = { SecretsConfig.hirayaApiBaseUrl },
-    private val authTokenProvider: (suspend () -> String?)? = null
+    private val authTokenProvider: (suspend () -> String?)? = null,
+    private val onApiTelemetry: ((ApiTelemetryEvent) -> Unit)? = null
 ) {
     companion object {
         private val CODE_SANITIZE_REGEX = Regex("[^A-Za-z0-9_.:-]")
@@ -153,12 +175,32 @@ class BackendBridgeClient(
     )
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val inFlightGets = ConcurrentHashMap<String, Deferred<Result<String>>>()
 
     val baseUrl: String
         get() = baseUrlProvider()
 
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank()
+
+    private suspend fun executeCancellable(request: Request): Response =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isActive) {
+                        cont.resume(response)
+                    } else {
+                        runCatching { response.close() }
+                    }
+                }
+            })
+        }
 
     suspend fun warmUpDns() {
         val targetBase = baseUrl
@@ -281,29 +323,102 @@ class BackendBridgeClient(
                 )
             )
         }
-        return withContext(Dispatchers.IO) {
-            try {
-                val builder = Request.Builder().url("$targetBase$path").get()
-                val tokenRes = resolveAuthToken(requireAuth)
-                if (tokenRes.isFailure) {
-                    return@withContext Result.failure(tokenRes.exceptionOrNull()!!)
+        val dedupKey = "${if (requireAuth) "auth" else "pub"}:$targetBase$path"
+        while (true) {
+            val existing = inFlightGets[dedupKey]
+            if (existing != null && existing.isActive) {
+                try {
+                    return existing.await()
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw e
+                    inFlightGets.remove(dedupKey, existing)
+                    continue
                 }
-                tokenRes.getOrNull()?.takeIf { it.isNotBlank() }?.let { tok ->
-                    builder.addHeader("Authorization", "Bearer $tok")
-                }
-                httpClient.newCall(builder.build()).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val parsed = parseHttpError(resp.code, raw, cleanPath)
-                        Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
-                    } else {
-                        Result.success(raw)
+            }
+            var retryForeignCancel = false
+            val outcome: Result<String>? = coroutineScope {
+                val created = async(Dispatchers.IO) {
+                    val startedNs = System.nanoTime()
+                    try {
+                        val builder = Request.Builder().url("$targetBase$path").get()
+                        val tokenRes = resolveAuthToken(requireAuth)
+                        if (tokenRes.isFailure) {
+                            return@async Result.failure(tokenRes.exceptionOrNull()!!)
+                        }
+                        tokenRes.getOrNull()?.takeIf { it.isNotBlank() }?.let { tok ->
+                            builder.addHeader("Authorization", "Bearer $tok")
+                        }
+                        executeCancellable(builder.build()).use { resp ->
+                            val raw = resp.body?.string().orEmpty()
+                            val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                            if (!resp.isSuccessful) {
+                                val parsed = parseHttpError(resp.code, raw, cleanPath)
+                                onApiTelemetry?.invoke(
+                                    ApiTelemetryEvent(
+                                        path = cleanPath,
+                                        latencyMs = latencyMs,
+                                        httpStatus = resp.code,
+                                        succeeded = false,
+                                        failureCategory = parsed.failure.category,
+                                        reason = parsed.userMessage
+                                    )
+                                )
+                                Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
+                            } else {
+                                onApiTelemetry?.invoke(
+                                    ApiTelemetryEvent(
+                                        path = cleanPath,
+                                        latencyMs = latencyMs,
+                                        httpStatus = resp.code,
+                                        succeeded = true
+                                    )
+                                )
+                                Result.success(raw)
+                            }
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                        val classified = classifyException(e, cleanPath)
+                        onApiTelemetry?.invoke(
+                            ApiTelemetryEvent(
+                                path = cleanPath,
+                                latencyMs = latencyMs,
+                                httpStatus = classified.failure.httpStatus,
+                                succeeded = false,
+                                failureCategory = classified.failure.category,
+                                reason = classified.message.orEmpty()
+                            )
+                        )
+                        Result.failure(classified)
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(classifyException(e, cleanPath))
+                val raced = inFlightGets.putIfAbsent(dedupKey, created)
+                if (raced != null && raced.isActive) {
+                    created.cancel()
+                    try {
+                        raced.await()
+                    } catch (e: CancellationException) {
+                        if (!currentCoroutineContext().isActive) throw e
+                        inFlightGets.remove(dedupKey, raced)
+                        retryForeignCancel = true
+                        null
+                    }
+                } else {
+                    if (raced != null) inFlightGets[dedupKey] = created
+                    try {
+                        created.await()
+                    } catch (e: CancellationException) {
+                        created.cancel(e)
+                        throw e
+                    } finally {
+                        inFlightGets.remove(dedupKey, created)
+                    }
+                }
+            }
+            if (!retryForeignCancel && outcome != null) {
+                return outcome
             }
         }
     }
@@ -360,20 +475,61 @@ class BackendBridgeClient(
                         )
                     )
                 }
+                val startedNs = System.nanoTime()
                 val req = Request.Builder()
                     .url("$targetBase$path")
                     .addHeader("Authorization", "Bearer $idToken")
                     .addHeader("Content-Type", "application/json")
                     .post(payload.toString().toRequestBody(jsonMediaType))
                     .build()
-                httpClient.newCall(req).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val parsed = parseHttpError(resp.code, raw, cleanPath)
-                        Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
-                    } else {
-                        runCatching { parseJsonPayload(raw, cleanPath, httpStatus = resp.code) }
+                try {
+                    executeCancellable(req).use { resp ->
+                        val raw = resp.body?.string().orEmpty()
+                        val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                        if (!resp.isSuccessful) {
+                            val parsed = parseHttpError(resp.code, raw, cleanPath)
+                            onApiTelemetry?.invoke(
+                                ApiTelemetryEvent(
+                                    path = cleanPath,
+                                    latencyMs = latencyMs,
+                                    httpStatus = resp.code,
+                                    succeeded = false,
+                                    failureCategory = parsed.failure.category,
+                                    reason = parsed.userMessage
+                                )
+                            )
+                            Result.failure(BackendBridgeException(parsed.failure, parsed.userMessage))
+                        } else {
+                            val parsedRes = runCatching { parseJsonPayload(raw, cleanPath, httpStatus = resp.code) }
+                            onApiTelemetry?.invoke(
+                                ApiTelemetryEvent(
+                                    path = cleanPath,
+                                    latencyMs = latencyMs,
+                                    httpStatus = resp.code,
+                                    succeeded = parsedRes.isSuccess,
+                                    failureCategory = (parsedRes.exceptionOrNull() as? BackendBridgeException)?.failure?.category,
+                                    reason = parsedRes.exceptionOrNull()?.message.orEmpty()
+                                )
+                            )
+                            parsedRes
+                        }
                     }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    val classified = classifyException(e, cleanPath)
+                    onApiTelemetry?.invoke(
+                        ApiTelemetryEvent(
+                            path = cleanPath,
+                            latencyMs = latencyMs,
+                            httpStatus = classified.failure.httpStatus,
+                            succeeded = false,
+                            failureCategory = classified.failure.category,
+                            reason = classified.message.orEmpty()
+                        )
+                    )
+                    Result.failure(classified)
                 }
             } catch (e: CancellationException) {
                 throw e

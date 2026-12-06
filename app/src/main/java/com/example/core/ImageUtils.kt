@@ -6,6 +6,9 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
+import coil.memory.MemoryCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -26,6 +29,59 @@ object ImageUtils {
     fun getCachedDataUrlBytes(dataUrl: String): ByteArray? {
         if (!dataUrl.startsWith("data:image/")) return null
         return decodedDataUrlCache.get(dataUrlCacheKey(dataUrl))
+    }
+
+    fun clearDecodedCache() {
+        decodedDataUrlCache.evictAll()
+    }
+
+    fun trimDecodedCache() {
+        decodedDataUrlCache.trimToSize(decodedDataUrlCache.maxSize() / 2)
+    }
+
+    /**
+     * Pure matcher verifying whether a Coil [MemoryCache.Key.key] belongs to [urlOrDataUrl],
+     * covering both `https://` URL keys (`url_<raw>_<px>`) and hashed `data:image/` keys
+     * (`data_<dataUrlCacheKey>_<px>`).
+     */
+    internal fun matchesCoilCacheKey(cacheKey: String, urlOrDataUrl: String): Boolean {
+        val raw = urlOrDataUrl.trim()
+        if (raw.isBlank() || cacheKey.isBlank()) return false
+        if (raw.startsWith("data:image/")) {
+            val hashed = dataUrlCacheKey(raw)
+            return cacheKey == raw ||
+                cacheKey == hashed ||
+                cacheKey.startsWith("${hashed}_") ||
+                cacheKey.startsWith("data_${hashed}_")
+        }
+        return cacheKey == raw || cacheKey.startsWith("url_${raw}_")
+    }
+
+    /**
+     * Evicts a changed profile avatar/cover URL from Coil's memory and disk caches (plus decoded
+     * data-URL cache) so newly uploaded images appear immediately everywhere without stale frames.
+     */
+    @OptIn(ExperimentalCoilApi::class)
+    fun invalidateImageCache(context: Context, urlOrDataUrl: String?) {
+        val raw = urlOrDataUrl?.trim().orEmpty()
+        if (raw.isBlank()) return
+        val isDataUrl = raw.startsWith("data:image/")
+        if (isDataUrl) {
+            decodedDataUrlCache.remove(dataUrlCacheKey(raw))
+        }
+        runCatching {
+            val loader = context.applicationContext.imageLoader
+            loader.memoryCache?.let { mem ->
+                mem.remove(MemoryCache.Key(raw))
+                val matchingKeys = mem.keys.filter { key ->
+                    matchesCoilCacheKey(key.key, raw)
+                }
+                matchingKeys.forEach { mem.remove(it) }
+            }
+            if (!isDataUrl) {
+                loader.diskCache?.remove(raw)
+            }
+        }
     }
 
     suspend fun decodeDataUrlToBytesAsync(dataUrl: String): ByteArray? {

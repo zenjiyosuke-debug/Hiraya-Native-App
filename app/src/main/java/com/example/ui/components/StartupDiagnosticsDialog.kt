@@ -111,8 +111,9 @@ fun StartupDiagnosticsDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = immersiveDialogProperties(usePlatformDefaultWidth = false)
     ) {
+        SyncImmersiveDialogWindow()
         Surface(
             color = HirayaSurface,
             shape = RoundedCornerShape(22.dp),

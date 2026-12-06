@@ -164,15 +164,23 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.core.AppContainer
 import com.example.core.CameraFrameSnapshotCache
+import com.example.core.CameraPipelineConfig
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
+import com.example.core.LiveRoomJoinProgress
 import com.example.core.LiveRoomRenderPhase
 import com.example.core.LiveRoomStageCoordinator
 import com.example.core.LocalNetworkAppState
+import com.example.core.MessageChannelType
+import com.example.core.MessageDeliveryStatus
 import com.example.core.NetworkLoadingPolicy
+import com.example.core.OutgoingMessageRecord
 import com.example.core.PermissionUtils
+import com.example.core.VideoFpsSampleTracker
 import com.example.ui.components.ConnectionLostStateView
 import com.example.ui.components.LiveRoomConnectionFailureOverlay
 import com.example.ui.components.NetworkBlurredLoadingOverlay
@@ -219,6 +227,10 @@ import com.example.ui.components.HirayaAvatar
 import com.example.ui.components.HirayaImage
 import com.example.ui.components.SeatAnimatedEmojiPreset
 import com.example.ui.components.SyncImmersiveDialogWindow
+import com.example.ui.components.immersiveDialogProperties
+import com.example.ui.components.stableImmersiveImePadding
+import com.example.ui.components.stableNavigationBarsPadding
+import com.example.ui.components.stableStatusAndCutoutTopPadding
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaCyan
@@ -238,6 +250,7 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.track.VideoTrack
 import livekit.org.webrtc.RendererCommon
+import livekit.org.webrtc.VideoSink
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -426,7 +439,11 @@ fun LiveStageScreen(
     roomTelemetryByRoom: Map<String, RoomTelemetrySnapshot> = emptyMap(),
     onRefreshGlobalRankings: (GlobalRankCategory, RankingPeriod) -> Unit = { _, _ -> },
     onRecordHeartInteraction: (String) -> Unit = {},
-    onInspectMember: (MemberDirectoryProfile) -> Unit = {}
+    onInspectMember: (MemberDirectoryProfile) -> Unit = {},
+    liveRoomJoinProgress: LiveRoomJoinProgress = LiveRoomJoinProgress(),
+    outgoingMessages: List<OutgoingMessageRecord> = emptyList(),
+    onRetryOutgoingRoomMessage: ((OutgoingMessageRecord) -> Unit)? = null,
+    onDismissOutgoingMessage: ((String) -> Unit)? = null
 ) {
     BackHandler(onBack = onMinimize)
 
@@ -506,7 +523,6 @@ fun LiveStageScreen(
     var heartBurstNonce by remember { mutableIntStateOf(0) }
     var localHeartBonus by remember(room.id) { mutableIntStateOf(0) }
 
-    var chatInput by remember { mutableStateOf("") }
     var isComposerExpanded by remember { mutableStateOf(false) }
 
     var showGiftSheet by remember { mutableStateOf(false) }
@@ -773,6 +789,15 @@ fun LiveStageScreen(
     var deniedAudioInDialog by remember { mutableStateOf(false) }
     var permissionNotice by remember { mutableStateOf<String?>(null) }
 
+    val latestLiveKitStatus = androidx.compose.runtime.rememberUpdatedState(liveKitStatus)
+    val latestCanExecuteOnline = androidx.compose.runtime.rememberUpdatedState(networkState.canExecuteOnlineAction)
+    val latestRoomForResume = androidx.compose.runtime.rememberUpdatedState(room)
+    val latestCanPublishForResume = androidx.compose.runtime.rememberUpdatedState(canPublishLive)
+    val latestCamEnabledForResume = androidx.compose.runtime.rememberUpdatedState(cameraEnabled)
+    val latestMicEnabledForResume = androidx.compose.runtime.rememberUpdatedState(micEnabled)
+    val latestFrontCamForResume = androidx.compose.runtime.rememberUpdatedState(useFrontCamera)
+    val latestRetryLiveKit = androidx.compose.runtime.rememberUpdatedState(onRetryLiveKit)
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -783,6 +808,20 @@ fun LiveStageScreen(
                 if (camNow) deniedCameraInDialog = false
                 if (micNow) deniedAudioInDialog = false
                 if (camNow && micNow) permissionNotice = null
+                // Recover cleanly if the WebRTC session dropped while backgrounded without interrupting active streams
+                if (!isLocalGuestSession &&
+                    latestLiveKitStatus.value == LiveKitStatus.ERROR &&
+                    latestCanExecuteOnline.value
+                ) {
+                    val activeRoom = latestRoomForResume.value
+                    latestRetryLiveKit.value.invoke(
+                        activeRoom,
+                        latestCanPublishForResume.value,
+                        !activeRoom.typeEnum.isVoiceOnly && latestCamEnabledForResume.value && camNow,
+                        latestMicEnabledForResume.value && micNow,
+                        latestFrontCamForResume.value
+                    )
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1587,16 +1626,19 @@ fun LiveStageScreen(
                     .fillMaxSize()
                     .background(baseStageGradient)
             )
-            val wallpaperAlpha by animateFloatAsState(
+            val wallpaperAlphaState = animateFloatAsState(
                 targetValue = if (isWallpaperReady) 1f else 0f,
                 animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                 label = "stage_wallpaper_alpha"
             )
-            if (isWallpaperReady || wallpaperAlpha > 0.01f) {
+            val showWallpaperLayer by remember(isWallpaperReady) {
+                derivedStateOf { isWallpaperReady || wallpaperAlphaState.value > 0.01f }
+            }
+            if (showWallpaperLayer) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = wallpaperAlpha }
+                        .graphicsLayer { alpha = wallpaperAlphaState.value }
                 ) {
                     HirayaImage(
                         urlOrKey = stageBgKey,
@@ -1641,7 +1683,7 @@ fun LiveStageScreen(
                 androidx.compose.runtime.key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostVideoTrack,
-                        mirror = isHost && useFrontCamera,
+                        mirror = CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
@@ -1742,23 +1784,26 @@ fun LiveStageScreen(
                 else -> (screenHeight * 0.46f).coerceIn(250.dp, 370.dp)
             }
             val isToolbarReady = !showColdLoadingCover && renderPhase.isAtLeast(LiveRoomRenderPhase.COMPLETE_SEAT_GRID)
-            val bottomToolbarAlpha by animateFloatAsState(
+            val bottomToolbarAlphaState = animateFloatAsState(
                 targetValue = if (isToolbarReady) 1f else 0f,
                 animationSpec = tween(durationMillis = if (isFastNetwork) 110 else 180, easing = FastOutSlowInEasing),
                 label = "staged_bottom_toolbar_alpha"
             )
-            val secondaryUiAlpha by animateFloatAsState(
+            val secondaryUiAlphaState = animateFloatAsState(
                 targetValue = if (!showColdLoadingCover && isSecondaryUiReady) 1f else 0f,
                 animationSpec = tween(durationMillis = if (isFastNetwork) 110 else 200, easing = FastOutSlowInEasing),
                 label = "staged_secondary_ui_alpha"
             )
 
             // Connection-driven recovery & blurred loading overlays (sit BEHIND top-right utility buttons).
-            val stageLoadingLabel = remember(signalInfo, liveKitStatus) {
-                if (liveKitStatus == LiveKitStatus.CONNECTING && !signalInfo.isUnstable) {
-                    "Joining live room..."
-                } else {
-                    NetworkLoadingPolicy.loadingStatusLabel(
+            val stageLoadingLabel = remember(signalInfo, liveKitStatus, liveRoomJoinProgress, room.id) {
+                val stageForRoom = liveRoomJoinProgress.takeIf { it.roomId == room.id }?.stage
+                when {
+                    stageForRoom != null && stageForRoom.isInProgress && !signalInfo.isOffline ->
+                        stageForRoom.label
+                    liveKitStatus == LiveKitStatus.CONNECTING && !signalInfo.isUnstable ->
+                        "Joining live room..."
+                    else -> NetworkLoadingPolicy.loadingStatusLabel(
                         signalInfo = signalInfo,
                         isReconnecting = liveKitStatus == LiveKitStatus.ERROR
                     )
@@ -1805,12 +1850,8 @@ fun LiveStageScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars.union(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.Top)
-                        )
-                    )
-                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .stableStatusAndCutoutTopPadding()
+                    .stableNavigationBarsPadding()
                     .padding(top = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -2164,11 +2205,7 @@ fun LiveStageScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars.union(
-                            WindowInsets.displayCutout.only(WindowInsetsSides.Top)
-                        )
-                    )
+                    .stableStatusAndCutoutTopPadding()
                     .padding(top = 76.dp, start = 12.dp, end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -2245,7 +2282,7 @@ fun LiveStageScreen(
                             Modifier
                         }
                     )
-                    .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+                    .stableImmersiveImePadding()
                     .padding(bottom = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -2253,7 +2290,7 @@ fun LiveStageScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp)
-                        .graphicsLayer { alpha = secondaryUiAlpha },
+                        .graphicsLayer { alpha = secondaryUiAlphaState.value },
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -2262,17 +2299,100 @@ fun LiveStageScreen(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         if (isSecondaryUiReady) {
-                            LiveChatMessageList(
-                                room = room,
-                                messages = messages,
-                                viewers = viewers,
-                                members = members,
-                                topSupporters = topSupporters,
-                                chatScroll = chatScroll,
-                                modifier = Modifier
-                                    .widthIn(max = 288.dp)
-                                    .height(chatMaxHeight)
-                            )
+                            val pendingRoomMessages = remember(outgoingMessages, room.id) {
+                                outgoingMessages.filter {
+                                    it.channelType == MessageChannelType.LIVE_ROOM &&
+                                        it.targetId == room.id &&
+                                        (it.status == MessageDeliveryStatus.SENDING || it.status == MessageDeliveryStatus.FAILED)
+                                }.takeLast(3)
+                            }
+                            Column(
+                                modifier = Modifier.widthIn(max = 288.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                LiveChatMessageList(
+                                    room = room,
+                                    messages = messages,
+                                    viewers = viewers,
+                                    members = members,
+                                    topSupporters = topSupporters,
+                                    chatScroll = chatScroll,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(chatMaxHeight)
+                                )
+                                pendingRoomMessages.forEach { rec ->
+                                    val isFailed = rec.status == MessageDeliveryStatus.FAILED
+                                    Surface(
+                                        color = if (isFailed) Color(0xCC4A1020) else Color(0x99120A22),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            0.6.dp,
+                                            if (isFailed) HirayaCrimson.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.16f)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("live_outgoing_msg_${rec.clientMessageId}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = rec.text,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    color = Color.White.copy(alpha = if (isFailed) 0.96f else 0.78f)
+                                                ),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (isFailed) {
+                                                if (onRetryOutgoingRoomMessage != null) {
+                                                    Text(
+                                                        text = stringResource(R.string.message_failed_retry),
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            color = Color(0xFFFCA5A5),
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 10.sp
+                                                        ),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clickable { onRetryOutgoingRoomMessage(rec) }
+                                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                            .testTag("live_retry_msg_${rec.clientMessageId}")
+                                                    )
+                                                }
+                                                if (onDismissOutgoingMessage != null) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = stringResource(R.string.message_dismiss_action),
+                                                        tint = Color.White.copy(alpha = 0.7f),
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable { onDismissOutgoingMessage(rec.clientMessageId) }
+                                                            .testTag("live_dismiss_msg_${rec.clientMessageId}")
+                                                    )
+                                                }
+                                            } else {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(11.dp),
+                                                    strokeWidth = 1.6.dp,
+                                                    color = Color.White.copy(alpha = 0.8f)
+                                                )
+                                                Text(
+                                                    text = stringResource(R.string.message_sending_label),
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        color = Color.White.copy(alpha = 0.7f),
+                                                        fontSize = 10.sp
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         } else {
                             Spacer(
                                 modifier = Modifier
@@ -2313,9 +2433,9 @@ fun LiveStageScreen(
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 10.dp)
-                        .graphicsLayer { alpha = bottomToolbarAlpha }
+                        .graphicsLayer { alpha = bottomToolbarAlphaState.value }
                 ) {
-                    LiveBottomInputToolbar(
+                    LiveBottomInputToolbarSlot(
                         room = room,
                         isHost = isHost,
                         isRoomAdmin = isRoomAdmin,
@@ -2323,27 +2443,14 @@ fun LiveStageScreen(
                         micEnabled = micEnabled,
                         cameraEnabled = cameraEnabled,
                         hasCameraPermission = hasCameraPermission,
-                        chatInput = chatInput,
                         isComposerExpanded = isComposerExpanded,
                         pendingRequestsCount = seatRequests.size,
-                        onChatInputChange = { chatInput = it },
+                        canExecuteOnline = canExecuteOnline,
+                        hasRetryHandler = onRetryOutgoingRoomMessage != null,
                         onExpandComposer = { isComposerExpanded = it },
-                        onSendChat = {
-                            val draft = chatInput
-                            if (draft.isNotBlank()) {
-                                if (!canExecuteOnline) {
-                                    // Preserve unsent draft while offline / reconnecting
-                                    onBlockedOfflineAction?.invoke(null)
-                                } else if (onSendChatConfirmed != null) {
-                                    onSendChatConfirmed(room.id, draft) {
-                                        if (chatInput == draft) chatInput = ""
-                                    }
-                                } else {
-                                    onSendChat(room.id, draft)
-                                    chatInput = ""
-                                }
-                            }
-                        },
+                        onBlockedOfflineAction = onBlockedOfflineAction,
+                        onSendChat = onSendChat,
+                        onSendChatConfirmed = onSendChatConfirmed,
                         onToggleMic = toggleMicAction,
                         onToggleCamera = toggleCameraAction,
                         onFlipCamera = flipCameraAction,
@@ -2436,7 +2543,7 @@ fun LiveStageScreen(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
                         ) { /* absorb background taps while prompt is active */ }
-                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .stableNavigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     contentAlignment = Alignment.BottomCenter
                 ) {
@@ -2818,6 +2925,7 @@ fun LiveStageScreen(
     if (showExitConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showExitConfirmDialog = false },
+            properties = immersiveDialogProperties(),
             containerColor = Color.White,
             titleContentColor = Color(0xFF0F172A),
             textContentColor = Color(0xFF475569),
@@ -2900,11 +3008,7 @@ private fun AdjacentLiveRoomPreviewCard(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .windowInsetsPadding(
-                    WindowInsets.statusBars.union(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Top)
-                    )
-                )
+                .stableStatusAndCutoutTopPadding()
                 .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
@@ -3048,6 +3152,12 @@ private fun LiveFloatingHeartsOverlay(
 private class AttachedTrackHolder(
     var track: VideoTrack? = null,
     var mirror: Boolean? = null,
+    var scalingType: RendererCommon.ScalingType? = null,
+    var frameWidth: Int = 0,
+    var frameHeight: Int = 0,
+    var frameRotation: Int = 0,
+    var fpsSink: VideoSink? = null,
+    var fpsSinkTrack: VideoTrack? = null,
     var reportedGeneration: Long = -1L,
     var lastReconnectGen: Long = 0L
 )
@@ -3079,10 +3189,26 @@ internal fun LiveKitVideoRendererView(
         )
     }
     val attachedHolder = remember { AttachedTrackHolder() }
+    val fpsTracker = remember { VideoFpsSampleTracker() }
     val latestParticipantUid = androidx.compose.runtime.rememberUpdatedState(participantUid)
     val latestIsLocal = androidx.compose.runtime.rememberUpdatedState(isLocalParticipant)
     val latestOnFirstFrame = androidx.compose.runtime.rememberUpdatedState(onFirstFrameRendered)
     val latestReconnectGen = androidx.compose.runtime.rememberUpdatedState(reconnectionGeneration)
+    val applyOptimalScaling = remember(attachedHolder) {
+        { target: TextureViewRenderer ->
+            val desired = CameraPipelineConfig.resolveRendererScalingType(
+                viewWidth = target.width,
+                viewHeight = target.height,
+                frameWidth = attachedHolder.frameWidth,
+                frameHeight = attachedHolder.frameHeight,
+                frameRotation = attachedHolder.frameRotation
+            )
+            if (attachedHolder.scalingType != desired) {
+                runCatching { target.setScalingType(desired) }
+                attachedHolder.scalingType = desired
+            }
+        }
+    }
     val notifyFirstFrame = androidx.compose.runtime.rememberUpdatedState {
         mainHandler.post {
             firstFrameRendered = true
@@ -3099,7 +3225,14 @@ internal fun LiveKitVideoRendererView(
                 notifyFirstFrame.value.invoke()
             }
 
-            override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {}
+            override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) {
+                attachedHolder.frameWidth = videoWidth
+                attachedHolder.frameHeight = videoHeight
+                attachedHolder.frameRotation = rotation
+                mainHandler.post {
+                    rendererRef?.let { applyOptimalScaling(it) }
+                }
+            }
         }
     }
     val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
@@ -3129,12 +3262,20 @@ internal fun LiveKitVideoRendererView(
                     attachedHolder.track = null
                 }
             }
+            attachedHolder.fpsSink?.let { prevSink ->
+                val prevSinkTrack = attachedHolder.fpsSinkTrack
+                if (prevSinkTrack !== track || reconnected) {
+                    runCatching { prevSinkTrack?.removeRenderer(prevSink) }
+                    attachedHolder.fpsSink = null
+                    attachedHolder.fpsSinkTrack = null
+                }
+            }
             if (attachedHolder.mirror != mirror) {
                 runCatching { renderer.setMirror(mirror) }
                 attachedHolder.mirror = mirror
             }
             runCatching { renderer.setEnableHardwareScaler(true) }
-            runCatching { renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+            applyOptimalScaling(renderer)
             if (attachedHolder.track !== track) {
                 runCatching {
                     track.addRenderer(renderer)
@@ -3144,9 +3285,29 @@ internal fun LiveKitVideoRendererView(
             } else {
                 attachedTrack = track
             }
+            if (attachedHolder.fpsSink == null) {
+                fpsTracker.reset()
+                val sink = VideoSink {
+                    val sample = fpsTracker.onFrame()
+                    if (sample != null) {
+                        val uidKey = latestParticipantUid.value.ifBlank {
+                            if (latestIsLocal.value) CameraFrameSnapshotCache.LOCAL_KEY else ""
+                        }
+                        if (uidKey.isNotBlank()) {
+                            CameraPipelineConfig.recordRenderedFps(uidKey, sample)
+                        }
+                    }
+                }
+                runCatching {
+                    track.addRenderer(sink)
+                    attachedHolder.fpsSink = sink
+                    attachedHolder.fpsSinkTrack = track
+                }
+            }
             if (renderer.isAttachedToWindow) {
                 renderer.post {
                     if (renderer.isAttachedToWindow && attachedHolder.track === track) {
+                        applyOptimalScaling(renderer)
                         runCatching { renderer.requestLayout() }
                     }
                 }
@@ -3167,6 +3328,11 @@ internal fun LiveKitVideoRendererView(
                         )
                     }
                 }
+            }
+            attachedHolder.fpsSink?.let { sink ->
+                runCatching { (attachedHolder.fpsSinkTrack ?: attachedTrack)?.removeRenderer(sink) }
+                attachedHolder.fpsSink = null
+                attachedHolder.fpsSinkTrack = null
             }
             val activeAttached = attachedTrack ?: attachedHolder.track
             if (renderer != null && activeAttached != null) {
@@ -3203,10 +3369,18 @@ internal fun LiveKitVideoRendererView(
                     runCatching { setMirror(mirror) }
                     attachedHolder.mirror = mirror
                     runCatching { setEnableHardwareScaler(true) }
-                    runCatching { setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL) }
+                    applyOptimalScaling(this)
+                    addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                        if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                            (v as? TextureViewRenderer)?.let { applyOptimalScaling(it) }
+                        }
+                    }
                     addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                         override fun onViewAttachedToWindow(v: View) {
-                            v.post { runCatching { v.requestLayout() } }
+                            v.post {
+                                (v as? TextureViewRenderer)?.let { applyOptimalScaling(it) }
+                                runCatching { v.requestLayout() }
+                            }
                         }
 
                         override fun onViewDetachedFromWindow(v: View) = Unit
@@ -3226,37 +3400,47 @@ internal fun LiveKitVideoRendererView(
             },
             update = { container ->
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
-                if (renderer != null && attachedHolder.mirror != mirror) {
-                    runCatching { renderer.setMirror(mirror) }
-                    attachedHolder.mirror = mirror
+                if (renderer != null) {
+                    if (attachedHolder.mirror != mirror) {
+                        runCatching { renderer.setMirror(mirror) }
+                        attachedHolder.mirror = mirror
+                    }
+                    applyOptimalScaling(renderer)
                 }
             },
             onRelease = { container ->
+                val uidKey = latestParticipantUid.value.ifBlank {
+                    if (latestIsLocal.value) CameraFrameSnapshotCache.LOCAL_KEY else ""
+                }
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
                 if (renderer != null) {
-                    if (firstFrameRendered) {
-                        val uidKey = latestParticipantUid.value.ifBlank {
-                            if (latestIsLocal.value) CameraFrameSnapshotCache.LOCAL_KEY else ""
+                    if (firstFrameRendered && uidKey.isNotBlank()) {
+                        runCatching {
+                            CameraFrameSnapshotCache.putBitmap(
+                                key = uidKey,
+                                source = renderer.bitmap,
+                                flipHorizontal = false,
+                                alsoStoreAsLocal = latestIsLocal.value
+                            )
                         }
-                        if (uidKey.isNotBlank()) {
-                            runCatching {
-                                CameraFrameSnapshotCache.putBitmap(
-                                    key = uidKey,
-                                    source = renderer.bitmap,
-                                    flipHorizontal = false,
-                                    alsoStoreAsLocal = latestIsLocal.value
-                                )
-                            }
-                        }
+                    }
+                    attachedHolder.fpsSink?.let { sink ->
+                        runCatching { attachedHolder.fpsSinkTrack?.removeRenderer(sink) }
                     }
                     attachedHolder.track?.let { activeAttached ->
                         runCatching { activeAttached.removeRenderer(renderer) }
                     }
                     runCatching { renderer.release() }
                 }
+                if (uidKey.isNotBlank()) {
+                    CameraPipelineConfig.clearRenderedFps(uidKey)
+                }
                 mainHandler.removeCallbacksAndMessages(null)
+                attachedHolder.fpsSink = null
+                attachedHolder.fpsSinkTrack = null
                 attachedHolder.track = null
                 attachedHolder.mirror = null
+                attachedHolder.scalingType = null
                 attachedHolder.reportedGeneration = -1L
                 attachedHolder.lastReconnectGen = 0L
                 rendererRef = null
@@ -4701,3 +4885,79 @@ private fun YouTubeWatchTogetherCard(
         }
     }
 }
+
+/**
+ * Isolates live-chat draft keystrokes in its own narrow recomposition scope so typing does not
+ * recompose camera preview, seats, chat LazyColumn, supporters header, or stage overlays.
+ */
+@Composable
+private fun LiveBottomInputToolbarSlot(
+    room: LiveRoom,
+    isHost: Boolean,
+    isRoomAdmin: Boolean,
+    isSeatedGuest: Boolean,
+    micEnabled: Boolean,
+    cameraEnabled: Boolean,
+    hasCameraPermission: Boolean,
+    isComposerExpanded: Boolean,
+    pendingRequestsCount: Int,
+    canExecuteOnline: Boolean,
+    hasRetryHandler: Boolean,
+    onExpandComposer: (Boolean) -> Unit,
+    onBlockedOfflineAction: ((String?) -> Unit)?,
+    onSendChat: (String, String) -> Unit,
+    onSendChatConfirmed: ((String, String, () -> Unit) -> Unit)?,
+    onToggleMic: () -> Unit,
+    onToggleCamera: () -> Unit,
+    onFlipCamera: () -> Unit,
+    onOpenStickers: () -> Unit,
+    onOpenMenu: () -> Unit,
+    onOpenSeatsOrRequests: () -> Unit,
+    onJoinSeatRequest: () -> Unit,
+    onOpenGift: () -> Unit
+) {
+    var chatInput by androidx.compose.runtime.saveable.rememberSaveable(room.id) { mutableStateOf("") }
+    LiveBottomInputToolbar(
+        room = room,
+        isHost = isHost,
+        isRoomAdmin = isRoomAdmin,
+        isSeatedGuest = isSeatedGuest,
+        micEnabled = micEnabled,
+        cameraEnabled = cameraEnabled,
+        hasCameraPermission = hasCameraPermission,
+        chatInput = chatInput,
+        isComposerExpanded = isComposerExpanded,
+        pendingRequestsCount = pendingRequestsCount,
+        onChatInputChange = { chatInput = it },
+        onExpandComposer = onExpandComposer,
+        onSendChat = {
+            val draft = chatInput
+            if (draft.isNotBlank()) {
+                if (!canExecuteOnline) {
+                    // Preserve unsent draft while offline / reconnecting
+                    onBlockedOfflineAction?.invoke(null)
+                } else if (hasRetryHandler && onSendChatConfirmed != null) {
+                    // Clear immediately for instant optimistic UX; failed sends stay retryable inline
+                    chatInput = ""
+                    onSendChatConfirmed(room.id, draft) {}
+                } else if (onSendChatConfirmed != null) {
+                    onSendChatConfirmed(room.id, draft) {
+                        if (chatInput == draft) chatInput = ""
+                    }
+                } else {
+                    onSendChat(room.id, draft)
+                    chatInput = ""
+                }
+            }
+        },
+        onToggleMic = onToggleMic,
+        onToggleCamera = onToggleCamera,
+        onFlipCamera = onFlipCamera,
+        onOpenStickers = onOpenStickers,
+        onOpenMenu = onOpenMenu,
+        onOpenSeatsOrRequests = onOpenSeatsOrRequests,
+        onJoinSeatRequest = onJoinSeatRequest,
+        onOpenGift = onOpenGift
+    )
+}
+

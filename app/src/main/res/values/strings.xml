@@ -41,12 +41,16 @@
     <string name="network_reconnecting_pill">Reconnecting…</string>
     <string name="network_back_online_pill">Back online</string>
     <string name="network_weak_connection_pill">Weak connection</string>
+    <string name="network_server_unavailable_pill">Server unavailable · Retrying…</string>
+    <string name="network_slow_server_pill">Slow server response…</string>
     <string name="network_action_blocked_offline">No internet connection. Please check your internet and try again.</string>
     <string name="network_gift_blocked_weak">Weak connection. Please check your internet and try again.</string>
     <string name="gift_pending_reconcile_title">Gift confirmation pending</string>
     <string name="gift_pending_reconcile_subtitle">Verify status before sending again.</string>
     <string name="gift_check_status_button">Check Status</string>
+    <string name="message_sending_label">Sending…</string>
     <string name="message_failed_retry">Failed · Retry</string>
+    <string name="message_dismiss_action">Dismiss failed message</string>
     <string name="auth_signin_title">Welcome Back</string>
     <string name="auth_signin_subtitle">Sign in to join live stages, parties, and creator gifts.</string>
     <string name="auth_email_label">Email Address</string>

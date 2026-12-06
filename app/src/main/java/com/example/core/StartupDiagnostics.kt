@@ -220,12 +220,7 @@ object StartupDiagnostics {
 
     fun exportReportFile(context: Context): File = File(diagDir(context), EXPORT_FILE_NAME)
 
-    fun formatUtcIso(epochMs: Long): String {
-        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
-            timeZone = TimeZone.getTimeZone("UTC")
-        }
-        return sdf.format(Date(epochMs))
-    }
+    fun formatUtcIso(epochMs: Long): String = TimeUtils.formatIsoMillisUtc(epochMs)
 
     private fun processUptimeMs(): Long {
         val elapsed = SystemClock.elapsedRealtime()

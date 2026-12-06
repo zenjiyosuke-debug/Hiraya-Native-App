@@ -19,6 +19,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+private val cycleDateKeyFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+    SimpleDateFormat("yyyy-MM-dd", Locale.US)
+}
+
 data class CycleWindow(
     val dateKey: String,
     val cycleStartAtMs: Long,
@@ -84,7 +88,9 @@ object RoomDailyTaskEngine {
             add(Calendar.DAY_OF_YEAR, 1)
         }
 
-        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+        val fmt = (cycleDateKeyFmt.get() ?: SimpleDateFormat("yyyy-MM-dd", Locale.US)).apply {
+            if (timeZone.id != tz.id) timeZone = tz
+        }
         val dateKey = fmt.format(Date(cycleStartCal.timeInMillis))
         val cycleStartAtMs = cycleStartCal.timeInMillis
         val cycleEndAtMs = cycleEndCal.timeInMillis

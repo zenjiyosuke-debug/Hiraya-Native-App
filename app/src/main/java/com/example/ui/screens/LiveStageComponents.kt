@@ -119,6 +119,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -160,6 +161,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.CameraFrameSnapshotCache
+import com.example.core.CameraPipelineConfig
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
@@ -2094,7 +2096,7 @@ private fun YouTubeStageHostTile(
                 key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostTrack,
-                        mirror = isHost && useFrontCamera,
+                        mirror = CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
@@ -2360,7 +2362,7 @@ private fun YouTubeStageGuestTile(
                     key(room.id, occupant.uid) {
                         LiveKitVideoRendererView(
                             track = guestTrack,
-                            mirror = isLocalGuest && useFrontCamera,
+                            mirror = CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO,
                             filterId = if (isLocalGuest) filterId else "none",
                             beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                             fillLightMode = if (isLocalGuest) fillLightMode else "off",
@@ -2886,7 +2888,7 @@ private fun StageHostVideoTile(
                 key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
                         track = hostTrack,
-                        mirror = isHost && useFrontCamera,
+                        mirror = CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO,
                         filterId = if (isHost) filterId else "none",
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
@@ -3300,7 +3302,7 @@ private fun StageMultiGuestSeatCard(
                         key(room.id, occupant?.uid ?: seatIdx) {
                             LiveKitVideoRendererView(
                                 track = guestTrack,
-                                mirror = isLocalGuest && useFrontCamera,
+                                mirror = CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO,
                                 filterId = if (isLocalGuest) filterId else "none",
                                 beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                                 fillLightMode = if (isLocalGuest) fillLightMode else "off",
@@ -4103,7 +4105,9 @@ internal fun LiveBottomInputToolbar(
 
     if (showExpanded) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -4202,7 +4206,9 @@ internal fun LiveBottomInputToolbar(
     } else {
         // Bigo-style dark translucent circular action icons + Join pill + right-side gift dock
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(7.dp)
         ) {
@@ -4455,6 +4461,19 @@ private fun JoinRaiseHandIcon(
     }
 }
 
+private val GiftFireflyColors = listOf(
+    Color(0xFFFEF08A),
+    Color(0xFFF3C35F),
+    Color(0xFFA5F3FC),
+    Color(0xFFFDE047)
+)
+private val GiftFireflySeedOffsets = floatArrayOf(0.4f, 1.95f, 3.3f, 4.85f)
+private val GiftFrontFaceColors = listOf(Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFF92400E))
+private val GiftRightFaceColors = listOf(Color(0xFF78350F), Color(0xFF451A03), Color(0xFF1C1208))
+private val GiftLidFrontColors = listOf(Color(0xFFFDE047), Color(0xFFF59E0B))
+private val GiftLidRightColors = listOf(Color(0xFFB45309), Color(0xFF78350F))
+private val GiftLidTopColors = listOf(Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFD97706))
+
 @Composable
 private fun AnimatedGiftBoxIcon(
     modifier: Modifier = Modifier
@@ -4463,7 +4482,7 @@ private fun AnimatedGiftBoxIcon(
     val isLowEnd = remember(context) { DevicePerformance.isLowEndDevice(context) }
     val density = LocalDensity.current
     val transition = rememberInfiniteTransition(label = "gift_box_3d")
-    val bounce by transition.animateFloat(
+    val bounceState = transition.animateFloat(
         initialValue = 0.95f,
         targetValue = 1.06f,
         animationSpec = infiniteRepeatable(
@@ -4472,10 +4491,10 @@ private fun AnimatedGiftBoxIcon(
         ),
         label = "gift_scale"
     )
-    val phase = if (isLowEnd) {
-        0f
+    val phaseState: androidx.compose.runtime.State<Float> = if (isLowEnd) {
+        remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     } else {
-        val animPhase by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0f,
             targetValue = 6.2831855f,
             animationSpec = infiniteRepeatable(
@@ -4484,210 +4503,208 @@ private fun AnimatedGiftBoxIcon(
             ),
             label = "gift_fireflies_phase"
         )
-        animPhase
     }
-    val lidPop = ((bounce - 0.95f) / 0.11f).coerceIn(0f, 1f)
-    val zTilt = if (isLowEnd) 0f else sin(phase) * 4f
 
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
         if (!isLowEnd) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
-                val maxOrbit = size.minDimension * 0.42f
-                val fireflyColors = listOf(
-                    Color(0xFFFEF08A),
-                    Color(0xFFF3C35F),
-                    Color(0xFFA5F3FC),
-                    Color(0xFFFDE047)
-                )
-                val seedOffsets = floatArrayOf(0.4f, 1.95f, 3.3f, 4.85f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawBehind {
+                        val phase = phaseState.value
+                        val cx = size.width * 0.5f
+                        val cy = size.height * 0.5f
+                        val maxOrbit = size.minDimension * 0.42f
+                        val baseR = 0.75.dp.toPx()
+                        val altR = 0.25.dp.toPx()
 
-                for (i in 0 until 4) {
-                    val seed = seedOffsets[i]
-                    val driftX = cos(phase + seed) * 0.72f
-                    val driftY = sin(phase * 2f + seed * 1.3f) * 0.68f
-                    val px = cx + driftX * maxOrbit
-                    val py = cy + driftY * maxOrbit
+                        for (i in 0 until 4) {
+                            val seed = GiftFireflySeedOffsets[i]
+                            val driftX = cos(phase + seed) * 0.72f
+                            val driftY = sin(phase * 2f + seed * 1.3f) * 0.68f
+                            val px = cx + driftX * maxOrbit
+                            val py = cy + driftY * maxOrbit
 
-                    val breath = ((sin(phase * 2f + seed * 2.1f) + 1f) * 0.5f).coerceIn(0f, 1f)
-                    val fireflyAlpha = breath * breath
-                    if (fireflyAlpha > 0.04f) {
-                        val coreR = (0.75.dp.toPx() + (i % 2) * 0.25.dp.toPx()) * (0.7f + 0.3f * breath)
-                        val col = fireflyColors[i]
-                        drawCircle(
-                            color = col.copy(alpha = fireflyAlpha * 0.34f),
-                            radius = coreR * 2.4f,
-                            center = Offset(px, py)
+                            val breath = ((sin(phase * 2f + seed * 2.1f) + 1f) * 0.5f).coerceIn(0f, 1f)
+                            val fireflyAlpha = breath * breath
+                            if (fireflyAlpha > 0.04f) {
+                                val coreR = (baseR + (i % 2) * altR) * (0.7f + 0.3f * breath)
+                                val col = GiftFireflyColors[i]
+                                drawCircle(
+                                    color = col.copy(alpha = fireflyAlpha * 0.34f),
+                                    radius = coreR * 2.4f,
+                                    center = Offset(px, py)
+                                )
+                                drawCircle(
+                                    color = Color.White.copy(alpha = fireflyAlpha * 0.92f),
+                                    radius = coreR * 0.85f,
+                                    center = Offset(px, py)
+                                )
+                            }
+                        }
+                    }
+            )
+        }
+
+        // 3D Isometric Animated Gift Box (all animation reads deferred to graphicsLayer + draw phase)
+        val densityPx = density.density
+        Box(
+            modifier = Modifier
+                .size(21.dp)
+                .graphicsLayer {
+                    val bounce = bounceState.value
+                    val lidPop = ((bounce - 0.95f) / 0.11f).coerceIn(0f, 1f)
+                    scaleX = bounce
+                    scaleY = bounce
+                    rotationZ = if (isLowEnd) 0f else sin(phaseState.value) * 4f
+                    translationY = -lidPop * 1.3f * densityPx
+                }
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val cx = w * 0.50f
+                    val rimDrop = h * 0.11f
+
+                    // Static base geometry & brushes built once per size
+                    val frontFaceBrush = Brush.linearGradient(GiftFrontFaceColors)
+                    val rightFaceBrush = Brush.linearGradient(GiftRightFaceColors)
+                    val lidFrontBrush = Brush.horizontalGradient(GiftLidFrontColors)
+                    val lidRightBrush = Brush.horizontalGradient(GiftLidRightColors)
+                    val lidTopBrush = Brush.linearGradient(GiftLidTopColors)
+                    val lidOutlineStroke = Stroke(width = 0.7.dp.toPx())
+                    val bowStroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
+                    val lidRibbonStrokePx = 1.8.dp.toPx()
+                    val bowKnotRadiusPx = 1.8.dp.toPx()
+
+                    val frontFace = Path().apply {
+                        moveTo(w * 0.14f, h * 0.44f)
+                        lineTo(cx, h * 0.56f)
+                        lineTo(cx, h * 0.90f)
+                        lineTo(w * 0.14f, h * 0.77f)
+                        close()
+                    }
+                    val rightFace = Path().apply {
+                        moveTo(cx, h * 0.56f)
+                        lineTo(w * 0.86f, h * 0.44f)
+                        lineTo(w * 0.86f, h * 0.77f)
+                        lineTo(cx, h * 0.90f)
+                        close()
+                    }
+                    val leftRibbon = Path().apply {
+                        moveTo(w * 0.29f, h * 0.495f)
+                        lineTo(w * 0.36f, h * 0.517f)
+                        lineTo(w * 0.36f, h * 0.848f)
+                        lineTo(w * 0.29f, h * 0.822f)
+                        close()
+                    }
+                    val rightRibbon = Path().apply {
+                        moveTo(w * 0.64f, h * 0.517f)
+                        lineTo(w * 0.71f, h * 0.495f)
+                        lineTo(w * 0.71f, h * 0.822f)
+                        lineTo(w * 0.64f, h * 0.848f)
+                        close()
+                    }
+
+                    // Reusable lid paths (reset per frame, zero heap allocations during animation)
+                    val lidFrontRim = Path()
+                    val lidRightRim = Path()
+                    val lidTopFace = Path()
+                    val leftBow = Path()
+                    val rightBow = Path()
+
+                    onDrawBehind {
+                        val lidPop = ((bounceState.value - 0.95f) / 0.11f).coerceIn(0f, 1f)
+                        val lift = lidPop * h * 0.08f
+
+                        if (lidPop > 0.15f) {
+                            drawOval(
+                                color = Color(0xFFFDE047).copy(alpha = 0.45f * lidPop),
+                                topLeft = Offset(w * 0.22f, h * 0.34f - lift * 0.4f),
+                                size = Size(w * 0.56f, h * 0.14f)
+                            )
+                        }
+
+                        drawPath(path = frontFace, brush = frontFaceBrush)
+                        drawPath(path = rightFace, brush = rightFaceBrush)
+                        drawPath(leftRibbon, color = Color(0xFFFDE047))
+                        drawPath(rightRibbon, color = Color(0xFFF59E0B))
+
+                        val lidTopY = h * 0.25f - lift
+                        val lidMidY = h * 0.39f - lift
+                        val lidSideY = h * 0.32f - lift
+
+                        lidFrontRim.reset()
+                        lidFrontRim.moveTo(w * 0.10f, lidSideY)
+                        lidFrontRim.lineTo(cx, lidMidY)
+                        lidFrontRim.lineTo(cx, lidMidY + rimDrop)
+                        lidFrontRim.lineTo(w * 0.10f, lidSideY + rimDrop)
+                        lidFrontRim.close()
+                        drawPath(path = lidFrontRim, brush = lidFrontBrush)
+
+                        lidRightRim.reset()
+                        lidRightRim.moveTo(cx, lidMidY)
+                        lidRightRim.lineTo(w * 0.90f, lidSideY)
+                        lidRightRim.lineTo(w * 0.90f, lidSideY + rimDrop)
+                        lidRightRim.lineTo(cx, lidMidY + rimDrop)
+                        lidRightRim.close()
+                        drawPath(path = lidRightRim, brush = lidRightBrush)
+
+                        lidTopFace.reset()
+                        lidTopFace.moveTo(cx, lidTopY)
+                        lidTopFace.lineTo(w * 0.90f, lidSideY)
+                        lidTopFace.lineTo(cx, lidMidY)
+                        lidTopFace.lineTo(w * 0.10f, lidSideY)
+                        lidTopFace.close()
+                        drawPath(path = lidTopFace, brush = lidTopBrush)
+                        drawPath(
+                            path = lidTopFace,
+                            color = Color.White.copy(alpha = 0.45f),
+                            style = lidOutlineStroke
                         )
+
+                        drawLine(
+                            color = Color(0xFFFEF08A),
+                            start = Offset(w * 0.30f, (lidTopY + lidSideY) * 0.5f),
+                            end = Offset(w * 0.70f, (lidSideY + lidMidY) * 0.5f),
+                            strokeWidth = lidRibbonStrokePx,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = Color(0xFFFACC15),
+                            start = Offset(w * 0.70f, (lidTopY + lidSideY) * 0.5f),
+                            end = Offset(w * 0.30f, (lidSideY + lidMidY) * 0.5f),
+                            strokeWidth = lidRibbonStrokePx,
+                            cap = StrokeCap.Round
+                        )
+
+                        val bowBaseY = lidTopY + h * 0.05f
+                        leftBow.reset()
+                        leftBow.moveTo(cx, bowBaseY)
+                        leftBow.cubicTo(
+                            w * 0.25f, lidTopY - h * 0.16f,
+                            w * 0.23f, bowBaseY + h * 0.05f,
+                            cx, bowBaseY
+                        )
+                        rightBow.reset()
+                        rightBow.moveTo(cx, bowBaseY)
+                        rightBow.cubicTo(
+                            w * 0.75f, lidTopY - h * 0.16f,
+                            w * 0.77f, bowBaseY + h * 0.05f,
+                            cx, bowBaseY
+                        )
+                        drawPath(leftBow, color = Color(0xFFFDE047), style = bowStroke)
+                        drawPath(rightBow, color = Color(0xFFF59E0B), style = bowStroke)
                         drawCircle(
-                            color = Color.White.copy(alpha = fireflyAlpha * 0.92f),
-                            radius = coreR * 0.85f,
-                            center = Offset(px, py)
+                            color = Color(0xFFFEF08A),
+                            radius = bowKnotRadiusPx,
+                            center = Offset(cx, bowBaseY)
                         )
                     }
                 }
-            }
-        }
-
-        // 3D Isometric Animated Gift Box
-        Canvas(
-            modifier = Modifier
-                .size(21.dp)
-                .graphicsLayer(
-                    scaleX = bounce,
-                    scaleY = bounce,
-                    rotationZ = zTilt,
-                    translationY = -lidPop * 1.3f * density.density
-                )
-        ) {
-            val w = size.width
-            val h = size.height
-            val cx = w * 0.50f
-            val lift = lidPop * h * 0.08f
-
-            if (lidPop > 0.15f) {
-                drawOval(
-                    color = Color(0xFFFDE047).copy(alpha = 0.45f * lidPop),
-                    topLeft = Offset(w * 0.22f, h * 0.34f - lift * 0.4f),
-                    size = Size(w * 0.56f, h * 0.14f)
-                )
-            }
-
-            // 3D Base Front-Left Face
-            val frontFace = Path().apply {
-                moveTo(w * 0.14f, h * 0.44f)
-                lineTo(cx, h * 0.56f)
-                lineTo(cx, h * 0.90f)
-                lineTo(w * 0.14f, h * 0.77f)
-                close()
-            }
-            drawPath(
-                path = frontFace,
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFFF59E0B), Color(0xFFD97706), Color(0xFF92400E))
-                )
-            )
-
-            // 3D Base Right Side Face (darker for depth)
-            val rightFace = Path().apply {
-                moveTo(cx, h * 0.56f)
-                lineTo(w * 0.86f, h * 0.44f)
-                lineTo(w * 0.86f, h * 0.77f)
-                lineTo(cx, h * 0.90f)
-                close()
-            }
-            drawPath(
-                path = rightFace,
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFF78350F), Color(0xFF451A03), Color(0xFF1C1208))
-                )
-            )
-
-            // Golden Vertical Ribbons on both 3D faces
-            val leftRibbon = Path().apply {
-                moveTo(w * 0.29f, h * 0.495f)
-                lineTo(w * 0.36f, h * 0.517f)
-                lineTo(w * 0.36f, h * 0.848f)
-                lineTo(w * 0.29f, h * 0.822f)
-                close()
-            }
-            drawPath(leftRibbon, color = Color(0xFFFDE047))
-
-            val rightRibbon = Path().apply {
-                moveTo(w * 0.64f, h * 0.517f)
-                lineTo(w * 0.71f, h * 0.495f)
-                lineTo(w * 0.71f, h * 0.822f)
-                lineTo(w * 0.64f, h * 0.848f)
-                close()
-            }
-            drawPath(rightRibbon, color = Color(0xFFF59E0B))
-
-            // 3D Popping Lid (Top Diamond + Front Rim + Right Rim)
-            val lidTopY = h * 0.25f - lift
-            val lidMidY = h * 0.39f - lift
-            val lidSideY = h * 0.32f - lift
-            val rimDrop = h * 0.11f
-
-            val lidFrontRim = Path().apply {
-                moveTo(w * 0.10f, lidSideY)
-                lineTo(cx, lidMidY)
-                lineTo(cx, lidMidY + rimDrop)
-                lineTo(w * 0.10f, lidSideY + rimDrop)
-                close()
-            }
-            drawPath(
-                path = lidFrontRim,
-                brush = Brush.horizontalGradient(listOf(Color(0xFFFDE047), Color(0xFFF59E0B)))
-            )
-
-            val lidRightRim = Path().apply {
-                moveTo(cx, lidMidY)
-                lineTo(w * 0.90f, lidSideY)
-                lineTo(w * 0.90f, lidSideY + rimDrop)
-                lineTo(cx, lidMidY + rimDrop)
-                close()
-            }
-            drawPath(
-                path = lidRightRim,
-                brush = Brush.horizontalGradient(listOf(Color(0xFFB45309), Color(0xFF78350F)))
-            )
-
-            val lidTopFace = Path().apply {
-                moveTo(cx, lidTopY)
-                lineTo(w * 0.90f, lidSideY)
-                lineTo(cx, lidMidY)
-                lineTo(w * 0.10f, lidSideY)
-                close()
-            }
-            drawPath(
-                path = lidTopFace,
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFD97706))
-                )
-            )
-            drawPath(
-                path = lidTopFace,
-                color = Color.White.copy(alpha = 0.45f),
-                style = Stroke(width = 0.7.dp.toPx())
-            )
-
-            // Crossed Gold Ribbon on 3D Lid Top
-            drawLine(
-                color = Color(0xFFFEF08A),
-                start = Offset(w * 0.30f, (lidTopY + lidSideY) * 0.5f),
-                end = Offset(w * 0.70f, (lidSideY + lidMidY) * 0.5f),
-                strokeWidth = 1.8.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = Color(0xFFFACC15),
-                start = Offset(w * 0.70f, (lidTopY + lidSideY) * 0.5f),
-                end = Offset(w * 0.30f, (lidSideY + lidMidY) * 0.5f),
-                strokeWidth = 1.8.dp.toPx(),
-                cap = StrokeCap.Round
-            )
-
-            // 3D Ribbon Bow Loops on Top
-            val bowBaseY = lidTopY + h * 0.05f
-            val leftBow = Path().apply {
-                moveTo(cx, bowBaseY)
-                cubicTo(w * 0.25f, lidTopY - h * 0.16f, w * 0.23f, bowBaseY + h * 0.05f, cx, bowBaseY)
-            }
-            val rightBow = Path().apply {
-                moveTo(cx, bowBaseY)
-                cubicTo(w * 0.75f, lidTopY - h * 0.16f, w * 0.77f, bowBaseY + h * 0.05f, cx, bowBaseY)
-            }
-            drawPath(leftBow, color = Color(0xFFFDE047), style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round))
-            drawPath(rightBow, color = Color(0xFFF59E0B), style = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round))
-            drawCircle(
-                color = Color(0xFFFEF08A),
-                radius = 1.8.dp.toPx(),
-                center = Offset(cx, bowBaseY)
-            )
-        }
+        )
     }
 }
+

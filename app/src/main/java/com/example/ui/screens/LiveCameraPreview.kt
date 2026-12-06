@@ -1,9 +1,11 @@
 package com.example.ui.screens
 
 import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.TotalCaptureResult
 import android.util.Range
 import android.view.ViewGroup
 import androidx.annotation.OptIn
@@ -11,6 +13,7 @@ import androidx.camera.camera2.interop.Camera2Interop
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -102,8 +105,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.Observer
 import com.example.data.model.BeautyAdjustState
 import com.example.core.CameraFrameSnapshotCache
+import com.example.core.CameraPipelineConfig
 import com.example.core.DevicePerformance
 import com.example.core.DeviceTier
+import com.example.core.LocalNetworkAppState
+import com.example.core.VideoFpsSampleTracker
 import com.example.ui.theme.HirayaChampagneGold
 import com.example.ui.theme.HirayaCyan
 import com.example.ui.theme.HirayaEmerald
@@ -564,34 +570,14 @@ fun resolvePreferredHighFpsRange(
     useFrontCamera: Boolean,
     targetMaxFps: Int = 30
 ): Range<Int>? = runCatching {
-    val tierCap = when (DevicePerformance.tier(context)) {
-        DeviceTier.LOW, DeviceTier.MID, DeviceTier.HIGH -> 30
+    val tier = DevicePerformance.tier(context)
+    val tierCap = when (tier) {
+        DeviceTier.HIGH -> 60
+        DeviceTier.MID, DeviceTier.LOW -> 30
     }
     val effectiveMaxFps = targetMaxFps.coerceIn(15, tierCap)
-    val manager = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
-    val targetFacing = if (useFrontCamera) {
-        CameraCharacteristics.LENS_FACING_FRONT
-    } else {
-        CameraCharacteristics.LENS_FACING_BACK
-    }
-    for (id in manager.cameraIdList) {
-        val chars = manager.getCameraCharacteristics(id)
-        if (chars.get(CameraCharacteristics.LENS_FACING) != targetFacing) continue
-        val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES) ?: continue
-        // Prefer steady fixed 30fps [30,30] or tight high-floor [24,30] over wide [15,30]/[7,30] that drag exposure down
-        val exactThirty = ranges
-            .filter { it.upper == effectiveMaxFps }
-            .maxWithOrNull(compareBy<Range<Int>> { it.lower }.thenBy { it.upper })
-        if (exactThirty != null) return exactThirty
-        val withinTarget = ranges.filter { it.upper in 24..effectiveMaxFps }
-        val best = withinTarget
-            .maxWithOrNull(compareBy<Range<Int>> { it.upper }.thenBy { it.lower })
-            ?: ranges.maxWithOrNull(
-                compareBy<Range<Int>> { it.upper.coerceAtMost(effectiveMaxFps) }.thenBy { it.lower }
-            )
-        if (best != null) return best
-    }
-    null
+    val ranges = CameraPipelineConfig.querySupportedFpsRanges(context, useFrontCamera)
+    CameraPipelineConfig.selectOptimalFpsRange(ranges, effectiveMaxFps)
 }.getOrNull()
 
 fun resolveOptimalCameraMaxFps(
@@ -599,8 +585,10 @@ fun resolveOptimalCameraMaxFps(
     useFrontCamera: Boolean,
     targetMaxFps: Int = 30
 ): Int {
-    val tierCap = when (DevicePerformance.tier(context)) {
-        DeviceTier.LOW, DeviceTier.MID, DeviceTier.HIGH -> 30
+    val tier = DevicePerformance.tier(context)
+    val tierCap = when (tier) {
+        DeviceTier.HIGH -> 60
+        DeviceTier.MID, DeviceTier.LOW -> 30
     }
     val effectiveMaxFps = targetMaxFps.coerceIn(15, tierCap)
     val rangeMax = resolvePreferredHighFpsRange(context, useFrontCamera, effectiveMaxFps)?.upper
@@ -708,17 +696,22 @@ fun LiveCameraPreviewSurface(
                     .fillMaxSize()
                     .clipToBounds()
                     .graphicsLayer {
-                        // Un-mirror front camera preview around center so orientation matches true non-mirrored video
-                        scaleX = if (useFrontCamera) -1f else 1f
+                        // Cancel CameraX PreviewView's built-in front-camera mirror so the host
+                        // sees the exact non-mirrored view sent to viewers.
+                        scaleX = if (CameraPipelineConfig.shouldUnmirrorCameraXPreview(useFrontCamera)) -1f else 1f
                         renderEffect = beautyRenderEffect
                     }
             )
+
+            val networkState = LocalNetworkAppState.current
+            val latestNetworkState = androidx.compose.runtime.rememberUpdatedState(networkState)
 
             DisposableEffect(previewViewRef, useFrontCamera, cameraEnabled, hasCameraPermission) {
                 val view = previewViewRef
                 var boundPreview: Preview? = null
                 var cameraProvider: ProcessCameraProvider? = null
                 var disposed = false
+                val captureFpsTracker = VideoFpsSampleTracker()
                 val streamObserver = Observer<PreviewView.StreamState> { state ->
                     if (!disposed && state == PreviewView.StreamState.STREAMING) {
                         isStreamLive = true
@@ -732,14 +725,25 @@ fun LiveCameraPreviewSurface(
                         val provider = runCatching { future.get() }.getOrNull() ?: return@addListener
                         cameraProvider = provider
 
-                        val isLowEnd = DevicePerformance.isLowEndDevice(context)
+                        val deviceTier = DevicePerformance.tier(context)
+                        val supportedRanges = CameraPipelineConfig.querySupportedFpsRanges(context, useFrontCamera)
+                        val profile = CameraPipelineConfig.resolveVideoProfile(
+                            deviceTier = deviceTier,
+                            networkState = latestNetworkState.value,
+                            supportedFpsRanges = supportedRanges,
+                            allow60Fps = true
+                        )
+                        CameraPipelineConfig.recordActiveProfile(
+                            profile = profile,
+                            hardware60FpsSupported = CameraPipelineConfig.supportsHardware60Fps(supportedRanges)
+                        )
+                        // Lock CameraX to 16:9 (matching LiveKit's uncropped 16:9 sensor capture)
+                        // instead of CameraX's default 4:3 so host Setup POV matches viewer POV.
                         val resolutionSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(
                                 ResolutionStrategy(
-                                    android.util.Size(
-                                        if (isLowEnd) 540 else 720,
-                                        if (isLowEnd) 960 else 1280
-                                    ),
+                                    android.util.Size(profile.portraitWidth, profile.portraitHeight),
                                     ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                                 )
                             )
@@ -748,15 +752,30 @@ fun LiveCameraPreviewSurface(
                         val previewBuilder = Preview.Builder()
                             .setResolutionSelector(resolutionSelector)
 
-                        val fpsRange = resolvePreferredHighFpsRange(context, useFrontCamera)
-                        if (fpsRange != null) {
-                            runCatching {
-                                Camera2Interop.Extender(previewBuilder)
-                                    .setCaptureRequestOption(
-                                        CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
-                                        fpsRange
-                                    )
+                        val fpsRange = CameraPipelineConfig.selectOptimalFpsRange(supportedRanges, profile.targetFps)
+                        runCatching {
+                            val extender = Camera2Interop.Extender(previewBuilder)
+                            if (fpsRange != null) {
+                                extender.setCaptureRequestOption(
+                                    CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                                    fpsRange
+                                )
                             }
+                            extender.setSessionCaptureCallback(
+                                object : CameraCaptureSession.CaptureCallback() {
+                                    override fun onCaptureCompleted(
+                                        session: CameraCaptureSession,
+                                        request: CaptureRequest,
+                                        result: TotalCaptureResult
+                                    ) {
+                                        if (!disposed) {
+                                            captureFpsTracker.onFrame()?.let { measured ->
+                                                CameraPipelineConfig.recordCaptureFps(measured)
+                                            }
+                                        }
+                                    }
+                                }
+                            )
                         }
 
                         val preview = previewBuilder.build().also {
@@ -767,22 +786,61 @@ fun LiveCameraPreviewSurface(
                         } else {
                             CameraSelector.DEFAULT_BACK_CAMERA
                         }
-                        val bound = runCatching {
+                        val boundCamera = runCatching {
                             provider.bindToLifecycle(lifecycleOwner, selector, preview)
-                            true
                         }.getOrElse {
                             runCatching {
                                 provider.unbindAll()
-                                val fallbackPreview = Preview.Builder()
+                                val fallbackBuilder = Preview.Builder()
                                     .setResolutionSelector(resolutionSelector)
+                                runCatching {
+                                    val fallbackExt = Camera2Interop.Extender(fallbackBuilder)
+                                    if (fpsRange != null) {
+                                        fallbackExt.setCaptureRequestOption(
+                                            CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE,
+                                            fpsRange
+                                        )
+                                    }
+                                    fallbackExt.setSessionCaptureCallback(
+                                        object : CameraCaptureSession.CaptureCallback() {
+                                            override fun onCaptureCompleted(
+                                                session: CameraCaptureSession,
+                                                request: CaptureRequest,
+                                                result: TotalCaptureResult
+                                            ) {
+                                                if (!disposed) {
+                                                    captureFpsTracker.onFrame()?.let { measured ->
+                                                        CameraPipelineConfig.recordCaptureFps(measured)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                val fallbackPreview = fallbackBuilder
                                     .build().also { p -> p.surfaceProvider = view.surfaceProvider }
-                                provider.bindToLifecycle(lifecycleOwner, selector, fallbackPreview)
+                                val cam = provider.bindToLifecycle(lifecycleOwner, selector, fallbackPreview)
                                 boundPreview = fallbackPreview
-                                true
-                            }.getOrDefault(false)
+                                cam
+                            }.getOrNull()
                         }
-                        if (bound && boundPreview == null) {
-                            boundPreview = preview
+                        if (boundCamera != null) {
+                            // Explicitly lock zoom ratio to 1.0x so no unintended digital zoom is active
+                            runCatching {
+                                val zoomState = boundCamera.cameraInfo.zoomState.value
+                                val targetZoom = if (zoomState != null) {
+                                    CameraPipelineConfig.resolveSafeZoomRatio(
+                                        minZoomRatio = zoomState.minZoomRatio,
+                                        maxZoomRatio = zoomState.maxZoomRatio
+                                    )
+                                } else {
+                                    CameraPipelineConfig.DEFAULT_CAMERA_ZOOM_RATIO
+                                }
+                                boundCamera.cameraControl.setZoomRatio(targetZoom)
+                            }
+                            if (boundPreview == null) {
+                                boundPreview = preview
+                            }
                         }
                         if (disposed && boundPreview != null) {
                             val stale = boundPreview
@@ -794,6 +852,8 @@ fun LiveCameraPreviewSurface(
                 }
                 onDispose {
                     disposed = true
+                    captureFpsTracker.reset()
+                    CameraPipelineConfig.recordCaptureFps(0)
                     if (view != null) {
                         runCatching { view.previewStreamState.removeObserver(streamObserver) }
                         if (latestCameraEnabled.value) {
@@ -801,7 +861,7 @@ fun LiveCameraPreviewSurface(
                                 CameraFrameSnapshotCache.putBitmap(
                                     key = snapshotKey,
                                     source = view.bitmap,
-                                    flipHorizontal = useFrontCamera,
+                                    flipHorizontal = CameraPipelineConfig.shouldFlipCameraXSnapshot(useFrontCamera),
                                     alsoStoreAsLocal = true
                                 )
                             }
@@ -928,7 +988,7 @@ fun StageEffectOverlayLayer(
             "sparkles", "floating_hearts" -> {
                 val glyph = if (effectId == "floating_hearts") "💗" else "✨"
                 val infinite = rememberInfiniteTransition(label = "stage_effect")
-                val drift by infinite.animateFloat(
+                val driftState = infinite.animateFloat(
                     initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
@@ -944,21 +1004,21 @@ fun StageEffectOverlayLayer(
                         fontSize = 18.sp,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .graphicsLayer { translationY = drift * 14f * densityPx }
+                            .graphicsLayer { translationY = driftState.value * 14f * densityPx }
                     )
                     Text(
                         text = glyph,
                         fontSize = 22.sp,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .graphicsLayer { translationY = (1f - drift) * 16f * densityPx }
+                            .graphicsLayer { translationY = (1f - driftState.value) * 16f * densityPx }
                     )
                     Text(
                         text = glyph,
                         fontSize = 16.sp,
                         modifier = Modifier
                             .align(Alignment.CenterStart)
-                            .graphicsLayer { translationY = (0.5f - drift) * 14f * densityPx }
+                            .graphicsLayer { translationY = (0.5f - driftState.value) * 14f * densityPx }
                     )
                 }
             }
@@ -1024,11 +1084,11 @@ fun MicWaveAvatarRing(
     }
 
     val shouldAnimate = animated && isSpeaking
-    val phaseA: Float
-    val pulseNorm: Float
+    val phaseState: androidx.compose.runtime.State<Float>
+    val pulseState: androidx.compose.runtime.State<Float>
     if (shouldAnimate) {
         val transition = rememberInfiniteTransition(label = "mic_neon_wave")
-        val a by transition.animateFloat(
+        phaseState = transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -1037,7 +1097,7 @@ fun MicWaveAvatarRing(
             ),
             label = "wave_cycle"
         )
-        val p by transition.animateFloat(
+        pulseState = transition.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
@@ -1046,11 +1106,10 @@ fun MicWaveAvatarRing(
             ),
             label = "wave_pulse"
         )
-        phaseA = a
-        pulseNorm = p
     } else {
-        phaseA = 0f
-        pulseNorm = 0f
+        val zeroState = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        phaseState = zeroState
+        pulseState = zeroState
     }
 
     Box(
@@ -1063,14 +1122,16 @@ fun MicWaveAvatarRing(
                 val maxExpand = (baseR * 0.34f).coerceAtLeast(3.dp.toPx())
                 val compactScale = if (size <= 36.dp) 0.72f else 1f
                 val neonBrush = Brush.sweepGradient(colors = palette, center = center)
-                val softGlowWidth = (5.0f * compactScale).dp.toPx()
-                val innerStrokeWidth = (2.1f * compactScale).dp.toPx()
-                val idleStrokeWidth = (1.5f * compactScale).dp.toPx()
+                val softGlowStroke = Stroke(width = (5.0f * compactScale).dp.toPx())
+                val innerStroke = Stroke(width = (2.1f * compactScale).dp.toPx())
+                val idleStroke = Stroke(width = (1.5f * compactScale).dp.toPx())
                 val outerGlowRadius = innerR + (1.4f * compactScale).dp.toPx()
 
                 onDrawBehind {
-                    val spinDeg = phaseA * 360f
                     if (shouldAnimate) {
+                        val phaseA = phaseState.value
+                        val pulseNorm = pulseState.value
+                        val spinDeg = phaseA * 360f
                         val r1 = phaseA
                         val r2 = (phaseA + 0.5f) % 1f
                         val softAlpha = (0.28f + 0.14f * pulseNorm).coerceIn(0f, 1f)
@@ -1083,7 +1144,7 @@ fun MicWaveAvatarRing(
                                 radius = outerGlowRadius,
                                 center = center,
                                 alpha = softAlpha,
-                                style = Stroke(width = softGlowWidth)
+                                style = softGlowStroke
                             )
                             drawCircle(
                                 brush = neonBrush,
@@ -1103,7 +1164,7 @@ fun MicWaveAvatarRing(
                                 brush = neonBrush,
                                 radius = innerR + (0.6f * pulseNorm * compactScale).dp.toPx(),
                                 center = center,
-                                style = Stroke(width = innerStrokeWidth)
+                                style = innerStroke
                             )
                         }
                     } else if (voiceWaveId != "none") {
@@ -1112,7 +1173,7 @@ fun MicWaveAvatarRing(
                             radius = innerR * 1.02f,
                             center = center,
                             alpha = if (isSpeaking) 0.78f else 0.42f,
-                            style = Stroke(width = idleStrokeWidth)
+                            style = idleStroke
                         )
                     }
                 }

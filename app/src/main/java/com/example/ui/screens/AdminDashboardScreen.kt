@@ -68,6 +68,7 @@ import com.example.ui.components.HirayaGradientButton
 import com.example.ui.components.LiveBadge
 import com.example.ui.components.NeonBorderCard
 import com.example.ui.components.RoleBadge
+import com.example.ui.components.stableNavigationBarsPadding
 import com.example.ui.theme.HirayaBorder
 import com.example.ui.theme.HirayaCrimson
 import com.example.ui.theme.HirayaCyan
@@ -151,7 +152,7 @@ fun AdminDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
+                .stableNavigationBarsPadding()
         ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),

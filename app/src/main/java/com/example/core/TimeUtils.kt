@@ -56,6 +56,10 @@ object TimeUtils {
         SimpleDateFormat("MMM d", Locale.US).apply { timeZone = utcTz }
     }
 
+    private val dayMonthYearFmt: ThreadLocal<SimpleDateFormat> = ThreadLocal.withInitial {
+        SimpleDateFormat("dd/MM/yyyy", Locale.US)
+    }
+
     fun getManilaDateKey(nowMs: Long = System.currentTimeMillis()): String {
         val fmt = manilaDateFmt.get()
             ?: SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = manilaTz }
@@ -129,6 +133,14 @@ object TimeUtils {
     fun formatIsoMillisUtc(millis: Long): String {
         val fmt = utcIsoMillisFmt.get()
             ?: SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = utcTz }
+        return fmt.format(Date(millis))
+    }
+
+    fun formatDayMonthYear(millis: Long): String {
+        val defaultTz = TimeZone.getDefault()
+        val fmt = (dayMonthYearFmt.get() ?: SimpleDateFormat("dd/MM/yyyy", Locale.US)).apply {
+            if (timeZone.id != defaultTz.id) timeZone = defaultTz
+        }
         return fmt.format(Date(millis))
     }
 
