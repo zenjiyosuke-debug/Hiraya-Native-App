@@ -465,16 +465,27 @@ class LiveKitRoomController(
 
                         is RoomEvent.ParticipantDisconnected -> {
                             val leftUid = event.participant.identity?.value?.trim()
-                            if (!leftUid.isNullOrBlank() && leftUid in _mediaStatesByUid.value) {
-                                _mediaStatesByUid.value = _mediaStatesByUid.value - leftUid
+                            if (!leftUid.isNullOrBlank()) {
+                                CameraFrameSnapshotCache.clear(leftUid)
+                                if (leftUid in _mediaStatesByUid.value) {
+                                    _mediaStatesByUid.value = _mediaStatesByUid.value - leftUid
+                                }
+                            }
+                            refreshVideoTracks()
+                        }
+
+                        is RoomEvent.TrackMuted -> {
+                            if (event.publication.source == Track.Source.CAMERA) {
+                                event.participant.identity?.value?.trim()?.let { uid ->
+                                    CameraFrameSnapshotCache.clear(uid)
+                                }
                             }
                             refreshVideoTracks()
                         }
 
                         is RoomEvent.TrackSubscribed,
                         is RoomEvent.TrackStreamStateChanged,
-                        is RoomEvent.TrackSubscriptionPermissionChanged,
-                        is RoomEvent.TrackMuted -> refreshVideoTracks()
+                        is RoomEvent.TrackSubscriptionPermissionChanged -> refreshVideoTracks()
 
                         is RoomEvent.ActiveSpeakersChanged -> {
                             lastReportedSpeakersFromEvent = event.speakers
@@ -529,6 +540,9 @@ class LiveKitRoomController(
                                             expectedHostUid = currentHostUid
                                         )
                                         if (decoded != null) {
+                                            if (!decoded.isCameraOn || decoded.seatIndex == SEAT_INDEX_LEFT) {
+                                                CameraFrameSnapshotCache.clear(decoded.uid)
+                                            }
                                             _mediaStatesByUid.value = mergeMediaState(_mediaStatesByUid.value, decoded)
                                         }
                                     }
@@ -1153,7 +1167,7 @@ class LiveKitRoomController(
                 _isAcquiringLocalCamera.value = true
                 if (justStartedAcquiring) {
                     // Brief handoff yield so Compose's local CameraX preview releases Camera2 cleanly before WebRTC opens it
-                    delay(65L)
+                    delay(35L)
                     if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) {
                         _isAcquiringLocalCamera.value = false
                         return
@@ -1324,6 +1338,11 @@ class LiveKitRoomController(
         if (_mediaStatesByUid.value.isNotEmpty()) _mediaStatesByUid.value = emptyMap()
         if (_isAcquiringLocalCamera.value) _isAcquiringLocalCamera.value = false
         if (_youtubeStateByRoom.value.isNotEmpty()) _youtubeStateByRoom.value = emptyMap()
+        if (cancelInFlight) {
+            CameraFrameSnapshotCache.clearAll()
+        } else {
+            CameraFrameSnapshotCache.clearRemote()
+        }
         hostedYouTubeState = null
         hasExplicitHostedYouTubeUpdate = false
         localPublishedMediaState = null

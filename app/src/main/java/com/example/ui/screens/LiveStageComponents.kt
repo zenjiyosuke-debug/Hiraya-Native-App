@@ -100,7 +100,6 @@ import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -160,6 +159,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.CameraFrameSnapshotCache
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
@@ -2080,6 +2080,16 @@ private fun YouTubeStageHostTile(
             .clipToBounds()
     ) {
         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            val cachedHostFrame = if (
+                !room.typeEnum.isVoiceOnly &&
+                !showHostLiveKitVideo &&
+                !showHostLocalCamera &&
+                ((isHost && hostCameraEnabled && hasCameraPermission) || (!isHost && hostCameraEnabled && !hostExplicitlyCameraOff))
+            ) {
+                CameraFrameSnapshotCache.getForParticipant(room.hostUid, fallbackToLocal = isHost)
+            } else {
+                null
+            }
             if (showHostLiveKitVideo && hostTrack != null) {
                 key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
@@ -2089,6 +2099,7 @@ private fun YouTubeStageHostTile(
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
                         participantUid = room.hostUid,
+                        isLocalParticipant = isHost,
                         reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
                         onFirstFrameRendered = onCameraFirstFrameRendered,
@@ -2097,33 +2108,18 @@ private fun YouTubeStageHostTile(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    MicWaveAvatarRing(
-                                        voiceWaveId = voiceWaveId,
-                                        isSpeaking = effectiveHostSpeaking,
-                                        size = ringSize,
-                                        animated = effectiveHostSpeaking
-                                    ) {
-                                        HirayaAvatar(
-                                            imageUrl = room.hostAvatar,
-                                            displayName = room.hostName,
-                                            size = avatarSize,
-                                            showRing = false
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(15.dp)
-                                            .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(9.dp),
-                                            strokeWidth = 1.5.dp,
-                                            color = HirayaCyan
-                                        )
-                                    }
+                                MicWaveAvatarRing(
+                                    voiceWaveId = voiceWaveId,
+                                    isSpeaking = effectiveHostSpeaking,
+                                    size = ringSize,
+                                    animated = effectiveHostSpeaking
+                                ) {
+                                    HirayaAvatar(
+                                        imageUrl = room.hostAvatar,
+                                        displayName = room.hostName,
+                                        size = avatarSize,
+                                        showRing = false
+                                    )
                                 }
                             }
                         },
@@ -2139,46 +2135,34 @@ private fun YouTubeStageHostTile(
                     fillLightMode = fillLightMode,
                     effectId = "none",
                     beautyAdjust = beautyAdjust,
+                    snapshotKey = room.hostUid.ifBlank { CameraFrameSnapshotCache.LOCAL_KEY },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (cachedHostFrame != null) {
+                CachedCameraFrameLayer(
+                    frame = cachedHostFrame,
+                    filterId = if (isHost) filterId else "none",
+                    beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                    fillLightMode = if (isHost) fillLightMode else "off",
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                val hostCamConnecting = !room.typeEnum.isVoiceOnly && !hostExplicitlyCameraOff && (
-                    (!isHost && liveKitStatus == LiveKitStatus.CONNECTING) ||
-                        (isHost && hostCameraEnabled && (liveKitStatus == LiveKitStatus.CONNECTED || isAcquiringLocalCamera))
-                    )
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        MicWaveAvatarRing(
-                            voiceWaveId = voiceWaveId,
-                            isSpeaking = effectiveHostSpeaking,
-                            size = ringSize,
-                            animated = effectiveHostSpeaking
-                        ) {
-                            HirayaAvatar(
-                                imageUrl = room.hostAvatar,
-                                displayName = room.hostName,
-                                size = avatarSize,
-                                showRing = false
-                            )
-                        }
-                        if (hostCamConnecting) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(15.dp)
-                                    .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(9.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = HirayaCyan
-                                )
-                            }
-                        }
+                    MicWaveAvatarRing(
+                        voiceWaveId = voiceWaveId,
+                        isSpeaking = effectiveHostSpeaking,
+                        size = ringSize,
+                        animated = effectiveHostSpeaking
+                    ) {
+                        HirayaAvatar(
+                            imageUrl = room.hostAvatar,
+                            displayName = room.hostName,
+                            size = avatarSize,
+                            showRing = false
+                        )
                     }
                 }
             }
@@ -2365,6 +2349,13 @@ private fun YouTubeStageGuestTile(
     ) {
         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
             if (occupant != null) {
+                val cachedGuestFrame = if (
+                    guestWantsCamera && !showLiveKitVideo && !showLocalFallbackCamera
+                ) {
+                    CameraFrameSnapshotCache.getForParticipant(occupant.uid, fallbackToLocal = isLocalGuest)
+                } else {
+                    null
+                }
                 if (showLiveKitVideo && guestTrack != null) {
                     key(room.id, occupant.uid) {
                         LiveKitVideoRendererView(
@@ -2374,6 +2365,7 @@ private fun YouTubeStageGuestTile(
                             beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                             fillLightMode = if (isLocalGuest) fillLightMode else "off",
                             participantUid = occupant.uid,
+                            isLocalParticipant = isLocalGuest,
                             reconnectionGeneration = reconnectionGeneration,
                             onInitRenderer = onInitLiveKitRenderer,
                             onFirstFrameRendered = onCameraFirstFrameRendered,
@@ -2382,33 +2374,18 @@ private fun YouTubeStageGuestTile(
                                     modifier = Modifier.fillMaxSize(),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        MicWaveAvatarRing(
-                                            voiceWaveId = voiceWaveId,
-                                            isSpeaking = isSpeaking,
-                                            size = ringSize,
-                                            animated = isSpeaking
-                                        ) {
-                                            HirayaAvatar(
-                                                imageUrl = occupant.avatarUrl,
-                                                displayName = occupant.displayName,
-                                                size = avatarSize,
-                                                showRing = false
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .size(15.dp)
-                                                .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(9.dp),
-                                                strokeWidth = 1.5.dp,
-                                                color = HirayaCyan
-                                            )
-                                        }
+                                    MicWaveAvatarRing(
+                                        voiceWaveId = voiceWaveId,
+                                        isSpeaking = isSpeaking,
+                                        size = ringSize,
+                                        animated = isSpeaking
+                                    ) {
+                                        HirayaAvatar(
+                                            imageUrl = occupant.avatarUrl,
+                                            displayName = occupant.displayName,
+                                            size = avatarSize,
+                                            showRing = false
+                                        )
                                     }
                                 }
                             },
@@ -2424,46 +2401,34 @@ private fun YouTubeStageGuestTile(
                         fillLightMode = fillLightMode,
                         effectId = "none",
                         beautyAdjust = beautyAdjust,
+                        snapshotKey = occupant.uid.ifBlank { CameraFrameSnapshotCache.LOCAL_KEY },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else if (cachedGuestFrame != null) {
+                    CachedCameraFrameLayer(
+                        frame = cachedGuestFrame,
+                        filterId = if (isLocalGuest) filterId else "none",
+                        beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
+                        fillLightMode = if (isLocalGuest) fillLightMode else "off",
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    val guestCamConnecting = guestWantsCamera && (
-                        liveKitStatus == LiveKitStatus.CONNECTING ||
-                            liveKitStatus == LiveKitStatus.CONNECTED
-                        )
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            MicWaveAvatarRing(
-                                voiceWaveId = voiceWaveId,
-                                isSpeaking = isSpeaking,
-                                size = ringSize,
-                                animated = isSpeaking
-                            ) {
-                                HirayaAvatar(
-                                    imageUrl = occupant.avatarUrl,
-                                    displayName = occupant.displayName,
-                                    size = avatarSize,
-                                    showRing = false
-                                )
-                            }
-                            if (guestCamConnecting) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(15.dp)
-                                        .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(9.dp),
-                                        strokeWidth = 1.5.dp,
-                                        color = HirayaCyan
-                                    )
-                                }
-                            }
+                        MicWaveAvatarRing(
+                            voiceWaveId = voiceWaveId,
+                            isSpeaking = isSpeaking,
+                            size = ringSize,
+                            animated = isSpeaking
+                        ) {
+                            HirayaAvatar(
+                                imageUrl = occupant.avatarUrl,
+                                displayName = occupant.displayName,
+                                size = avatarSize,
+                                showRing = false
+                            )
                         }
                     }
                 }
@@ -2907,6 +2872,16 @@ private fun StageHostVideoTile(
             val bottomNameFont = (10.8f * tileScale).coerceIn(8.8f, 12.2f).sp
             val micIconSize = (12.5f * tileScale).coerceIn(10f, 14.5f).dp
 
+            val cachedHostFrame = if (
+                !room.typeEnum.isVoiceOnly &&
+                !showHostLiveKitVideo &&
+                !showHostLocalCamera &&
+                ((isHost && hostCameraEnabled && hasCameraPermission) || (!isHost && hostCameraEnabled && !hostExplicitlyCameraOff))
+            ) {
+                CameraFrameSnapshotCache.getForParticipant(room.hostUid, fallbackToLocal = isHost)
+            } else {
+                null
+            }
             if (showHostLiveKitVideo && hostTrack != null) {
                 key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
@@ -2916,6 +2891,7 @@ private fun StageHostVideoTile(
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
                         participantUid = room.hostUid,
+                        isLocalParticipant = isHost,
                         reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
                         onFirstFrameRendered = onCameraFirstFrameRendered,
@@ -2924,33 +2900,18 @@ private fun StageHostVideoTile(
                                 modifier = Modifier.fillMaxSize(),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    MicWaveAvatarRing(
-                                        voiceWaveId = voiceWaveId,
-                                        isSpeaking = effectiveHostSpeaking,
-                                        size = centerRingSize,
-                                        animated = effectiveHostSpeaking
-                                    ) {
-                                        HirayaAvatar(
-                                            imageUrl = room.hostAvatar,
-                                            displayName = room.hostName,
-                                            size = centerAvatarSize,
-                                            showRing = false
-                                        )
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .size(16.dp)
-                                            .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(10.dp),
-                                            strokeWidth = 1.6.dp,
-                                            color = HirayaCyan
-                                        )
-                                    }
+                                MicWaveAvatarRing(
+                                    voiceWaveId = voiceWaveId,
+                                    isSpeaking = effectiveHostSpeaking,
+                                    size = centerRingSize,
+                                    animated = effectiveHostSpeaking
+                                ) {
+                                    HirayaAvatar(
+                                        imageUrl = room.hostAvatar,
+                                        displayName = room.hostName,
+                                        size = centerAvatarSize,
+                                        showRing = false
+                                    )
                                 }
                             }
                         },
@@ -2966,48 +2927,36 @@ private fun StageHostVideoTile(
                     fillLightMode = fillLightMode,
                     effectId = "none",
                     beautyAdjust = beautyAdjust,
+                    snapshotKey = room.hostUid.ifBlank { CameraFrameSnapshotCache.LOCAL_KEY },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else if (cachedHostFrame != null) {
+                CachedCameraFrameLayer(
+                    frame = cachedHostFrame,
+                    filterId = if (isHost) filterId else "none",
+                    beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                    fillLightMode = if (isHost) fillLightMode else "off",
                     modifier = Modifier.fillMaxSize()
                 )
             } else if (renderPhase.isAtLeast(LiveRoomRenderPhase.ACTIVE_CAMERAS)) {
-                val hostCamConnecting = !room.typeEnum.isVoiceOnly && !hostExplicitlyCameraOff && (
-                    (!isHost && liveKitStatus == LiveKitStatus.CONNECTING) ||
-                        (isHost && hostCameraEnabled && (liveKitStatus == LiveKitStatus.CONNECTED || isAcquiringLocalCamera))
-                    )
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = if (showTileFrame) 1f else 0.85f },
                     contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        MicWaveAvatarRing(
-                            voiceWaveId = voiceWaveId,
-                            isSpeaking = effectiveHostSpeaking,
-                            size = centerRingSize,
-                            animated = effectiveHostSpeaking
-                        ) {
-                            HirayaAvatar(
-                                imageUrl = room.hostAvatar,
-                                displayName = room.hostName,
-                                size = centerAvatarSize,
-                                showRing = false
-                            )
-                        }
-                        if (hostCamConnecting) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .size(16.dp)
-                                    .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(10.dp),
-                                    strokeWidth = 1.6.dp,
-                                    color = HirayaCyan
-                                )
-                            }
-                        }
+                    MicWaveAvatarRing(
+                        voiceWaveId = voiceWaveId,
+                        isSpeaking = effectiveHostSpeaking,
+                        size = centerRingSize,
+                        animated = effectiveHostSpeaking
+                    ) {
+                        HirayaAvatar(
+                            imageUrl = room.hostAvatar,
+                            displayName = room.hostName,
+                            size = centerAvatarSize,
+                            showRing = false
+                        )
                     }
                 }
             }
@@ -3301,6 +3250,13 @@ private fun StageMultiGuestSeatCard(
         isAcquiringLocalCamera = isAcquiringLocalCamera,
         liveKitStatus = liveKitStatus
     )
+    val cachedGuestFrame = if (
+        occupant != null && guestWantsCamera && !showLiveKitVideo && !showLocalFallbackCamera
+    ) {
+        CameraFrameSnapshotCache.getForParticipant(occupant.uid, fallbackToLocal = isLocalGuest)
+    } else {
+        null
+    }
     val activeReaction = occupant?.uid?.let { seatReactionsByUid[it] }
 
     Surface(
@@ -3338,7 +3294,7 @@ private fun StageMultiGuestSeatCard(
             val micIconSize = (11.5f * tileScale).coerceIn(9.5f, 13.5f).dp
             val emptyDecorSize = minOf(sofaIconSize, (tileMinDim * 0.44f).coerceAtLeast(22.dp))
 
-            if (showLiveKitVideo || showLocalFallbackCamera) {
+            if (showLiveKitVideo || showLocalFallbackCamera || cachedGuestFrame != null) {
                 Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     if (showLiveKitVideo && guestTrack != null) {
                         key(room.id, occupant?.uid ?: seatIdx) {
@@ -3349,6 +3305,7 @@ private fun StageMultiGuestSeatCard(
                                 beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
                                 fillLightMode = if (isLocalGuest) fillLightMode else "off",
                                 participantUid = occupant?.uid.orEmpty(),
+                                isLocalParticipant = isLocalGuest,
                                 reconnectionGeneration = reconnectionGeneration,
                                 onInitRenderer = onInitLiveKitRenderer,
                                 onFirstFrameRendered = onCameraFirstFrameRendered,
@@ -3358,33 +3315,18 @@ private fun StageMultiGuestSeatCard(
                                             modifier = Modifier.fillMaxSize(),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                MicWaveAvatarRing(
-                                                    voiceWaveId = voiceWaveId,
-                                                    isSpeaking = isSpeaking,
-                                                    size = centerRingSize,
-                                                    animated = isSpeaking
-                                                ) {
-                                                    HirayaAvatar(
-                                                        imageUrl = occupant.avatarUrl,
-                                                        displayName = occupant.displayName,
-                                                        size = centerAvatarSize,
-                                                        showRing = false
-                                                    )
-                                                }
-                                                Box(
-                                                    modifier = Modifier
-                                                        .align(Alignment.BottomEnd)
-                                                        .size(16.dp)
-                                                        .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    CircularProgressIndicator(
-                                                        modifier = Modifier.size(10.dp),
-                                                        strokeWidth = 1.6.dp,
-                                                        color = HirayaCyan
-                                                    )
-                                                }
+                                            MicWaveAvatarRing(
+                                                voiceWaveId = voiceWaveId,
+                                                isSpeaking = isSpeaking,
+                                                size = centerRingSize,
+                                                animated = isSpeaking
+                                            ) {
+                                                HirayaAvatar(
+                                                    imageUrl = occupant.avatarUrl,
+                                                    displayName = occupant.displayName,
+                                                    size = centerAvatarSize,
+                                                    showRing = false
+                                                )
                                             }
                                         }
                                     }
@@ -3392,7 +3334,7 @@ private fun StageMultiGuestSeatCard(
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
-                    } else {
+                    } else if (showLocalFallbackCamera) {
                         LiveCameraPreviewSurface(
                             useFrontCamera = useFrontCamera,
                             cameraEnabled = true,
@@ -3401,6 +3343,16 @@ private fun StageMultiGuestSeatCard(
                             fillLightMode = fillLightMode,
                             effectId = "none",
                             beautyAdjust = beautyAdjust,
+                            snapshotKey = occupant?.uid?.ifBlank { CameraFrameSnapshotCache.LOCAL_KEY }
+                                ?: CameraFrameSnapshotCache.LOCAL_KEY,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (cachedGuestFrame != null) {
+                        CachedCameraFrameLayer(
+                            frame = cachedGuestFrame,
+                            filterId = if (isLocalGuest) filterId else "none",
+                            beautyAdjust = if (isLocalGuest) beautyAdjust else BeautyAdjustState(),
+                            fillLightMode = if (isLocalGuest) fillLightMode else "off",
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -3525,10 +3477,6 @@ private fun StageMultiGuestSeatCard(
                     }
 
                     if (occupant != null) {
-                        val guestCamConnecting = guestWantsCamera && (
-                            liveKitStatus == LiveKitStatus.CONNECTING ||
-                                liveKitStatus == LiveKitStatus.CONNECTED
-                            )
                         Box(modifier = Modifier.align(Alignment.Center)) {
                             MicWaveAvatarRing(
                                 voiceWaveId = voiceWaveId,
@@ -3542,21 +3490,6 @@ private fun StageMultiGuestSeatCard(
                                     size = centerAvatarSize,
                                     showRing = false
                                 )
-                            }
-                            if (guestCamConnecting) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .size(16.dp)
-                                        .background(Color.Black.copy(alpha = 0.72f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(10.dp),
-                                        strokeWidth = 1.6.dp,
-                                        color = HirayaCyan
-                                    )
-                                }
                             }
                         }
 

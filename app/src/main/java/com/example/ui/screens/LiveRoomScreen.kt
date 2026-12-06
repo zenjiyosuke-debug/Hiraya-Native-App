@@ -165,6 +165,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.core.AppContainer
+import com.example.core.CameraFrameSnapshotCache
 import com.example.core.DevicePerformance
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomRenderPhase
@@ -903,6 +904,9 @@ fun LiveStageScreen(
                 val wantsCam = mySeat.isCameraOn && !room.typeEnum.isVoiceOnly
                 cameraEnabled = wantsCam
                 micEnabled = mySeat.isMicOn
+                if (!wantsCam) {
+                    CameraFrameSnapshotCache.clearLocal(account.uid)
+                }
                 if (wantsCam && !hasCameraPermission && !promptedCamForApprovedSeat) {
                     promptedCamForApprovedSeat = true
                     pendingCameraEnable = true
@@ -911,6 +915,9 @@ fun LiveStageScreen(
             }
         } else {
             lastSyncedSeatIndex = null
+            if (!isHost) {
+                CameraFrameSnapshotCache.clearLocal(account.uid)
+            }
         }
     }
 
@@ -918,8 +925,18 @@ fun LiveStageScreen(
         val overrideState = myLiveMediaState ?: return@LaunchedEffect
         if (!isHost && overrideState.isHostOverride && overrideState.roomId == room.id && mySeat != null) {
             lastLocalMediaToggleAtMs = 0L
-            cameraEnabled = overrideState.isCameraOn && !room.typeEnum.isVoiceOnly
+            val nextCam = overrideState.isCameraOn && !room.typeEnum.isVoiceOnly
+            cameraEnabled = nextCam
             micEnabled = overrideState.isMicOn
+            if (!nextCam) {
+                CameraFrameSnapshotCache.clearLocal(account.uid)
+            }
+        }
+    }
+
+    LaunchedEffect(cameraEnabled, account.uid) {
+        if (!cameraEnabled) {
+            CameraFrameSnapshotCache.clearLocal(account.uid)
         }
     }
 
@@ -1373,6 +1390,9 @@ fun LiveStageScreen(
         } else {
             val nextCam = !cameraEnabled
             cameraEnabled = nextCam
+            if (!nextCam) {
+                CameraFrameSnapshotCache.clearLocal(account.uid)
+            }
             if (isHost) {
                 onPublishHostMediaState(room, nextCam, micEnabled)
             } else if (mySeat != null) {
@@ -1605,7 +1625,18 @@ fun LiveStageScreen(
                 !room.typeEnum.isVoiceOnly &&
                 room.maxSeats == 0 &&
                 hostVideoTrack != null &&
+                (!isHost || cameraEnabled) &&
                 (liveKitStatus == LiveKitStatus.CONNECTED || liveKitStatus == LiveKitStatus.CONNECTING)
+            val soloCameraShouldHoldFrame = room.maxSeats == 0 &&
+                !hideOnlineContent &&
+                !showLiveKitFailureOverlay &&
+                !room.typeEnum.isVoiceOnly &&
+                ((isHost && cameraEnabled && hasCameraPermission) || (!isHost && actualHostCameraEnabled))
+            val soloCachedFrame = if (soloCameraShouldHoldFrame && !showSoloLiveKitVideo) {
+                CameraFrameSnapshotCache.getForParticipant(room.hostUid, fallbackToLocal = isHost)
+            } else {
+                null
+            }
             if (showSoloLiveKitVideo && hostVideoTrack != null) {
                 androidx.compose.runtime.key(room.id, room.hostUid) {
                     LiveKitVideoRendererView(
@@ -1615,6 +1646,7 @@ fun LiveStageScreen(
                         beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
                         fillLightMode = if (isHost) fillLightMode else "off",
                         participantUid = room.hostUid,
+                        isLocalParticipant = isHost,
                         reconnectionGeneration = reconnectionGeneration,
                         onInitRenderer = onInitLiveKitRenderer,
                         onFirstFrameRendered = handleCameraFirstFrame,
@@ -1668,7 +1700,21 @@ fun LiveStageScreen(
                     fillLightMode = fillLightMode,
                     effectId = "none",
                     beautyAdjust = beautyAdjust,
+                    snapshotKey = room.hostUid.ifBlank { CameraFrameSnapshotCache.LOCAL_KEY },
                     onRequestCameraPermission = { camPermLauncher.launch(Manifest.permission.CAMERA) },
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Black.copy(0.45f), Color.Transparent, Color.Black.copy(0.84f))))
+                )
+            } else if (soloCachedFrame != null) {
+                CachedCameraFrameLayer(
+                    frame = soloCachedFrame,
+                    filterId = if (isHost) filterId else "none",
+                    beautyAdjust = if (isHost) beautyAdjust else BeautyAdjustState(),
+                    fillLightMode = if (isHost) fillLightMode else "off",
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -3014,6 +3060,7 @@ internal fun LiveKitVideoRendererView(
     beautyAdjust: BeautyAdjustState = BeautyAdjustState(),
     fillLightMode: String = "off",
     participantUid: String = "",
+    isLocalParticipant: Boolean = false,
     reconnectionGeneration: Long = 0L,
     onInitRenderer: (TextureViewRenderer, RendererCommon.RendererEvents?) -> Boolean,
     onFirstFrameRendered: ((String) -> Unit)? = null,
@@ -3025,8 +3072,15 @@ internal fun LiveKitVideoRendererView(
     var rendererInitialized by remember { mutableStateOf(false) }
     // Keep rendered state across track swaps on the same participant renderer to prevent black/spinner flicker
     var firstFrameRendered by remember { mutableStateOf(false) }
+    val cachedBridgeFrame = remember(participantUid, isLocalParticipant) {
+        CameraFrameSnapshotCache.getForParticipant(
+            uid = participantUid,
+            fallbackToLocal = isLocalParticipant
+        )
+    }
     val attachedHolder = remember { AttachedTrackHolder() }
     val latestParticipantUid = androidx.compose.runtime.rememberUpdatedState(participantUid)
+    val latestIsLocal = androidx.compose.runtime.rememberUpdatedState(isLocalParticipant)
     val latestOnFirstFrame = androidx.compose.runtime.rememberUpdatedState(onFirstFrameRendered)
     val latestReconnectGen = androidx.compose.runtime.rememberUpdatedState(reconnectionGeneration)
     val notifyFirstFrame = androidx.compose.runtime.rememberUpdatedState {
@@ -3099,6 +3153,21 @@ internal fun LiveKitVideoRendererView(
             }
         }
         onDispose {
+            if (renderer != null && firstFrameRendered) {
+                val uidKey = latestParticipantUid.value.ifBlank {
+                    if (latestIsLocal.value) CameraFrameSnapshotCache.LOCAL_KEY else ""
+                }
+                if (uidKey.isNotBlank()) {
+                    runCatching {
+                        CameraFrameSnapshotCache.putBitmap(
+                            key = uidKey,
+                            source = renderer.bitmap,
+                            flipHorizontal = false,
+                            alsoStoreAsLocal = latestIsLocal.value
+                        )
+                    }
+                }
+            }
             val activeAttached = attachedTrack ?: attachedHolder.track
             if (renderer != null && activeAttached != null) {
                 runCatching { activeAttached.removeRenderer(renderer) }
@@ -3165,6 +3234,21 @@ internal fun LiveKitVideoRendererView(
             onRelease = { container ->
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
                 if (renderer != null) {
+                    if (firstFrameRendered) {
+                        val uidKey = latestParticipantUid.value.ifBlank {
+                            if (latestIsLocal.value) CameraFrameSnapshotCache.LOCAL_KEY else ""
+                        }
+                        if (uidKey.isNotBlank()) {
+                            runCatching {
+                                CameraFrameSnapshotCache.putBitmap(
+                                    key = uidKey,
+                                    source = renderer.bitmap,
+                                    flipHorizontal = false,
+                                    alsoStoreAsLocal = latestIsLocal.value
+                                )
+                            }
+                        }
+                    }
                     attachedHolder.track?.let { activeAttached ->
                         runCatching { activeAttached.removeRenderer(renderer) }
                     }
@@ -3190,12 +3274,22 @@ internal fun LiveKitVideoRendererView(
             )
         }
         AnimatedVisibility(
-            visible = placeholder != null && !firstFrameRendered,
+            visible = !firstFrameRendered && (cachedBridgeFrame != null || placeholder != null),
             enter = EnterTransition.None,
-            exit = fadeOut(tween(140)),
+            exit = fadeOut(tween(110)),
             modifier = Modifier.fillMaxSize()
         ) {
-            placeholder?.invoke()
+            if (cachedBridgeFrame != null) {
+                CachedCameraFrameLayer(
+                    frame = cachedBridgeFrame,
+                    filterId = filterId,
+                    beautyAdjust = beautyAdjust,
+                    fillLightMode = fillLightMode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                placeholder?.invoke()
+            }
         }
     }
 }

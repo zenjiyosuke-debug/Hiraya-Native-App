@@ -1,6 +1,8 @@
 package com.example
 
+import android.graphics.Bitmap
 import android.os.Build
+import com.example.core.CameraFrameSnapshotCache
 import com.example.core.LiveKitRoomController
 import com.example.core.LiveKitStatus
 import com.example.core.LiveRoomStageCoordinator
@@ -429,5 +431,59 @@ class LiveKitMediaStateSyncTest {
                 hostExplicitlyCameraOff = true
             )
         )
+    }
+
+    @Test
+    fun cameraFrameSnapshotCache_preservesLocalAcrossClearRemoteAndClearsOnDisable() {
+        CameraFrameSnapshotCache.clearAll()
+        try {
+            val localBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+            val remoteBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888)
+
+            CameraFrameSnapshotCache.putBitmap(
+                key = "uid_me",
+                source = localBmp,
+                flipHorizontal = false,
+                alsoStoreAsLocal = true
+            )
+            CameraFrameSnapshotCache.putBitmap(
+                key = "uid_remote",
+                source = remoteBmp,
+                flipHorizontal = false,
+                alsoStoreAsLocal = false
+            )
+
+            assertNotNull(CameraFrameSnapshotCache.get("uid_me"))
+            assertNotNull(CameraFrameSnapshotCache.get(CameraFrameSnapshotCache.LOCAL_KEY))
+            assertNotNull(CameraFrameSnapshotCache.get("uid_remote"))
+
+            // New room connect clears remote frames while preserving LOCAL_KEY across Setup -> Go Live
+            CameraFrameSnapshotCache.clearRemote()
+            assertNull(CameraFrameSnapshotCache.get("uid_remote"))
+            assertNull(CameraFrameSnapshotCache.get("uid_me"))
+            assertNotNull(
+                CameraFrameSnapshotCache.getForParticipant("uid_me", fallbackToLocal = true)
+            )
+            assertNull(
+                CameraFrameSnapshotCache.getForParticipant("uid_remote", fallbackToLocal = false)
+            )
+
+            // Explicit camera OFF clears both LOCAL_KEY and local UID
+            val reAddedLocal = Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888)
+            CameraFrameSnapshotCache.putBitmap(
+                key = "uid_me",
+                source = reAddedLocal,
+                flipHorizontal = true,
+                alsoStoreAsLocal = true
+            )
+            CameraFrameSnapshotCache.clearLocal("uid_me")
+            assertNull(CameraFrameSnapshotCache.get("uid_me"))
+            assertNull(CameraFrameSnapshotCache.get(CameraFrameSnapshotCache.LOCAL_KEY))
+            assertNull(
+                CameraFrameSnapshotCache.getForParticipant("uid_me", fallbackToLocal = true)
+            )
+        } finally {
+            CameraFrameSnapshotCache.clearAll()
+        }
     }
 }

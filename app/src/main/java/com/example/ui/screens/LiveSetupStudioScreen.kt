@@ -422,11 +422,12 @@ fun LiveSetupStudioScreen(
     }
 
     val isSoloLiveMode = selectedType == LiveRoomType.STANDARD_LIVE || selectedType == LiveRoomType.CAMERA
-    // Defer heavy CameraX surface binding & wallpaper decoding past Frame 1 so open/close slides are instant and flicker-free
-    var studioHeavyLayerReady by remember { mutableStateOf(false) }
+    var studioHeavyLayerReady by remember { mutableStateOf(hasCameraPermission) }
     LaunchedEffect(Unit) {
-        withFrameNanos { }
-        studioHeavyLayerReady = true
+        if (!studioHeavyLayerReady) {
+            withFrameNanos { }
+            studioHeavyLayerReady = true
+        }
     }
     val studioBaseGradient = remember {
         Brush.verticalGradient(
@@ -445,7 +446,7 @@ fun LiveSetupStudioScreen(
             if (studioHeavyLayerReady) {
                 LiveCameraPreviewSurface(
                     useFrontCamera = useFrontCamera,
-                    cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
+                    cameraEnabled = previewCamOn,
                     hasCameraPermission = hasCameraPermission,
                     filterId = filterId,
                     fillLightMode = fillLightMode,
@@ -934,7 +935,7 @@ fun LiveSetupStudioScreen(
                             micDecorId = micDecorId,
                             voiceWaveId = voiceWaveId,
                             accessMode = accessMode,
-                            previewCamOn = previewCamOn && !isBusy && !isPreparingLaunch,
+                            previewCamOn = previewCamOn,
                             useFrontCamera = useFrontCamera,
                             hasCameraPermission = hasCameraPermission,
                             filterId = filterId,
@@ -1078,7 +1079,7 @@ fun LiveSetupStudioScreen(
                                 ) {
                                     LiveCameraPreviewSurface(
                                         useFrontCamera = useFrontCamera,
-                                        cameraEnabled = previewCamOn && !isBusy && !isPreparingLaunch,
+                                        cameraEnabled = previewCamOn,
                                         hasCameraPermission = hasCameraPermission,
                                         filterId = filterId,
                                         fillLightMode = fillLightMode,

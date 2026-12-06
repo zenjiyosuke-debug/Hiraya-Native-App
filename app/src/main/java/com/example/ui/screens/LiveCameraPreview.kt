@@ -27,6 +27,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +97,11 @@ import android.graphics.RenderEffect as PlatformRenderEffect
 import android.os.Build
 import androidx.compose.ui.graphics.RenderEffect as ComposeRenderEffect
 import androidx.compose.ui.graphics.asComposeRenderEffect
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.lifecycle.Observer
 import com.example.data.model.BeautyAdjustState
+import com.example.core.CameraFrameSnapshotCache
 import com.example.core.DevicePerformance
 import com.example.core.DeviceTier
 import com.example.ui.theme.HirayaChampagneGold
@@ -109,6 +115,7 @@ import com.example.ui.theme.HirayaRose
 import com.example.ui.theme.HirayaTextSecondary
 import com.example.ui.theme.HirayaViolet
 import com.example.ui.theme.HirayaVioletSoft
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -600,6 +607,41 @@ fun resolveOptimalCameraMaxFps(
     return (rangeMax ?: 30).coerceIn(24, effectiveMaxFps)
 }
 
+@Composable
+fun CachedCameraFrameLayer(
+    frame: ImageBitmap,
+    filterId: String = "none",
+    beautyAdjust: BeautyAdjustState = BeautyAdjustState(),
+    fillLightMode: String = "off",
+    modifier: Modifier = Modifier
+) {
+    val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
+    Box(modifier = modifier.clipToBounds()) {
+        Image(
+            bitmap = frame,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (beautyRenderEffect != null) {
+                        Modifier.graphicsLayer { renderEffect = beautyRenderEffect }
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+        if (filterId != "none" || beautyAdjust.hasAnyAdjustment || fillLightMode != "off") {
+            LiveBeautyFilterVisualLayer(
+                filterId = filterId,
+                beautyAdjust = beautyAdjust,
+                fillLightMode = fillLightMode,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalCamera2Interop::class)
 @Composable
 fun LiveCameraPreviewSurface(
@@ -610,13 +652,36 @@ fun LiveCameraPreviewSurface(
     fillLightMode: String = "off",
     effectId: String = "none",
     beautyAdjust: BeautyAdjustState = resolveBeautyPreset(filterId).defaultAdjustState(),
+    snapshotKey: String = CameraFrameSnapshotCache.LOCAL_KEY,
     onRequestCameraPermission: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
+    val latestCameraEnabled = androidx.compose.runtime.rememberUpdatedState(cameraEnabled)
+    var isStreamLive by remember(useFrontCamera, cameraEnabled, hasCameraPermission) { mutableStateOf(false) }
+    val cachedBridgeFrame = remember(snapshotKey, useFrontCamera, cameraEnabled) {
+        if (cameraEnabled) {
+            CameraFrameSnapshotCache.getForParticipant(snapshotKey, fallbackToLocal = true)
+        } else {
+            null
+        }
+    }
     val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
+
+    LaunchedEffect(cameraEnabled, snapshotKey) {
+        if (!cameraEnabled) {
+            CameraFrameSnapshotCache.clearLocal(snapshotKey.takeIf { it != CameraFrameSnapshotCache.LOCAL_KEY })
+        }
+    }
+
+    LaunchedEffect(cameraEnabled, hasCameraPermission, useFrontCamera, isStreamLive) {
+        if (cameraEnabled && hasCameraPermission && !isStreamLive && cachedBridgeFrame != null) {
+            delay(280L)
+            isStreamLive = true
+        }
+    }
 
     Box(
         modifier = modifier
@@ -654,7 +719,13 @@ fun LiveCameraPreviewSurface(
                 var boundPreview: Preview? = null
                 var cameraProvider: ProcessCameraProvider? = null
                 var disposed = false
+                val streamObserver = Observer<PreviewView.StreamState> { state ->
+                    if (!disposed && state == PreviewView.StreamState.STREAMING) {
+                        isStreamLive = true
+                    }
+                }
                 if (view != null) {
+                    runCatching { view.previewStreamState.observeForever(streamObserver) }
                     val future = ProcessCameraProvider.getInstance(context)
                     future.addListener({
                         if (disposed) return@addListener
@@ -723,6 +794,19 @@ fun LiveCameraPreviewSurface(
                 }
                 onDispose {
                     disposed = true
+                    if (view != null) {
+                        runCatching { view.previewStreamState.removeObserver(streamObserver) }
+                        if (latestCameraEnabled.value) {
+                            runCatching {
+                                CameraFrameSnapshotCache.putBitmap(
+                                    key = snapshotKey,
+                                    source = view.bitmap,
+                                    flipHorizontal = useFrontCamera,
+                                    alsoStoreAsLocal = true
+                                )
+                            }
+                        }
+                    }
                     val previewToUnbind = boundPreview
                     val provider = cameraProvider
                     if (previewToUnbind != null) {
@@ -735,12 +819,22 @@ fun LiveCameraPreviewSurface(
                 }
             }
 
-            LiveBeautyFilterVisualLayer(
-                filterId = filterId,
-                beautyAdjust = beautyAdjust,
-                fillLightMode = fillLightMode,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (!isStreamLive && cachedBridgeFrame != null) {
+                CachedCameraFrameLayer(
+                    frame = cachedBridgeFrame,
+                    filterId = filterId,
+                    beautyAdjust = beautyAdjust,
+                    fillLightMode = fillLightMode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                LiveBeautyFilterVisualLayer(
+                    filterId = filterId,
+                    beautyAdjust = beautyAdjust,
+                    fillLightMode = fillLightMode,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         } else {
             Box(
                 modifier = Modifier
