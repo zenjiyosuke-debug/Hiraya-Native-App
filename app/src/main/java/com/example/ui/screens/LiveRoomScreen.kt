@@ -3356,7 +3356,8 @@ internal object HirayaYouTubeEmbedProxy {
     fun maybeInterceptEmbedHtml(
         appContext: Context,
         request: WebResourceRequest?,
-        fallbackReferer: String
+        fallbackReferer: String,
+        fallbackUserAgent: String? = null
     ): WebResourceResponse? {
         if (request == null || !request.method.equals("GET", ignoreCase = true)) return null
         val uri = request.url ?: return null
@@ -3368,9 +3369,12 @@ internal object HirayaYouTubeEmbedProxy {
         if (!isEmbedHost || !path.startsWith("/embed/")) return null
 
         val url = uri.toString()
+        val cleanOrigin = fallbackReferer.trimEnd('/')
         return runCatching {
             val reqBuilder = Request.Builder().url(url).get()
             var hasReferer = false
+            var hasOrigin = false
+            var hasUserAgent = false
             request.requestHeaders?.forEach { (key, value) ->
                 val lower = key.lowercase(Locale.ROOT)
                 if (lower != "accept-encoding" &&
@@ -3379,11 +3383,19 @@ internal object HirayaYouTubeEmbedProxy {
                     lower != "connection"
                 ) {
                     if (lower == "referer") hasReferer = true
+                    if (lower == "origin") hasOrigin = true
+                    if (lower == "user-agent") hasUserAgent = true
                     reqBuilder.header(key, value)
                 }
             }
             if (!hasReferer && fallbackReferer.isNotBlank()) {
                 reqBuilder.header("Referer", fallbackReferer)
+            }
+            if (!hasOrigin && cleanOrigin.isNotBlank()) {
+                reqBuilder.header("Origin", cleanOrigin)
+            }
+            if (!hasUserAgent && !fallbackUserAgent.isNullOrBlank()) {
+                reqBuilder.header("User-Agent", fallbackUserAgent)
             }
             val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
             if (!cookie.isNullOrBlank()) {
@@ -3453,9 +3465,11 @@ internal fun buildYouTubeEmbedHtml(
     videoId: String,
     startSec: Int,
     shouldPlay: Boolean,
-    appOrigin: String
+    appOrigin: String,
+    embedHost: String = "https://www.youtube-nocookie.com"
 ): String {
     val autoplayFlag = if (shouldPlay) 1 else 0
+    val cleanEmbedHost = embedHost.trimEnd('/')
     return """
         <!DOCTYPE html>
         <html>
@@ -3496,7 +3510,7 @@ internal fun buildYouTubeEmbedHtml(
           <body>
             <iframe
               id="yt-player"
-              src="https://www.youtube-nocookie.com/embed/$videoId?enablejsapi=1&autoplay=$autoplayFlag&start=$startSec&controls=0&modestbranding=1&rel=0&iv_load_policy=3&cc_load_policy=0&hl=en&fs=0&disablekb=1&playsinline=1&origin=$appOrigin"
+              src="$cleanEmbedHost/embed/$videoId?enablejsapi=1&autoplay=$autoplayFlag&start=$startSec&controls=0&modestbranding=1&rel=0&iv_load_policy=3&cc_load_policy=0&hl=en&fs=0&disablekb=1&playsinline=1&origin=$appOrigin&widget_referrer=$appOrigin"
               referrerpolicy="strict-origin-when-cross-origin"
               allow="autoplay; encrypted-media; picture-in-picture"
               frameborder="0">
@@ -3566,6 +3580,15 @@ internal fun buildYouTubeEmbedHtml(
                         }
                         if (window.hirayaDesiredPlay && st !== 1 && st !== 3) {
                           e.target.playVideo();
+                          setTimeout(function() {
+                            try {
+                              if (!window.hirayaDesiredPlay || !ytPlayer) return;
+                              var st2 = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : -1;
+                              if (st2 !== 1 && st2 !== 3) {
+                                ytPlayer.playVideo();
+                              }
+                            } catch (err2) {}
+                          }, 450);
                         } else if (!window.hirayaDesiredPlay && (st === 1 || st === 3)) {
                           e.target.pauseVideo();
                         }
@@ -3723,8 +3746,9 @@ private fun YouTubeWatchTogetherCard(
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewInstanceKey by remember(safeVideoId) { mutableIntStateOf(0) }
+    var useStandardYoutubeHost by remember(safeVideoId) { mutableStateOf(false) }
     var renderCrashRecoveryCount by remember(safeVideoId) { mutableIntStateOf(0) }
-    var isWebViewDestroyed by remember(safeVideoId, webViewInstanceKey) { mutableStateOf(false) }
+    var isWebViewDestroyed by remember(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) { mutableStateOf(false) }
     var isPlayerBridgeReady by remember { mutableStateOf(false) }
     var showHud by remember(safeVideoId, canManage) { mutableStateOf(canManage) }
     var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
@@ -3733,6 +3757,11 @@ private fun YouTubeWatchTogetherCard(
     var playerState by remember(safeVideoId) { mutableIntStateOf(-1) }
     var hasStartedPlaying by remember(safeVideoId) { mutableStateOf(false) }
     var playerErrorCode by remember(safeVideoId) { mutableStateOf<Int?>(null) }
+    val activeEmbedHost = if (useStandardYoutubeHost) {
+        "https://www.youtube.com"
+    } else {
+        "https://www.youtube-nocookie.com"
+    }
     var isMuted by remember(safeVideoId) { mutableStateOf(false) }
     var volumeLevel by remember(safeVideoId) { mutableIntStateOf(80) }
     var isLooping by remember(safeVideoId) { mutableStateOf(true) }
@@ -3850,7 +3879,16 @@ private fun YouTubeWatchTogetherCard(
     }
     val latestOnError = androidx.compose.runtime.rememberUpdatedState { code: Int ->
         mainHandler.post {
-            playerErrorCode = code
+            if (!useStandardYoutubeHost && code in setOf(150, 152, 153, -1)) {
+                Log.w("HirayaYouTube", "Retrying YouTube embed with standard host after error $code (videoId=$safeVideoId)")
+                playerErrorCode = null
+                hasStartedPlaying = false
+                playerState = -1
+                isPlayerBridgeReady = false
+                useStandardYoutubeHost = true
+            } else {
+                playerErrorCode = code
+            }
         }
     }
 
@@ -3882,7 +3920,7 @@ private fun YouTubeWatchTogetherCard(
             .background(Color.Black)
             .clipToBounds()
     ) {
-        key(safeVideoId, webViewInstanceKey) {
+        key(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -3906,6 +3944,7 @@ private fun YouTubeWatchTogetherCard(
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.mediaPlaybackRequiresUserGesture = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                        val capturedUserAgent = runCatching { settings.userAgentString }.getOrNull()
                         addJavascriptInterface(bridge, "AndroidYtBridge")
                         webChromeClient = object : WebChromeClient() {
                             private val blankPoster: android.graphics.Bitmap by lazy {
@@ -3936,7 +3975,8 @@ private fun YouTubeWatchTogetherCard(
                                 return HirayaYouTubeEmbedProxy.maybeInterceptEmbedHtml(
                                     appContext = appCtx,
                                     request = request,
-                                    fallbackReferer = "$appOrigin/"
+                                    fallbackReferer = "$appOrigin/",
+                                    fallbackUserAgent = capturedUserAgent
                                 ) ?: super.shouldInterceptRequest(view, request)
                             }
 
@@ -3997,7 +4037,7 @@ private fun YouTubeWatchTogetherCard(
                         onResume()
                         loadDataWithBaseURL(
                             appOrigin,
-                            buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
+                            buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin, activeEmbedHost),
                             "text/html",
                             "utf-8",
                             null
@@ -4022,7 +4062,7 @@ private fun YouTubeWatchTogetherCard(
                         } else {
                             webView.loadDataWithBaseURL(
                                 appOrigin,
-                                buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin),
+                                buildYouTubeEmbedHtml(safeVideoId, initialStartSec, yt.isPlaying, appOrigin, activeEmbedHost),
                                 "text/html",
                                 "utf-8",
                                 null
@@ -4061,7 +4101,8 @@ private fun YouTubeWatchTogetherCard(
                     ) {
                         Text(
                             text = when (playerErrorCode) {
-                                101, 150 -> "This video cannot be embedded by its uploader."
+                                101, 150, 152, 153 -> "This video cannot be embedded here. Try another video."
+                                2, 5, 100 -> "This video is unavailable or cannot be played."
                                 -1 -> "Video player interrupted. Reload to continue."
                                 else -> "Unable to load video (error $playerErrorCode)."
                             },
@@ -4074,32 +4115,30 @@ private fun YouTubeWatchTogetherCard(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (playerErrorCode == -1) {
-                                Surface(
-                                    onClick = {
-                                        renderCrashRecoveryCount = 0
-                                        playerErrorCode = null
-                                        hasStartedPlaying = false
-                                        playerState = -1
-                                        isPlayerBridgeReady = false
-                                        webViewInstanceKey += 1
-                                    },
-                                    color = HirayaViolet,
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Text(
-                                        text = "Reload Player",
-                                        color = Color.White,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                                    )
-                                }
+                            Surface(
+                                onClick = {
+                                    renderCrashRecoveryCount = 0
+                                    playerErrorCode = null
+                                    hasStartedPlaying = false
+                                    playerState = -1
+                                    isPlayerBridgeReady = false
+                                    webViewInstanceKey += 1
+                                },
+                                color = HirayaViolet,
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Reload Player",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
                             }
                             if (canManage) {
                                 Surface(
                                     onClick = onOpenPlaylist,
-                                    color = if (playerErrorCode == -1) Color.White.copy(alpha = 0.16f) else HirayaViolet,
+                                    color = Color.White.copy(alpha = 0.16f),
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Text(

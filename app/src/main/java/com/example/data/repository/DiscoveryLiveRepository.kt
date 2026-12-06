@@ -1701,33 +1701,111 @@ class DiscoveryLiveRepository(
         }
     }
 
-    suspend fun updateRoomYouTubeVideo(roomId: String, video: LiveRoomYouTubeState?): Result<Unit> = try {
+    suspend fun updateRoomYouTubeVideo(roomId: String, video: LiveRoomYouTubeState?): Result<Unit> {
+        checkOnlineOrFailure()?.let { return Result.failure(it) }
+        val cleanRoomId = roomId.trim()
+        if (cleanRoomId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid live room ID."))
+        }
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Sign in required."))
-        val ytValue: Any? = video?.let {
+        val ytValue: Map<String, Any>? = if (video != null) {
+            val cleanVideoId = video.videoId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(11)
+            if (cleanVideoId.length != 11) {
+                return Result.failure(IllegalArgumentException("Invalid YouTube video ID."))
+            }
             val nowMs = System.currentTimeMillis()
+            val cleanTitle = decodeHtmlText(video.title).trim().ifBlank { "YouTube Video" }.take(160)
+            val cleanChannel = decodeHtmlText(video.channelTitle).trim().take(100)
+            val rawThumb = video.thumbnailUrl.trim()
+            val cleanThumb = (
+                if (rawThumb.startsWith("https://") || rawThumb.isEmpty()) rawThumb
+                else "https://i.ytimg.com/vi/$cleanVideoId/hqdefault.jpg"
+            ).take(512)
             mapOf(
-                "videoId" to it.videoId.take(11),
-                "title" to it.title.take(160),
-                "channelTitle" to it.channelTitle.take(100),
-                "thumbnailUrl" to it.thumbnailUrl.take(512),
-                "startedByUid" to it.startedByUid.ifBlank { uid },
-                "isPlaying" to it.isPlaying,
-                "startedAtMs" to it.startedAtMs.coerceAtLeast(0L),
-                "positionMs" to it.positionMs.coerceIn(0L, 86_400_000L),
-                "updatedAtMs" to if (it.updatedAtMs > 0L) it.updatedAtMs else nowMs
+                "videoId" to cleanVideoId,
+                "title" to cleanTitle,
+                "channelTitle" to cleanChannel,
+                "thumbnailUrl" to cleanThumb,
+                "startedByUid" to uid,
+                "isPlaying" to video.isPlaying,
+                "startedAtMs" to video.startedAtMs.coerceAtLeast(0L),
+                "positionMs" to video.positionMs.coerceIn(0L, 86_400_000L),
+                "updatedAtMs" to if (video.updatedAtMs > 0L) video.updatedAtMs else nowMs
+            )
+        } else {
+            null
+        }
+
+        val updateFields = mapOf<String, Any?>(
+            "youtubeVideo" to ytValue,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val projectId = firestore.app.options.projectId.orEmpty()
+        val databaseId = runCatching {
+            context.getString(com.example.R.string.firestore_database_id)
+        }.getOrDefault("(default)")
+
+        return try {
+            val acked = try {
+                withTimeoutOrNull(4_000L) {
+                    firestore.collection("liveRooms").document(cleanRoomId)
+                        .update(updateFields)
+                        .await()
+                    true
+                } ?: false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+                val isTransient = fs?.code == FirebaseFirestoreException.Code.UNAVAILABLE ||
+                    fs?.code == FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                if (!isTransient) throw e
+                Log.w(DIAG_TAG, "[updateRoomYouTubeVideo] gRPC transient failure (${fs?.code?.name}) for liveRooms/$cleanRoomId; retrying via REST.")
+                false
+            }
+            if (!acked) {
+                val rest = restClient ?: throw FirebaseFirestoreException(
+                    "Timed out updating liveRooms/$cleanRoomId over gRPC.",
+                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                )
+                rest.commit(
+                    listOf(
+                        FirestoreRestWrite(
+                            documentPath = "liveRooms/$cleanRoomId",
+                            fields = updateFields,
+                            updateMaskFields = listOf("youtubeVideo", "updatedAt"),
+                            serverTimestampFields = listOf("updatedAt"),
+                            requireExists = true
+                        )
+                    )
+                ).getOrThrow()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val fs = FirestoreErrorHandler.unwrapFirestoreException(e)
+            Log.e(
+                DIAG_TAG,
+                "[updateRoomYouTubeVideo] FAILED liveRooms/$cleanRoomId | code=${fs?.code?.name ?: e.javaClass.simpleName} | projectId=$projectId | databaseId=$databaseId | authUid=$uid | hasVideo=${ytValue != null} | msg=${e.message}"
+            )
+            Result.failure(
+                IllegalStateException(
+                    FirestoreErrorHandler.handle(
+                        error = e,
+                        operation = OperationType.UPDATE,
+                        path = "liveRooms/$cleanRoomId",
+                        extraContext = mapOf(
+                            "projectId" to projectId,
+                            "databaseId" to databaseId,
+                            "authUid" to uid,
+                            "hasVideo" to (ytValue != null)
+                        )
+                    ),
+                    e
+                )
             )
         }
-        firestore.collection("liveRooms").document(roomId).update(
-            mapOf(
-                "youtubeVideo" to ytValue,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "liveRooms/$roomId"), e))
     }
 
     suspend fun updateRoomYouTubePlayback(

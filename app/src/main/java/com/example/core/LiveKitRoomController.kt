@@ -3,6 +3,7 @@ package com.example.core
 import android.content.Context
 import android.util.Log
 import com.example.data.model.LiveRoomSeat
+import com.example.data.model.LiveRoomYouTubeState
 import com.example.data.model.LiveSeatReaction
 import com.example.data.repository.BackendBridgeClient
 import com.example.ui.screens.resolveOptimalCameraMaxFps
@@ -116,6 +117,12 @@ class LiveKitRoomController(
 
     private val _seatReactions = MutableStateFlow<List<LiveSeatReaction>>(emptyList())
     val seatReactions: StateFlow<List<LiveSeatReaction>> = _seatReactions.asStateFlow()
+
+    private val _youtubeStateByRoom = MutableStateFlow<Map<String, LiveRoomYouTubeState?>>(emptyMap())
+    val youtubeStateByRoom: StateFlow<Map<String, LiveRoomYouTubeState?>> = _youtubeStateByRoom.asStateFlow()
+
+    private var hostedYouTubeState: LiveRoomYouTubeState? = null
+    private var hasExplicitHostedYouTubeUpdate: Boolean = false
 
     private val connectionGuard = LiveKitConnectionGuard()
 
@@ -373,7 +380,32 @@ class LiveKitRoomController(
                 lkRoom.events.collect { event ->
                     if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom) return@collect
                     when (event) {
-                        is RoomEvent.ParticipantConnected,
+                        is RoomEvent.ParticipantConnected -> {
+                            prioritizeRemoteSubscriptions(lkRoom)
+                            refreshVideoTracks()
+                            if (currentRoomId == roomId && !currentLocalUid.isNullOrBlank() && currentLocalUid == currentHostUid) {
+                                val activeYt = hostedYouTubeState
+                                if (activeYt != null) {
+                                    val nowMs = System.currentTimeMillis()
+                                    val elapsedMs = if (activeYt.isPlaying && activeYt.updatedAtMs > 0L) {
+                                        (nowMs - activeYt.updatedAtMs).coerceIn(0L, 86_400_000L)
+                                    } else 0L
+                                    val syncedYt = activeYt.copy(
+                                        positionMs = (activeYt.positionMs + elapsedMs).coerceIn(0L, 86_400_000L),
+                                        updatedAtMs = nowMs
+                                    )
+                                    hostedYouTubeState = syncedYt
+                                    scope.launch {
+                                        lkRoom.localParticipant.publishData(
+                                            data = encodeYouTubeSyncPayload(roomId, syncedYt),
+                                            reliability = DataPublishReliability.RELIABLE,
+                                            topic = YOUTUBE_SYNC_TOPIC
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         is RoomEvent.TrackPublished,
                         is RoomEvent.TrackUnmuted -> {
                             prioritizeRemoteSubscriptions(lkRoom)
@@ -449,14 +481,32 @@ class LiveKitRoomController(
                         }
 
                         is RoomEvent.DataReceived -> {
-                            if (event.topic == SEAT_REACTION_TOPIC && currentRoomId == roomId) {
-                                val decoded = decodeSeatReactionPayload(
-                                    bytes = event.data,
-                                    expectedRoomId = roomId,
-                                    senderIdentity = event.participant?.identity?.value
-                                )
-                                if (decoded != null) {
-                                    _seatReactions.value = mergeSeatReaction(_seatReactions.value, decoded)
+                            if (currentRoomId == roomId) {
+                                when (event.topic) {
+                                    SEAT_REACTION_TOPIC -> {
+                                        val decoded = decodeSeatReactionPayload(
+                                            bytes = event.data,
+                                            expectedRoomId = roomId,
+                                            senderIdentity = event.participant?.identity?.value
+                                        )
+                                        if (decoded != null) {
+                                            _seatReactions.value = mergeSeatReaction(_seatReactions.value, decoded)
+                                        }
+                                    }
+                                    YOUTUBE_SYNC_TOPIC -> {
+                                        val senderId = event.participant?.identity?.value?.trim()
+                                        val hostId = currentHostUid?.trim()
+                                        if (!hostId.isNullOrBlank() && senderId == hostId) {
+                                            val decoded = decodeYouTubeSyncPayload(
+                                                bytes = event.data,
+                                                expectedRoomId = roomId,
+                                                expectedHostUid = hostId
+                                            )
+                                            if (decoded != null) {
+                                                _youtubeStateByRoom.value = _youtubeStateByRoom.value + (roomId to decoded.state)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -486,6 +536,16 @@ class LiveKitRoomController(
             refreshVideoTracks()
             syncMediaControls(desiredCanPublish, desiredCameraEnabled, desiredMicEnabled)
             startSpeakerMonitor(lkRoom)
+            if (hasExplicitHostedYouTubeUpdate && !currentLocalUid.isNullOrBlank() && currentLocalUid == currentHostUid) {
+                val activeYt = hostedYouTubeState
+                scope.launch {
+                    lkRoom.localParticipant.publishData(
+                        data = encodeYouTubeSyncPayload(roomId, activeYt),
+                        reliability = DataPublishReliability.RELIABLE,
+                        topic = YOUTUBE_SYNC_TOPIC
+                    )
+                }
+            }
 
             if (previousRoomToRetire != null) {
                 val roomToClose = previousRoomToRetire
@@ -568,9 +628,94 @@ class LiveKitRoomController(
         }
     }
 
+    suspend fun publishYouTubeState(roomId: String, state: LiveRoomYouTubeState?): Result<Unit> {
+        if (roomId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid room ID."))
+        }
+        hostedYouTubeState = state
+        hasExplicitHostedYouTubeUpdate = true
+        _youtubeStateByRoom.value = _youtubeStateByRoom.value + (roomId to state)
+        val lkRoom = room ?: return Result.success(Unit)
+        if (currentRoomId != roomId || _status.value != LiveKitStatus.CONNECTED) {
+            return Result.success(Unit)
+        }
+        val payload = encodeYouTubeSyncPayload(roomId, state)
+        return lkRoom.localParticipant.publishData(
+            data = payload,
+            reliability = DataPublishReliability.RELIABLE,
+            topic = YOUTUBE_SYNC_TOPIC
+        ).onFailure { err ->
+            Log.w("HirayaLiveKit", "Unable to publish YouTube sync over LiveKit data channel", err)
+        }
+    }
+
     companion object {
         const val LIVEKIT_CONNECT_TIMEOUT_MS = 15_000L
         const val SEAT_REACTION_TOPIC = "hiraya.seat_reaction.v1"
+        const val YOUTUBE_SYNC_TOPIC = "hiraya.youtube_sync.v1"
+
+        internal data class DecodedYouTubeSyncPacket(
+            val state: LiveRoomYouTubeState?
+        )
+
+        fun encodeYouTubeSyncPayload(roomId: String, state: LiveRoomYouTubeState?): ByteArray {
+            return JSONObject().apply {
+                put("roomId", roomId)
+                if (state == null) {
+                    put("action", "stop")
+                } else {
+                    put("action", "sync")
+                    put("videoId", state.videoId.take(11))
+                    put("title", state.title.take(160))
+                    put("channelTitle", state.channelTitle.take(100))
+                    put("thumbnailUrl", state.thumbnailUrl.take(512))
+                    put("startedByUid", state.startedByUid)
+                    put("isPlaying", state.isPlaying)
+                    put("startedAtMs", state.startedAtMs.coerceAtLeast(0L))
+                    put("positionMs", state.positionMs.coerceIn(0L, 86_400_000L))
+                    put("updatedAtMs", state.updatedAtMs.coerceAtLeast(0L))
+                }
+            }.toString().toByteArray(Charsets.UTF_8)
+        }
+
+        internal fun decodeYouTubeSyncPayload(
+            bytes: ByteArray,
+            expectedRoomId: String,
+            expectedHostUid: String
+        ): DecodedYouTubeSyncPacket? {
+            if (expectedRoomId.isBlank() || expectedHostUid.isBlank() || bytes.isEmpty()) return null
+            return runCatching {
+                val obj = JSONObject(String(bytes, Charsets.UTF_8))
+                if (obj.optString("roomId").trim() != expectedRoomId) return@runCatching null
+                val action = obj.optString("action").trim()
+                if (action == "stop") {
+                    return@runCatching DecodedYouTubeSyncPacket(state = null)
+                }
+                val videoId = obj.optString("videoId").replace(Regex("[^a-zA-Z0-9_-]"), "").take(11)
+                if (videoId.length != 11) return@runCatching null
+                val title = obj.optString("title").trim().ifBlank { "YouTube Video" }.take(160)
+                val channelTitle = obj.optString("channelTitle").trim().take(100)
+                val thumbnailUrl = obj.optString("thumbnailUrl").trim().take(512)
+                val startedByUid = obj.optString("startedByUid").trim().ifBlank { expectedHostUid }
+                val isPlaying = obj.optBoolean("isPlaying", true)
+                val startedAtMs = obj.optLong("startedAtMs", 0L).coerceAtLeast(0L)
+                val positionMs = obj.optLong("positionMs", 0L).coerceIn(0L, 86_400_000L)
+                val updatedAtMs = obj.optLong("updatedAtMs", System.currentTimeMillis()).coerceAtLeast(0L)
+                DecodedYouTubeSyncPacket(
+                    state = LiveRoomYouTubeState(
+                        videoId = videoId,
+                        title = title,
+                        channelTitle = channelTitle,
+                        thumbnailUrl = thumbnailUrl,
+                        startedByUid = startedByUid,
+                        isPlaying = isPlaying,
+                        startedAtMs = startedAtMs,
+                        positionMs = positionMs,
+                        updatedAtMs = updatedAtMs
+                    )
+                )
+            }.getOrNull()
+        }
 
         fun encodeSeatReactionPayload(reaction: LiveSeatReaction): ByteArray {
             return JSONObject().apply {
@@ -904,6 +1049,9 @@ class LiveKitRoomController(
         if (_activeCameraParticipantUids.value.isNotEmpty()) _activeCameraParticipantUids.value = emptySet()
         if (_firstFrameRenderedUids.value.isNotEmpty()) _firstFrameRenderedUids.value = emptySet()
         if (_seatReactions.value.isNotEmpty()) _seatReactions.value = emptyList()
+        if (_youtubeStateByRoom.value.isNotEmpty()) _youtubeStateByRoom.value = emptyMap()
+        hostedYouTubeState = null
+        hasExplicitHostedYouTubeUpdate = false
         _status.value = LiveKitStatus.IDLE
         _statusMessage.value = null
     }

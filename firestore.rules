@@ -1352,21 +1352,21 @@ service cloud.firestore {
             && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
             && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'maxSeats', 'lockedSeats', 'accessMode', 'isActive', 'isRestricted', 'coverUrl', 'category', 'activeEventTitle', 'setupConfig', 'pkBattleId', 'peakViewers', 'adminIds', 'hostNetworkStatus', 'youtubeVideo', 'updatedAt'])
-            && isApprovedMember()
+            && (isApprovedMember() || isAdmin())
           )
           || (
             request.auth.uid in existing().get('adminIds', [])
             && incoming().get('heat_score', 0) == existing().get('heat_score', 0)
             && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
             && incoming().diff(existing()).affectedKeys().hasOnly(['maxSeats', 'lockedSeats', 'setupConfig', 'isRestricted', 'updatedAt'])
-            && isApprovedMember()
+            && (isApprovedMember() || isAdmin())
           )
           || (
             incoming().get('heat_score', 0) == existing().get('heat_score', 0)
             && incoming().get('diamondScore', 0) == existing().get('diamondScore', 0)
             && incoming().diff(existing()).affectedKeys().hasOnly(['peakViewers', 'updatedAt'])
             && incoming().peakViewers > existing().get('peakViewers', 0)
-            && isApprovedMember()
+            && (isApprovedMember() || isAdmin())
           )
           || (
             incoming().get('heat_score', 0) == existing().get('heat_score', 0)
@@ -1379,7 +1379,7 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && isValidId(roomId)
         && (
-          (existing().hostUid == request.auth.uid && isApprovedMember())
+          (existing().hostUid == request.auth.uid && (isApprovedMember() || isAdmin()))
           || isAdmin()
         );
 

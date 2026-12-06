@@ -1909,6 +1909,85 @@ test("YouTube watch-party sync is strictly host-only and guest seat leave remove
     })
   );
 
+  // Host clears YouTube video cleanly
+  await assertSucceeds(
+    aliceDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: null,
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Invalid videoId format is rejected even for host
+  await assertFails(
+    aliceDb.collection("liveRooms").doc(roomId).update({
+      youtubeVideo: {
+        videoId: "bad",
+        title: "Test Track",
+        channelTitle: "",
+        thumbnailUrl: "",
+        startedByUid: ALICE_UID,
+        isPlaying: true,
+        startedAtMs: 1700000000000,
+        positionMs: 0,
+        updatedAtMs: 1700000000000,
+      },
+      updatedAt: serverTimestamp(aliceDb),
+    })
+  );
+
+  // Bootstrapped admin without a users/{uid} doc can create a room and update youtubeVideo
+  const bootAdminUid = "boot_admin_yt_01";
+  const bootAdminDb = getDb(
+    testEnv.authenticatedContext(bootAdminUid, {
+      email: "markanthonydelmundo20@gmail.com",
+      email_verified: true,
+    })
+  );
+  const bootRoomId = "room_boot_yt_01";
+  const bootTs = serverTimestamp(bootAdminDb);
+  await assertSucceeds(
+    bootAdminDb.collection("liveRooms").doc(bootRoomId).set({
+      id: bootRoomId,
+      title: "Admin Music Stage",
+      roomType: "multi_guest",
+      hostUid: bootAdminUid,
+      hostName: "Owner Admin",
+      hostAvatar: "",
+      hostBigoId: "100001",
+      maxSeats: 8,
+      lockedSeats: [],
+      accessMode: "public",
+      isRestricted: false,
+      isActive: true,
+      coverUrl: "",
+      category: "Music",
+      diamondScore: 0,
+      heat_score: 0,
+      heartCount: 0,
+      peakViewers: 1,
+      adminIds: [],
+      hostNetworkStatus: "stable",
+      createdAt: bootTs,
+      updatedAt: bootTs,
+    })
+  );
+  await assertSucceeds(
+    bootAdminDb.collection("liveRooms").doc(bootRoomId).update({
+      youtubeVideo: {
+        videoId: "dQw4w9WgXcQ",
+        title: "Admin Pick",
+        channelTitle: "",
+        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        startedByUid: bootAdminUid,
+        isPlaying: true,
+        startedAtMs: 1700000000000,
+        positionMs: 0,
+        updatedAtMs: 1700000000000,
+      },
+      updatedAt: serverTimestamp(bootAdminDb),
+    })
+  );
+
   // Bob takes seat 1 and leaves -> query by uid succeeds & seat deletion succeeds
   await assertSucceeds(
     bobDb.collection("liveRooms").doc(roomId).collection("seats").doc("1").set({
