@@ -88,6 +88,16 @@ data class ParsedOutboundVideoStats(
 )
 
 /**
+ * Measured WebRTC transport quality metrics extracted from `RTCStatsReport`
+ * (`remote-inbound-rtp` and active `candidate-pair`) for independent LiveKit health tracking.
+ */
+data class ParsedLiveKitTransportStats(
+    val rttMs: Int,
+    val packetLossPercent: Float,
+    val jitterMs: Int
+)
+
+/**
  * Lightweight lock-free-friendly sliding 1-second frame rate sampler for Camera2 capture
  * callbacks and WebRTC renderer sinks. Performs zero heap allocation per frame.
  */
@@ -148,6 +158,9 @@ object CameraPipelineConfig {
     /** LiveKit WebRTC TextureViewRenderer outputs true non-mirrored frames when setMirror(false). */
     const val SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO = false
 
+    /** Remote LiveKit video streams are already normalized on the sender side — never mirror. */
+    const val SHOULD_MIRROR_LIVEKIT_REMOTE_VIDEO = false
+
     /** Default zoom ratio applied to CameraX after binding to eliminate unintended digital zoom. */
     const val DEFAULT_CAMERA_ZOOM_RATIO = 1.0f
 
@@ -171,18 +184,39 @@ object CameraPipelineConfig {
     val telemetry: StateFlow<VideoPerformanceTelemetry> = _telemetry.asStateFlow()
 
     /**
+     * Authoritative LiveKit mirror setting for both local and remote video renderers.
+     * WebRTC `Camera2Session` already applies horizontal flip to front-camera textures during
+     * capture, so passing `setMirror(false)` produces true non-mirrored video everywhere.
+     */
+    fun resolveLiveKitMirror(isLocalParticipant: Boolean): Boolean =
+        if (isLocalParticipant) SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO else SHOULD_MIRROR_LIVEKIT_REMOTE_VIDEO
+
+    /**
      * CameraX [androidx.camera.view.PreviewView] automatically mirrors front-facing cameras
-     * horizontally. Applying `scaleX = -1f` for the front camera cancels that mirror so the host
-     * sees the exact true, non-mirrored orientation transmitted to viewers.
+     * horizontally. Applying `scaleX = -1f` directly on the [PreviewView] instance cancels that
+     * mirror so the host sees the exact true, non-mirrored orientation transmitted to viewers.
      */
     fun shouldUnmirrorCameraXPreview(useFrontCamera: Boolean): Boolean = useFrontCamera
 
     /**
-     * [androidx.camera.view.PreviewView.getBitmap] reads the texture BEFORE Compose's
-     * `graphicsLayer { scaleX = -1f }` runs, so front snapshots must be flipped once horizontally
-     * to match the non-mirrored LiveKit renderer seamlessly.
+     * Native `View.scaleX` value applied directly to [androidx.camera.view.PreviewView] (not on
+     * Compose `graphicsLayer`, which OEM hardware composers may skip for surface-backed views).
+     */
+    fun cameraXPreviewScaleX(useFrontCamera: Boolean): Float =
+        if (shouldUnmirrorCameraXPreview(useFrontCamera)) -1f else 1f
+
+    /**
+     * [androidx.camera.view.PreviewView.getBitmap] reads the texture BEFORE `View.scaleX = -1f`
+     * runs, so front snapshots must be flipped once horizontally to match the non-mirrored LiveKit
+     * renderer seamlessly.
      */
     fun shouldFlipCameraXSnapshot(useFrontCamera: Boolean): Boolean = useFrontCamera
+
+    /**
+     * LiveKit renderer snapshots come from an already non-mirrored WebRTC `TextureViewRenderer`,
+     * so they must never be flipped again.
+     */
+    fun shouldFlipLiveKitSnapshot(): Boolean = false
 
     /**
      * Clamps the desired zoom ratio cleanly within the hardware sensor's advertised zoom range.
@@ -576,6 +610,87 @@ object CameraPipelineConfig {
                 framesEncoded = framesEncoded,
                 bytesSent = bytesSent
             )
+        )
+    }
+
+    /**
+     * Extracts real WebRTC transport RTT, packet loss percentage, and jitter from an
+     * [RTCStatsReport] for independent LiveKit health monitoring.
+     */
+    fun extractLiveKitTransportStats(report: RTCStatsReport): ParsedLiveKitTransportStats? {
+        val entries = report.statsMap.values.map { stat ->
+            RtcStatEntry(
+                type = stat.type.orEmpty(),
+                timestampUs = stat.timestampUs,
+                members = stat.members
+            )
+        }
+        return extractLiveKitTransportStats(entries)
+    }
+
+    /**
+     * Pure parser for WebRTC `remote-inbound-rtp` and active `candidate-pair` stats entries.
+     */
+    fun extractLiveKitTransportStats(entries: List<RtcStatEntry>): ParsedLiveKitTransportStats? {
+        if (entries.isEmpty()) return null
+        var rttSec: Double? = null
+        var maxLossPct = 0f
+        var maxJitterSec = 0.0
+        var hasAnyMetric = false
+
+        val remoteInbound = entries.filter { it.type.equals("remote-inbound-rtp", ignoreCase = true) }
+        for (entry in remoteInbound) {
+            val rtt = numberMember(entry.members, "roundTripTime")
+            if (rtt != null && rtt.isFinite() && rtt >= 0.0) {
+                rttSec = if (rttSec == null) rtt else maxOf(rttSec, rtt)
+                hasAnyMetric = true
+            }
+            val fractionLost = numberMember(entry.members, "fractionLost")
+            if (fractionLost != null && fractionLost.isFinite() && fractionLost >= 0.0) {
+                val pct = (fractionLost * 100.0).toFloat().coerceIn(0f, 100f)
+                if (pct > maxLossPct) maxLossPct = pct
+                hasAnyMetric = true
+            } else {
+                val lost = longMember(entry.members, "packetsLost")
+                val received = longMember(entry.members, "packetsReceived")
+                if (lost != null && received != null && (lost + received) > 0L) {
+                    val pct = ((lost.coerceAtLeast(0L).toDouble() / (lost.coerceAtLeast(0L) + received)) * 100.0)
+                        .toFloat()
+                        .coerceIn(0f, 100f)
+                    if (pct > maxLossPct) maxLossPct = pct
+                    hasAnyMetric = true
+                }
+            }
+            val jitter = numberMember(entry.members, "jitter")
+            if (jitter != null && jitter.isFinite() && jitter >= 0.0) {
+                if (jitter > maxJitterSec) maxJitterSec = jitter
+                hasAnyMetric = true
+            }
+        }
+
+        val activePair = entries.firstOrNull { entry ->
+            if (!entry.type.equals("candidate-pair", ignoreCase = true)) return@firstOrNull false
+            val state = entry.members["state"]?.toString()?.trim()
+            val nominated = entry.members["nominated"] as? Boolean == true
+            state.equals("succeeded", ignoreCase = true) && nominated
+        } ?: entries.firstOrNull { entry ->
+            entry.type.equals("candidate-pair", ignoreCase = true) &&
+                entry.members["state"]?.toString()?.trim().equals("succeeded", ignoreCase = true)
+        }
+
+        if (activePair != null) {
+            val pairRtt = numberMember(activePair.members, "currentRoundTripTime")
+            if (pairRtt != null && pairRtt.isFinite() && pairRtt >= 0.0) {
+                rttSec = if (rttSec == null) pairRtt else maxOf(rttSec, pairRtt)
+                hasAnyMetric = true
+            }
+        }
+
+        if (!hasAnyMetric) return null
+        return ParsedLiveKitTransportStats(
+            rttMs = ((rttSec ?: 0.0) * 1_000.0).roundToInt().coerceAtLeast(0),
+            packetLossPercent = maxLossPct,
+            jitterMs = (maxJitterSec * 1_000.0).roundToInt().coerceAtLeast(0)
         )
     }
 

@@ -50,10 +50,10 @@ class HirayaApplication : Application(), ImageLoaderFactory {
         val lowEnd = deviceTier == com.example.core.DeviceTier.LOW
         val container = AppContainer.getOrCreate(this)
         val imageDispatcher = okhttp3.Dispatcher().apply {
-            // Keep concurrency bounded so visible viewport avatars/covers load first on slow links
-            // while off-screen scrolled items cancel cleanly via Compose/Coil lifecycle.
-            maxRequests = if (lowEnd) 10 else 16
-            maxRequestsPerHost = if (lowEnd) 4 else 6
+            // Keep concurrency bounded while allowing YouTube thumbnail batches over HTTP/2
+            // to load concurrently with visible viewport avatars; off-screen items cancel cleanly.
+            maxRequests = if (lowEnd) 12 else 20
+            maxRequestsPerHost = if (lowEnd) 5 else 8
         }
         val imageHttpClient = container
             .newSharedHttpClientBuilder()

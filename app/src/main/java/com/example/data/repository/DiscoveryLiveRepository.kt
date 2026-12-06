@@ -12,6 +12,8 @@ import com.example.core.NetworkAppState
 import com.example.core.OfflineNetworkException
 import com.example.core.OnlineActionGuard
 import com.example.core.OperationType
+import com.example.core.PerformanceMetricTracker
+import com.example.core.RealtimeConnectionManager
 import com.example.core.SecretsConfig
 import com.example.core.StartupDiagnostics
 import com.example.core.TimeUtils
@@ -70,13 +72,63 @@ data class YouTubeSearchResult(
     val thumbnailUrl: String
 )
 
+private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{11}$")
+private val YOUTUBE_URL_ID_PATTERNS = listOf(
+    Regex("(?:https?://)?(?:www\\.|m\\.|music\\.)?youtube(?:-nocookie)?\\.com/watch\\?(?:[^#\\s]*&)?v=([a-zA-Z0-9_\\-]{11})(?:[&#?/\\s]|$)"),
+    Regex("(?:https?://)?(?:www\\.)?youtu\\.be/([a-zA-Z0-9_\\-]{11})(?:[&#?/\\s]|$)"),
+    Regex("(?:https?://)?(?:www\\.|m\\.)?youtube(?:-nocookie)?\\.com/(?:shorts|embed|live|v)/([a-zA-Z0-9_\\-]{11})(?:[&#?/\\s]|$)")
+)
+
+/**
+ * Extracts a canonical 11-character YouTube video ID from common YouTube URL formats
+ * (`watch?v=`, `youtu.be/`, `shorts/`, `embed/`, `live/`, `m.youtube.com`, `youtube-nocookie.com`)
+ * or a bare 11-character video ID. Returns `null` for invalid or unsupported input.
+ */
+fun extractYouTubeVideoId(raw: String): String? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    if (YOUTUBE_VIDEO_ID_REGEX.matches(trimmed)) return trimmed
+    for (pattern in YOUTUBE_URL_ID_PATTERNS) {
+        val match = pattern.find(trimmed)
+        val candidate = match?.groupValues?.getOrNull(1)
+        if (!candidate.isNullOrBlank() && YOUTUBE_VIDEO_ID_REGEX.matches(candidate)) {
+            return candidate
+        }
+    }
+    return null
+}
+
+/**
+ * Normalizes a YouTube thumbnail URL to prefer lightweight `mqdefault.jpg` (320x180 clean 16:9)
+ * for fast decoding and minimal bandwidth in compact 88x52 dp search rows.
+ */
+fun normalizeYouTubeThumbnailUrl(rawUrl: String?, videoId: String): String {
+    val cleanId = videoId.trim()
+    val fallback = "https://i.ytimg.com/vi/$cleanId/mqdefault.jpg"
+    val candidate = rawUrl?.trim().orEmpty()
+    if (candidate.isEmpty()) return fallback
+    val normalized = candidate
+        .replaceFirst("http://", "https://", ignoreCase = true)
+    if (normalized.contains("ytimg.com/vi/", ignoreCase = true)) {
+        return when {
+            normalized.endsWith("/hqdefault.jpg", ignoreCase = true) ||
+                normalized.endsWith("/sddefault.jpg", ignoreCase = true) ||
+                normalized.endsWith("/maxresdefault.jpg", ignoreCase = true) ||
+                normalized.endsWith("/0.jpg", ignoreCase = true) -> fallback
+            else -> normalized
+        }
+    }
+    return normalized
+}
+
 class DiscoveryLiveRepository(
     private val context: Context,
     private val auth: FirebaseAuth,
     private val firestore: FirebaseFirestore,
     private val backendBridge: BackendBridgeClient,
     private val restClient: FirestoreRestClient? = null,
-    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() }
+    private val networkStateProvider: () -> NetworkAppState = { NetworkAppState() },
+    private val connectionManager: RealtimeConnectionManager? = null
 ) {
     private fun checkOnlineOrFailure(): OfflineNetworkException? {
         val perm = OnlineActionGuard.evaluateStandardAction(networkStateProvider())
@@ -137,6 +189,9 @@ class DiscoveryLiveRepository(
     }
 
     private val youtubeSearchCache = ConcurrentHashMap<String, Pair<Long, List<YouTubeSearchResult>>>()
+    private val inFlightYoutubeSearches = ConcurrentHashMap<String, Deferred<Result<List<YouTubeSearchResult>>>>()
+    @Volatile
+    private var youtubeBackendCooldownUntilMs: Long = 0L
     private val seatsCacheByRoom = ConcurrentHashMap<String, List<LiveRoomSeat>>()
     private val seatsCacheUpdatedAtMs = ConcurrentHashMap<String, Long>()
     private val seatsPrefetchInFlight = ConcurrentHashMap.newKeySet<String>()
@@ -462,11 +517,21 @@ class DiscoveryLiveRepository(
             return Result.failure(IllegalStateException("Active account session mismatch. Please sign in again."))
         }
 
+        val createStartedNs = System.nanoTime()
+        val tokenStartedNs = System.nanoTime()
         val tokenPresent = runCatching {
-            withTimeoutOrNull(4_000L) { firebaseUser.getIdToken(false).await() }?.token?.isNotBlank() == true
+            withTimeoutOrNull(2_500L) { firebaseUser.getIdToken(false).await() }?.token?.isNotBlank() == true
         }.getOrDefault(false) || runCatching {
-            withTimeoutOrNull(4_000L) { firebaseUser.getIdToken(true).await() }?.token?.isNotBlank() == true
+            withTimeoutOrNull(2_500L) { firebaseUser.getIdToken(true).await() }?.token?.isNotBlank() == true
         }.getOrDefault(false)
+        val tokenElapsedMs = ((System.nanoTime() - tokenStartedNs) / 1_000_000L).coerceAtLeast(0L)
+        PerformanceMetricTracker.record(
+            category = "GO_LIVE",
+            name = "auth_token",
+            durationMs = tokenElapsedMs,
+            detail = "ok=$tokenPresent",
+            context = context
+        )
         if (!tokenPresent) {
             Log.e(DIAG_TAG, "[createLiveRoom] Aborted: Firebase ID token unavailable for uid=$uid")
             return Result.failure(IllegalStateException("Your Google sign-in token expired. Please sign in again."))
@@ -502,10 +567,8 @@ class DiscoveryLiveRepository(
             context.getString(com.example.R.string.firestore_database_id)
         }.getOrDefault("(default)")
 
-        // Ensure Firestore network is enabled prior to room creation.
-        runCatching { firestore.enableNetwork().await() }
-
         var lastWritePath = "gRPC"
+        val grpcAckTimeoutMs = if (networkStateProvider().isFastAndStable) 1_600L else 2_400L
 
         suspend fun writeRoom(configMap: Map<String, Any>) {
             val ts = FieldValue.serverTimestamp()
@@ -541,7 +604,7 @@ class DiscoveryLiveRepository(
             lastWritePath = "gRPC"
             val writeTask = firestore.collection("liveRooms").document(roomId).set(payload)
             val acked = try {
-                withTimeoutOrNull(3_500L) {
+                withTimeoutOrNull(grpcAckTimeoutMs) {
                     writeTask.await()
                     true
                 } ?: false
@@ -560,7 +623,7 @@ class DiscoveryLiveRepository(
             }
             if (!acked) {
                 lastWritePath = "REST"
-                Log.w(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId gRPC write did not ACK in 3.5s — committing via Firestore REST API (databaseId=$databaseId).")
+                Log.w(DIAG_TAG, "[createLiveRoom] liveRooms/$roomId gRPC write did not ACK in ${grpcAckTimeoutMs}ms — committing via Firestore REST API (databaseId=$databaseId).")
                 backgroundScope.launch {
                     runCatching { firestore.enableNetwork().await() }
                 }
@@ -635,6 +698,14 @@ class DiscoveryLiveRepository(
                     knownFollowerUids = knownFollowerUids
                 )
             }
+            val createElapsedMs = ((System.nanoTime() - createStartedNs) / 1_000_000L).coerceAtLeast(0L)
+            PerformanceMetricTracker.record(
+                category = "GO_LIVE",
+                name = "room_create",
+                durationMs = createElapsedMs,
+                detail = "path=$lastWritePath ok=true",
+                context = context
+            )
             val nowTs = Timestamp.now()
             Result.success(
                 LiveRoom(
@@ -1616,32 +1687,132 @@ class DiscoveryLiveRepository(
         Result.failure(IllegalStateException(FirestoreErrorHandler.handle(e, OperationType.UPDATE, "pkBattles/${battle.id}"), e))
     }
 
-    suspend fun searchYouTubeVideos(query: String): Result<List<YouTubeSearchResult>> {
+    private fun putYouTubeSearchCache(cacheKey: String, results: List<YouTubeSearchResult>) {
+        if (results.isEmpty()) return
+        val now = System.currentTimeMillis()
+        youtubeSearchCache[cacheKey] = now to results
+        if (youtubeSearchCache.size > 40) {
+            val oldest = youtubeSearchCache.entries.minByOrNull { it.value.first }?.key
+            if (oldest != null && oldest != cacheKey) {
+                youtubeSearchCache.remove(oldest)
+            }
+        }
+    }
+
+    suspend fun searchYouTubeVideos(
+        query: String,
+        forceRefresh: Boolean = false
+    ): Result<List<YouTubeSearchResult>> {
         val cleanQuery = query.trim()
         if (cleanQuery.length < 2) {
             return Result.failure(IllegalArgumentException("Enter at least 2 characters to search YouTube."))
         }
         val cacheKey = cleanQuery.lowercase(Locale.ROOT)
         val nowMs = System.currentTimeMillis()
-        youtubeSearchCache[cacheKey]?.let { (cachedAt, cachedItems) ->
-            if (nowMs - cachedAt < 5 * 60_000L && cachedItems.isNotEmpty()) {
-                return Result.success(cachedItems)
+        if (!forceRefresh) {
+            youtubeSearchCache[cacheKey]?.let { (cachedAt, cachedItems) ->
+                if (nowMs - cachedAt < 10 * 60_000L && cachedItems.isNotEmpty()) {
+                    connectionManager?.recordYouTubeSearchResult(
+                        latencyMs = 0L,
+                        succeeded = true,
+                        cacheHit = true
+                    )
+                    PerformanceMetricTracker.record(
+                        category = "YOUTUBE",
+                        name = "search",
+                        durationMs = 0L,
+                        detail = "cache=hit count=${cachedItems.size}",
+                        context = context,
+                        persistToTrace = false
+                    )
+                    return Result.success(cachedItems)
+                }
             }
         }
-        val encoded = withContext(Dispatchers.IO) { URLEncoder.encode(cleanQuery, "UTF-8") }
 
-        // 1. Prefer HIRAYA backend /api/youtube/search (cap wait if direct key fallback is available)
+        while (true) {
+            val existing = inFlightYoutubeSearches[cacheKey]
+            if (existing != null && existing.isActive && !forceRefresh) {
+                try {
+                    return existing.await()
+                } catch (e: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw e
+                    inFlightYoutubeSearches.remove(cacheKey, existing)
+                    continue
+                }
+            }
+            var retryForeignCancel = false
+            val outcome: Result<List<YouTubeSearchResult>>? = coroutineScope {
+                val created = async(Dispatchers.IO) {
+                    executeYouTubeSearchNetwork(cleanQuery = cleanQuery, cacheKey = cacheKey)
+                }
+                val raced = if (forceRefresh) {
+                    inFlightYoutubeSearches.put(cacheKey, created)
+                    null
+                } else {
+                    inFlightYoutubeSearches.putIfAbsent(cacheKey, created)
+                }
+                if (raced != null && raced.isActive) {
+                    created.cancel()
+                    try {
+                        raced.await()
+                    } catch (e: CancellationException) {
+                        if (!currentCoroutineContext().isActive) throw e
+                        inFlightYoutubeSearches.remove(cacheKey, raced)
+                        retryForeignCancel = true
+                        null
+                    }
+                } else {
+                    if (raced != null) inFlightYoutubeSearches[cacheKey] = created
+                    try {
+                        created.await()
+                    } catch (e: CancellationException) {
+                        created.cancel(e)
+                        throw e
+                    } finally {
+                        inFlightYoutubeSearches.remove(cacheKey, created)
+                    }
+                }
+            }
+            if (!retryForeignCancel && outcome != null) {
+                return outcome
+            }
+        }
+    }
+
+    private suspend fun executeYouTubeSearchNetwork(
+        cleanQuery: String,
+        cacheKey: String
+    ): Result<List<YouTubeSearchResult>> {
+        val startedNs = System.nanoTime()
+        connectionManager?.markYouTubeSearching()
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+
         var backendFailureMsg: String? = null
-        val hasDirectKey = SecretsConfig.youtubeApiKey.isNotBlank()
-        if (backendBridge.isConfigured) {
+        val apiKey = SecretsConfig.youtubeApiKey
+        val hasDirectKey = apiKey.isNotBlank()
+        val nowMs = System.currentTimeMillis()
+        val skipBackendDueToCooldown = hasDirectKey && nowMs < youtubeBackendCooldownUntilMs
+
+        // 1. Prefer HIRAYA backend /api/youtube/search unless in soft cooldown with a direct key available
+        if (backendBridge.isConfigured && !skipBackendDueToCooldown) {
             val backendRes = if (hasDirectKey) {
-                withTimeoutOrNull(4_500L) {
-                    backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
-                } ?: Result.failure(IllegalStateException("Backend search timed out."))
+                withTimeoutOrNull(2_200L) {
+                    backendBridge.getJson(
+                        path = "/api/youtube/search?q=$encoded",
+                        requireAuth = false,
+                        readTimeoutMs = 2_500L
+                    )
+                } ?: Result.failure(IllegalStateException("Backend YouTube search timed out."))
             } else {
-                backendBridge.getJson("/api/youtube/search?q=$encoded", requireAuth = false)
+                backendBridge.getJson(
+                    path = "/api/youtube/search?q=$encoded",
+                    requireAuth = false,
+                    readTimeoutMs = 9_000L
+                )
             }
             if (backendRes.isSuccess) {
+                youtubeBackendCooldownUntilMs = 0L
                 val json = backendRes.getOrThrow()
                 val arr = json.optJSONArray("videos")
                     ?: json.optJSONArray("results")
@@ -1649,68 +1820,131 @@ class DiscoveryLiveRepository(
                 if (arr != null) {
                     val results = parseYouTubeSearchArray(arr)
                     if (results.isNotEmpty() || !hasDirectKey) {
-                        if (results.isNotEmpty()) {
-                            youtubeSearchCache[cacheKey] = System.currentTimeMillis() to results
-                        }
+                        putYouTubeSearchCache(cacheKey, results)
+                        val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                        connectionManager?.recordYouTubeSearchResult(
+                            latencyMs = elapsedMs,
+                            succeeded = true,
+                            cacheHit = false
+                        )
+                        PerformanceMetricTracker.record(
+                            category = "YOUTUBE",
+                            name = "search",
+                            durationMs = elapsedMs,
+                            detail = "source=backend count=${results.size}",
+                            context = context
+                        )
                         return Result.success(results)
                     }
                 }
             } else {
                 backendFailureMsg = backendRes.exceptionOrNull()?.message
-                if (!hasDirectKey) {
-                    return Result.failure(IllegalStateException(backendFailureMsg ?: "YouTube search failed."))
+                if (hasDirectKey) {
+                    youtubeBackendCooldownUntilMs = System.currentTimeMillis() + 45_000L
+                } else {
+                    val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                    val msg = backendFailureMsg ?: "YouTube search failed."
+                    connectionManager?.recordYouTubeSearchResult(
+                        latencyMs = elapsedMs,
+                        succeeded = false,
+                        errorReason = msg
+                    )
+                    PerformanceMetricTracker.record(
+                        category = "YOUTUBE",
+                        name = "search",
+                        durationMs = elapsedMs,
+                        detail = "source=backend ok=false",
+                        context = context
+                    )
+                    return Result.failure(IllegalStateException(msg))
                 }
             }
         }
 
-        // 2. Fallback to direct YouTube Data API v3 if YOUTUBE_API_KEY is configured in Secrets
-        val apiKey = SecretsConfig.youtubeApiKey
-        if (apiKey.isBlank()) {
-            return Result.failure(
-                IllegalStateException(
-                    "YouTube search requires HIRAYA_API_BASE_URL (/api/youtube/search) or YOUTUBE_API_KEY in AI Studio Secrets."
-                )
+        // 2. Fallback to direct YouTube Data API v3 using cancellable OkHttp enqueue
+        if (!hasDirectKey) {
+            val msg = "YouTube search requires HIRAYA_API_BASE_URL (/api/youtube/search) or YOUTUBE_API_KEY in AI Studio Secrets."
+            connectionManager?.recordYouTubeSearchResult(
+                latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L),
+                succeeded = false,
+                errorReason = "missing_config"
             )
+            return Result.failure(IllegalStateException(msg))
         }
-        return withContext(Dispatchers.IO) {
-            try {
-                val url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&videoEmbeddable=true&q=$encoded&key=$apiKey"
-                val reqBuilder = Request.Builder()
-                    .url(url)
-                    .get()
-                    .header("X-Android-Package", context.packageName)
-                androidCertSha1?.let { cert ->
-                    reqBuilder.header("X-Android-Cert", cert)
-                }
-                backendBridge.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
-                    val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
-                    if (!resp.isSuccessful) {
-                        val rawMsg = json.optJSONObject("error")?.optString("message")
-                            ?.ifBlank { null }
-                            ?: "YouTube API returned HTTP ${resp.code}"
-                        val cleanMsg = rawMsg.replace(Regex("<[^>]*>"), "").trim()
-                            .ifBlank { "YouTube API returned HTTP ${resp.code}" }
-                        val guidance = if (resp.code == 403 || cleanMsg.contains("Permission denied", ignoreCase = true)) {
-                            "YouTube Data API v3: $cleanMsg. Enable 'YouTube Data API v3' in Google Cloud Console for your YOUTUBE_API_KEY (and allow ${context.packageName} if Android-restricted)." +
-                                (backendFailureMsg?.let { " Backend fallback also failed: $it" } ?: "")
-                        } else {
-                            cleanMsg
-                        }
-                        return@withContext Result.failure(IllegalStateException(guidance))
-                    }
-                    val arr = json.optJSONArray("items") ?: return@withContext Result.success(emptyList())
-                    val results = parseYouTubeSearchArray(arr)
-                    if (results.isNotEmpty()) {
-                        youtubeSearchCache[cacheKey] = System.currentTimeMillis() to results
-                    }
-                    Result.success(results)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(IllegalStateException(e.localizedMessage ?: "YouTube search failed.", e))
+        return try {
+            val url = "https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&videoEmbeddable=true&fields=items(id/videoId,snippet(title,channelTitle,thumbnails(medium/url,default/url)))&q=$encoded&key=$apiKey"
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .get()
+                .header("X-Android-Package", context.packageName)
+            androidCertSha1?.let { cert ->
+                reqBuilder.header("X-Android-Cert", cert)
             }
+            backendBridge.executeCancellable(reqBuilder.build(), readTimeoutMs = 7_500L).use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                val json = runCatching { JSONObject(raw) }.getOrElse { JSONObject() }
+                if (!resp.isSuccessful) {
+                    val rawMsg = json.optJSONObject("error")?.optString("message")
+                        ?.ifBlank { null }
+                        ?: "YouTube API returned HTTP ${resp.code}"
+                    val cleanMsg = rawMsg.replace(Regex("<[^>]*>"), "").trim()
+                        .ifBlank { "YouTube API returned HTTP ${resp.code}" }
+                    val guidance = if (resp.code == 403 || cleanMsg.contains("Permission denied", ignoreCase = true)) {
+                        "YouTube Data API v3: $cleanMsg. Enable 'YouTube Data API v3' in Google Cloud Console for your YOUTUBE_API_KEY (and allow ${context.packageName} if Android-restricted)." +
+                            (backendFailureMsg?.let { " Backend fallback also failed: $it" } ?: "")
+                    } else {
+                        cleanMsg
+                    }
+                    connectionManager?.recordYouTubeSearchResult(
+                        latencyMs = elapsedMs,
+                        succeeded = false,
+                        errorReason = "http_${resp.code}"
+                    )
+                    PerformanceMetricTracker.record(
+                        category = "YOUTUBE",
+                        name = "search",
+                        durationMs = elapsedMs,
+                        detail = "source=direct status=${resp.code} ok=false",
+                        context = context
+                    )
+                    return Result.failure(IllegalStateException(guidance))
+                }
+                val arr = json.optJSONArray("items")
+                val results = if (arr != null) parseYouTubeSearchArray(arr) else emptyList()
+                putYouTubeSearchCache(cacheKey, results)
+                connectionManager?.recordYouTubeSearchResult(
+                    latencyMs = elapsedMs,
+                    succeeded = true,
+                    cacheHit = false
+                )
+                PerformanceMetricTracker.record(
+                    category = "YOUTUBE",
+                    name = "search",
+                    durationMs = elapsedMs,
+                    detail = "source=direct count=${results.size}",
+                    context = context
+                )
+                Result.success(results)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val elapsedMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+            val errMsg = e.localizedMessage ?: "YouTube search failed."
+            connectionManager?.recordYouTubeSearchResult(
+                latencyMs = elapsedMs,
+                succeeded = false,
+                errorReason = e.javaClass.simpleName
+            )
+            PerformanceMetricTracker.record(
+                category = "YOUTUBE",
+                name = "search",
+                durationMs = elapsedMs,
+                detail = "source=direct err=${e.javaClass.simpleName}",
+                context = context
+            )
+            Result.failure(IllegalStateException(errMsg, e))
         }
     }
 
@@ -1729,16 +1963,17 @@ class DiscoveryLiveRepository(
                 val snippet = obj.optJSONObject("snippet")
                 val videoId = idObj?.optString("videoId")?.ifBlank { null }
                     ?: obj.optString("videoId").ifBlank { obj.optString("id") }
-                if (!videoId.matches(Regex("^[a-zA-Z0-9_\\-]{11}$"))) continue
+                if (!YOUTUBE_VIDEO_ID_REGEX.matches(videoId)) continue
                 val rawTitle = snippet?.optString("title")?.ifBlank { null }
                     ?: obj.optString("title").ifBlank { "YouTube Video" }
                 val rawChannel = snippet?.optString("channelTitle")?.ifBlank { null }
                     ?: obj.optString("channelTitle").orEmpty()
                 val title = decodeHtmlText(rawTitle).ifBlank { "YouTube Video" }
                 val channel = decodeHtmlText(rawChannel)
-                val thumb = snippet?.optJSONObject("thumbnails")?.optJSONObject("medium")?.optString("url")
+                val rawThumb = snippet?.optJSONObject("thumbnails")?.optJSONObject("medium")?.optString("url")
                     ?.ifBlank { snippet.optJSONObject("thumbnails")?.optJSONObject("default")?.optString("url") }
-                    ?: obj.optString("thumbnailUrl").ifBlank { "https://i.ytimg.com/vi/$videoId/hqdefault.jpg" }
+                    ?: obj.optString("thumbnailUrl").ifBlank { null }
+                val thumb = normalizeYouTubeThumbnailUrl(rawThumb, videoId)
                 add(
                     YouTubeSearchResult(
                         videoId = videoId,

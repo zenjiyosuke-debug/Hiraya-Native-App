@@ -2520,11 +2520,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!requireOnlineForAction(acc)) return
         if (_isStartingLive.value) return
         viewModelScope.launch {
+            com.example.core.PerformanceMetricTracker.beginSpan("go_live_total")
             if (!isGuestAccount(acc)) {
                 launch(Dispatchers.Default) { liveKitController.prewarm() }
             }
             _isStartingLive.value = true
             try {
+                val coverStartedNs = System.nanoTime()
                 val coverDataUrl = if (coverUri != null) {
                     mediaUploadRepo.uploadImageOrCompressFallback(
                         uri = coverUri,
@@ -2533,8 +2535,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         maxHeight = 720,
                         maxDataUrlLength = ImageUtils.MAX_COVER_LEN
                     ).getOrElse {
+                        com.example.core.PerformanceMetricTracker.clearSpan("go_live_total")
                         showBanner(it.message ?: "Cover image is too large.", isError = true)
                         return@launch
+                    }.also {
+                        val coverMs = ((System.nanoTime() - coverStartedNs) / 1_000_000L).coerceAtLeast(0L)
+                        com.example.core.PerformanceMetricTracker.record(
+                            category = "GO_LIVE",
+                            name = "cover_upload",
+                            durationMs = coverMs,
+                            context = container.appContext
+                        )
                     }
                 } else {
                     ""
@@ -2632,8 +2643,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                     launch { liveRepo.joinViewer(createdRoom.id, acc) }
+                    com.example.core.PerformanceMetricTracker.peekSpanElapsedMs("go_live_total")?.let { navMs ->
+                        com.example.core.PerformanceMetricTracker.record(
+                            category = "GO_LIVE",
+                            name = "go_live_navigate",
+                            durationMs = navMs,
+                            detail = "type=${createdRoom.roomType}",
+                            context = container.appContext
+                        )
+                    }
                     onRoomCreated(createdRoom.id)
                 }.onFailure { err ->
+                    com.example.core.PerformanceMetricTracker.clearSpan("go_live_total")
                     showBanner(err.message ?: "Unable to start room.", isError = true)
                 }
             } finally {
@@ -2676,26 +2697,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _youtubeError.value = null
     }
 
+    private var youtubeSearchJob: kotlinx.coroutines.Job? = null
+    private val youtubeSearchSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var inFlightYouTubeQueryKey: String? = null
+    @Volatile
+    private var lastSucceededYouTubeQueryKey: String? = null
+
     fun searchYouTubeVideos(query: String) {
+        executeYouTubeSearch(query = query, forceRefresh = false)
+    }
+
+    fun refreshYouTubeSearch(query: String) {
+        executeYouTubeSearch(query = query, forceRefresh = true)
+    }
+
+    private fun executeYouTubeSearch(query: String, forceRefresh: Boolean) {
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            youtubeSearchJob?.cancel()
+            youtubeSearchJob = null
+            inFlightYouTubeQueryKey = null
+            _isSearchingYoutube.value = false
+            _youtubeError.value = if (trimmed.isEmpty()) null else "Enter at least 2 characters to search YouTube."
+            return
+        }
+        val queryKey = trimmed.lowercase(java.util.Locale.ROOT)
+        if (!forceRefresh) {
+            if (inFlightYouTubeQueryKey == queryKey && youtubeSearchJob?.isActive == true) {
+                return
+            }
+            if (lastSucceededYouTubeQueryKey == queryKey && _youtubeResults.value.isNotEmpty() && _youtubeError.value == null) {
+                return
+            }
+        }
         if (!requireOnlineForAction()) {
             _youtubeError.value = OnlineActionGuard.DEFAULT_OFFLINE_MESSAGE
             return
         }
-        viewModelScope.launch {
-            _isSearchingYoutube.value = true
-            _youtubeError.value = null
-            liveRepo.searchYouTubeVideos(query)
-                .onSuccess {
-                    _youtubeResults.value = it
+        youtubeSearchJob?.cancel()
+        val seq = youtubeSearchSeq.incrementAndGet()
+        inFlightYouTubeQueryKey = queryKey
+        _isSearchingYoutube.value = true
+        _youtubeError.value = null
+        youtubeSearchJob = viewModelScope.launch {
+            try {
+                val res = liveRepo.searchYouTubeVideos(trimmed, forceRefresh = forceRefresh)
+                if (seq != youtubeSearchSeq.get()) return@launch
+                res.onSuccess { items ->
+                    _youtubeResults.value = items
                     _youtubeError.value = null
+                    lastSucceededYouTubeQueryKey = queryKey
+                }.onFailure { err ->
+                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    // Keep YouTube errors strictly scoped inside the YouTube sheet (no global red banner)
+                    _youtubeError.value = err.message ?: "YouTube search failed."
                 }
-                .onFailure {
-                    val err = it.message ?: "YouTube search failed."
-                    _youtubeError.value = err
-                    showBanner(err, isError = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } finally {
+                if (seq == youtubeSearchSeq.get()) {
+                    inFlightYouTubeQueryKey = null
+                    _isSearchingYoutube.value = false
                 }
-            _isSearchingYoutube.value = false
+            }
         }
+    }
+
+    fun refreshStaleConnectionStates() {
+        container.connectionManager.refreshStaleStates()
     }
 
     fun startRoomYouTubeVideo(roomId: String, video: YouTubeSearchResult) {
@@ -3080,6 +3150,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             launch(Dispatchers.IO) {
                 runCatching { container.backendBridge.warmUpDns() }
+            }
+            launch(Dispatchers.IO) {
+                runCatching { container.backendBridge.warmUpAuthToken() }
             }
         }
     }

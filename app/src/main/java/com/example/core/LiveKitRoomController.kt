@@ -33,6 +33,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -242,6 +244,30 @@ class LiveKitRoomController(
         val existing = _firstFrameRenderedUids.value
         if (uid !in existing) {
             _firstFrameRenderedUids.value = existing + uid
+            if (uid == currentLocalUid) {
+                PerformanceMetricTracker.endSpan(
+                    spanKey = "go_live_total",
+                    category = "GO_LIVE",
+                    name = "go_live_total",
+                    detail = "first_local_frame=true",
+                    context = appContext
+                )
+                PerformanceMetricTracker.endSpan(
+                    spanKey = "livekit_local_cam_$roomId",
+                    category = "CAMERA",
+                    name = "first_local_camera_frame",
+                    context = appContext
+                )
+            } else {
+                PerformanceMetricTracker.peekSpanElapsedMs("livekit_join_$roomId")?.let { elapsed ->
+                    PerformanceMetricTracker.record(
+                        category = "CAMERA",
+                        name = "first_remote_camera_frame",
+                        durationMs = elapsed,
+                        context = appContext
+                    )
+                }
+            }
         }
     }
 
@@ -336,6 +362,8 @@ class LiveKitRoomController(
             put("canPublish", canPublish)
         }
 
+        PerformanceMetricTracker.beginSpan("livekit_join_$roomId")
+        val tokenStartedNs = System.nanoTime()
         var tokenRes = backendBridge.postJson("/api/livekit/token", payload)
         if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
             connectionGuard.release(roomId)
@@ -346,18 +374,36 @@ class LiveKitRoomController(
             if (firstErr.contains("does not exist", ignoreCase = true) ||
                 firstErr.contains("HTTP 404", ignoreCase = true)
             ) {
-                delay(1_000L)
-                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
-                    connectionGuard.release(roomId)
-                    return
-                }
-                tokenRes = backendBridge.postJson("/api/livekit/token", payload)
-                if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
-                    connectionGuard.release(roomId)
-                    return
+                // Fast progressive propagation retries instead of a single flat 1,000 ms stall
+                for (waitMs in longArrayOf(300L, 550L)) {
+                    delay(waitMs)
+                    if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+                        connectionGuard.release(roomId)
+                        return
+                    }
+                    tokenRes = backendBridge.postJson("/api/livekit/token", payload)
+                    if (!attemptTracker.isCurrent(attemptId) || currentRoomId != roomId) {
+                        connectionGuard.release(roomId)
+                        return
+                    }
+                    if (tokenRes.isSuccess) break
+                    val retryErr = tokenRes.exceptionOrNull()?.localizedMessage.orEmpty()
+                    if (!retryErr.contains("does not exist", ignoreCase = true) &&
+                        !retryErr.contains("HTTP 404", ignoreCase = true)
+                    ) {
+                        break
+                    }
                 }
             }
         }
+        val tokenElapsedMs = ((System.nanoTime() - tokenStartedNs) / 1_000_000L).coerceAtLeast(0L)
+        PerformanceMetricTracker.record(
+            category = "GO_LIVE",
+            name = "livekit_token",
+            durationMs = tokenElapsedMs,
+            detail = "ok=${tokenRes.isSuccess} publish=$canPublish",
+            context = appContext
+        )
         if (tokenRes.isFailure) {
             if (isSameRoomRoleSwitch) disconnect()
             if (attemptTracker.isCurrent(attemptId)) {
@@ -676,9 +722,18 @@ class LiveKitRoomController(
             }
 
             updateJoinStage(roomId, LiveRoomJoinStage.CONNECTING_SERVER)
+            val connectStartedNs = System.nanoTime()
             withTimeout(LIVEKIT_CONNECT_TIMEOUT_MS) {
                 lkRoom.connect(url = wsUrl, token = token)
             }
+            val connectElapsedMs = ((System.nanoTime() - connectStartedNs) / 1_000_000L).coerceAtLeast(0L)
+            PerformanceMetricTracker.record(
+                category = "GO_LIVE",
+                name = "livekit_connect",
+                durationMs = connectElapsedMs,
+                detail = "publish=$canPublish",
+                context = appContext
+            )
             if (!attemptTracker.isCurrent(attemptId) || room !== lkRoom || currentRoomId != roomId) {
                 runCatching { lkRoom.disconnect() }
                 runCatching { lkRoom.release() }
@@ -1250,6 +1305,13 @@ class LiveKitRoomController(
                             )
                             maybeStepDownUnstable60Fps(lkRoom, localTrack, parsed)
                         }
+                        CameraPipelineConfig.extractLiveKitTransportStats(report)?.let { transport ->
+                            connectionManager?.updateLiveKitQualityMetrics(
+                                rttMs = transport.rttMs,
+                                packetLossPercent = transport.packetLossPercent,
+                                jitterMs = transport.jitterMs
+                            )
+                        }
                     }
                 } else {
                     lastOutboundVideoStatsSample = null
@@ -1403,50 +1465,96 @@ class LiveKitRoomController(
             return
         }
 
-        // Priority 1: sync microphone/audio first so voice starts without waiting for camera capture
-        if (micNeedsUpdate) {
-            val applied = runCatching {
-                lkRoom.localParticipant.setMicrophoneEnabled(effectiveMic)
-            }.getOrElse {
-                Log.w("HirayaLiveKit", "Unable to sync microphone state", it)
-                false
+        if (micNeedsUpdate && effectiveMic && camNeedsUpdate && effectiveCam) {
+            // Priority 1: initiate microphone first, then overlap camera capture after the brief
+            // 35 ms Camera2 handoff yield so Go Live doesn't stall waiting on sequential mic SDP.
+            val activeRoomKey = currentRoomId.orEmpty()
+            if (activeRoomKey.isNotBlank()) {
+                PerformanceMetricTracker.beginSpan("livekit_local_cam_$activeRoomKey")
             }
-            lastAppliedMic = if (!effectiveMic || applied) effectiveMic else null
-            if (!effectiveMic) {
-                val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
-                if (!localId.isNullOrBlank()) {
-                    recentSpeakerTimestamps.remove(localId)
-                    _activeSpeakerUids.value = _activeSpeakerUids.value - localId
+            coroutineScope {
+                val micDeferred = async {
+                    val applied = runCatching {
+                        lkRoom.localParticipant.setMicrophoneEnabled(true)
+                    }.getOrElse {
+                        Log.w("HirayaLiveKit", "Unable to sync microphone state", it)
+                        false
+                    }
+                    lastAppliedMic = if (applied) true else null
+                    updateVoiceState(resolveLocalVoiceState(lkRoom))
                 }
+                val camDeferred = async {
+                    val justStartedAcquiring = !_isAcquiringLocalCamera.value
+                    _isAcquiringLocalCamera.value = true
+                    if (justStartedAcquiring) {
+                        delay(35L)
+                        if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) {
+                            _isAcquiringLocalCamera.value = false
+                            return@async
+                        }
+                    }
+                    val applied = runCatching {
+                        lkRoom.localParticipant.setCameraEnabled(true)
+                    }.getOrElse {
+                        Log.w("HirayaLiveKit", "Unable to sync camera state", it)
+                        false
+                    }
+                    lastAppliedCam = if (applied) true else null
+                    runCatching { refreshVideoTracks() }
+                }
+                micDeferred.await()
+                camDeferred.await()
             }
-            updateVoiceState(resolveLocalVoiceState(lkRoom))
-        }
-
-        if (camNeedsUpdate) {
-            if (effectiveCam) {
-                val justStartedAcquiring = !_isAcquiringLocalCamera.value
-                _isAcquiringLocalCamera.value = true
-                if (justStartedAcquiring) {
-                    // Brief handoff yield so Compose's local CameraX preview releases Camera2 cleanly before WebRTC opens it
-                    delay(35L)
-                    if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) {
-                        _isAcquiringLocalCamera.value = false
-                        return
+        } else {
+            // Priority 1: sync microphone/audio first so voice starts without waiting for camera capture
+            if (micNeedsUpdate) {
+                val applied = runCatching {
+                    lkRoom.localParticipant.setMicrophoneEnabled(effectiveMic)
+                }.getOrElse {
+                    Log.w("HirayaLiveKit", "Unable to sync microphone state", it)
+                    false
+                }
+                lastAppliedMic = if (!effectiveMic || applied) effectiveMic else null
+                if (!effectiveMic) {
+                    val localId = lkRoom.localParticipant.identity?.value ?: currentLocalUid
+                    if (!localId.isNullOrBlank()) {
+                        recentSpeakerTimestamps.remove(localId)
+                        _activeSpeakerUids.value = _activeSpeakerUids.value - localId
                     }
                 }
-            } else {
+                updateVoiceState(resolveLocalVoiceState(lkRoom))
+            }
+
+            if (camNeedsUpdate) {
+                if (effectiveCam) {
+                    val activeRoomKey = currentRoomId.orEmpty()
+                    if (activeRoomKey.isNotBlank()) {
+                        PerformanceMetricTracker.beginSpan("livekit_local_cam_$activeRoomKey")
+                    }
+                    val justStartedAcquiring = !_isAcquiringLocalCamera.value
+                    _isAcquiringLocalCamera.value = true
+                    if (justStartedAcquiring) {
+                        // Brief handoff yield so Compose's local CameraX preview releases Camera2 cleanly before WebRTC opens it
+                        delay(35L)
+                        if (room !== lkRoom || _status.value != LiveKitStatus.CONNECTED) {
+                            _isAcquiringLocalCamera.value = false
+                            return
+                        }
+                    }
+                } else {
+                    _isAcquiringLocalCamera.value = false
+                }
+                val applied = runCatching {
+                    lkRoom.localParticipant.setCameraEnabled(effectiveCam)
+                }.getOrElse {
+                    Log.w("HirayaLiveKit", "Unable to sync camera state", it)
+                    false
+                }
+                lastAppliedCam = if (!effectiveCam || applied) effectiveCam else null
+                runCatching { refreshVideoTracks() }
+            } else if (!effectiveCam && _isAcquiringLocalCamera.value) {
                 _isAcquiringLocalCamera.value = false
             }
-            val applied = runCatching {
-                lkRoom.localParticipant.setCameraEnabled(effectiveCam)
-            }.getOrElse {
-                Log.w("HirayaLiveKit", "Unable to sync camera state", it)
-                false
-            }
-            lastAppliedCam = if (!effectiveCam || applied) effectiveCam else null
-            runCatching { refreshVideoTracks() }
-        } else if (!effectiveCam && _isAcquiringLocalCamera.value) {
-            _isAcquiringLocalCamera.value = false
         }
 
         val activeId = currentRoomId
@@ -1669,6 +1777,7 @@ class LiveKitRoomController(
             } else {
                 renderer.init(sharedEglBase.eglBaseContext, null)
             }
+            runCatching { renderer.setMirror(CameraPipelineConfig.SHOULD_MIRROR_LIVEKIT_LOCAL_VIDEO) }
             runCatching { renderer.disableFpsReduction() }
             true
         }.getOrElse { false }

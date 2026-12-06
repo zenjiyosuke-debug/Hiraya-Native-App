@@ -322,14 +322,19 @@ internal object HirayaYouTubeWarmer {
                     warmed.set(false)
                     return@launch
                 }
-                listOf(
-                    "www.youtube-nocookie.com",
-                    "www.youtube.com",
-                    "s.ytimg.com",
-                    "i.ytimg.com",
-                    "googlevideo.com"
-                ).forEach { host ->
-                    runCatching { InetAddress.getAllByName(host) }
+                kotlinx.coroutines.coroutineScope {
+                    listOf(
+                        "www.youtube-nocookie.com",
+                        "www.youtube.com",
+                        "www.googleapis.com",
+                        "s.ytimg.com",
+                        "i.ytimg.com",
+                        "googlevideo.com"
+                    ).forEach { host ->
+                        launch {
+                            runCatching { InetAddress.getAllByName(host) }
+                        }
+                    }
                 }
                 val client = container
                     .newSharedHttpClientBuilder()
@@ -3209,8 +3214,14 @@ internal fun LiveKitVideoRendererView(
             }
         }
     }
+    val effectiveMirror = CameraPipelineConfig.resolveLiveKitMirror(isLocalParticipant) && mirror
+    val latestEffectiveMirror = androidx.compose.runtime.rememberUpdatedState(effectiveMirror)
     val notifyFirstFrame = androidx.compose.runtime.rememberUpdatedState {
         mainHandler.post {
+            rendererRef?.let { r ->
+                runCatching { r.setMirror(latestEffectiveMirror.value) }
+                attachedHolder.mirror = latestEffectiveMirror.value
+            }
             firstFrameRendered = true
             val gen = latestReconnectGen.value
             if (attachedHolder.reportedGeneration != gen) {
@@ -3230,7 +3241,12 @@ internal fun LiveKitVideoRendererView(
                 attachedHolder.frameHeight = videoHeight
                 attachedHolder.frameRotation = rotation
                 mainHandler.post {
-                    rendererRef?.let { applyOptimalScaling(it) }
+                    rendererRef?.let { r ->
+                        // Re-assert non-mirrored transform after lens switchCamera() resolution changes
+                        runCatching { r.setMirror(latestEffectiveMirror.value) }
+                        attachedHolder.mirror = latestEffectiveMirror.value
+                        applyOptimalScaling(r)
+                    }
                 }
             }
         }
@@ -3270,10 +3286,8 @@ internal fun LiveKitVideoRendererView(
                     attachedHolder.fpsSinkTrack = null
                 }
             }
-            if (attachedHolder.mirror != mirror) {
-                runCatching { renderer.setMirror(mirror) }
-                attachedHolder.mirror = mirror
-            }
+            runCatching { renderer.setMirror(effectiveMirror) }
+            attachedHolder.mirror = effectiveMirror
             runCatching { renderer.setEnableHardwareScaler(true) }
             applyOptimalScaling(renderer)
             if (attachedHolder.track !== track) {
@@ -3323,7 +3337,7 @@ internal fun LiveKitVideoRendererView(
                         CameraFrameSnapshotCache.putBitmap(
                             key = uidKey,
                             source = renderer.bitmap,
-                            flipHorizontal = false,
+                            flipHorizontal = CameraPipelineConfig.shouldFlipLiveKitSnapshot(),
                             alsoStoreAsLocal = latestIsLocal.value
                         )
                     }
@@ -3366,8 +3380,8 @@ internal fun LiveKitVideoRendererView(
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
                     rendererInitialized = onInitRenderer(this, rendererEvents)
-                    runCatching { setMirror(mirror) }
-                    attachedHolder.mirror = mirror
+                    runCatching { setMirror(effectiveMirror) }
+                    attachedHolder.mirror = effectiveMirror
                     runCatching { setEnableHardwareScaler(true) }
                     applyOptimalScaling(this)
                     addOnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -3378,7 +3392,11 @@ internal fun LiveKitVideoRendererView(
                     addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                         override fun onViewAttachedToWindow(v: View) {
                             v.post {
-                                (v as? TextureViewRenderer)?.let { applyOptimalScaling(it) }
+                                (v as? TextureViewRenderer)?.let { r ->
+                                    runCatching { r.setMirror(latestEffectiveMirror.value) }
+                                    attachedHolder.mirror = latestEffectiveMirror.value
+                                    applyOptimalScaling(r)
+                                }
                                 runCatching { v.requestLayout() }
                             }
                         }
@@ -3401,9 +3419,9 @@ internal fun LiveKitVideoRendererView(
             update = { container ->
                 val renderer = (container as? FrameLayout)?.getChildAt(0) as? TextureViewRenderer
                 if (renderer != null) {
-                    if (attachedHolder.mirror != mirror) {
-                        runCatching { renderer.setMirror(mirror) }
-                        attachedHolder.mirror = mirror
+                    if (attachedHolder.mirror != effectiveMirror) {
+                        runCatching { renderer.setMirror(effectiveMirror) }
+                        attachedHolder.mirror = effectiveMirror
                     }
                     applyOptimalScaling(renderer)
                 }
@@ -3515,8 +3533,8 @@ internal object HirayaYouTubeEmbedProxy {
         return synchronized(this) {
             sharedClient ?: AppContainer.getOrCreate(appContext)
                 .newSharedHttpClientBuilder()
-                .connectTimeout(8, TimeUnit.SECONDS)
-                .readTimeout(12, TimeUnit.SECONDS)
+                .connectTimeout(3_500L, TimeUnit.MILLISECONDS)
+                .readTimeout(4_500L, TimeUnit.MILLISECONDS)
                 .followRedirects(true)
                 .build()
                 .also { sharedClient = it }
@@ -4039,7 +4057,7 @@ internal fun buildYouTubeEmbedHtml(
               window.addEventListener('pagehide', stopPoll);
               window.addEventListener('beforeunload', stopPoll);
             </script>
-            <script src="https://www.youtube.com/iframe_api" async></script>
+            <script src="https://www.youtube.com/iframe_api" async onerror="window.AndroidYtBridge&&window.AndroidYtBridge.onPlayerError&&window.AndroidYtBridge.onPlayerError(-3)"></script>
           </body>
         </html>
     """.trimIndent()
@@ -4074,14 +4092,15 @@ private fun YouTubeWatchTogetherCard(
     if (safeVideoId.isBlank()) return
 
     val context = LocalContext.current
+    val connectionManager = remember(context) { AppContainer.getOrCreate(context).connectionManager }
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val appOrigin = remember(context.packageName) { "https://${context.packageName}" }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var webViewInstanceKey by remember(safeVideoId) { mutableIntStateOf(0) }
-    var useStandardYoutubeHost by remember(safeVideoId) { mutableStateOf(false) }
+    var webViewInstanceKey by remember { mutableIntStateOf(0) }
+    var useStandardYoutubeHost by remember { mutableStateOf(false) }
     var renderCrashRecoveryCount by remember(safeVideoId) { mutableIntStateOf(0) }
-    var isWebViewDestroyed by remember(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) { mutableStateOf(false) }
+    var isWebViewDestroyed by remember(webViewInstanceKey, useStandardYoutubeHost) { mutableStateOf(false) }
     var isPlayerBridgeReady by remember { mutableStateOf(false) }
     var showHud by remember(safeVideoId, canManage) { mutableStateOf(canManage) }
     var interactionNonce by remember(safeVideoId) { mutableIntStateOf(0) }
@@ -4090,6 +4109,9 @@ private fun YouTubeWatchTogetherCard(
     var playerState by remember(safeVideoId) { mutableIntStateOf(-1) }
     var hasStartedPlaying by remember(safeVideoId) { mutableStateOf(false) }
     var playerErrorCode by remember(safeVideoId) { mutableStateOf<Int?>(null) }
+    val playbackAttemptStartNs = remember(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) {
+        System.nanoTime()
+    }
     val activeEmbedHost = if (useStandardYoutubeHost) {
         "https://www.youtube.com"
     } else {
@@ -4174,6 +4196,43 @@ private fun YouTubeWatchTogetherCard(
         }
     }
 
+    LaunchedEffect(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) {
+        if (yt.isPlaying) {
+            connectionManager.updateYouTubePlaybackState(
+                state = com.example.core.YouTubeServiceState.PLAYBACK_LOADING
+            )
+        }
+    }
+
+    // Watchdog prevents infinite black loading spinner when youtube-nocookie.com or iframe_api stalls
+    LaunchedEffect(
+        safeVideoId,
+        webViewInstanceKey,
+        useStandardYoutubeHost,
+        isPlaying,
+        hasStartedPlaying,
+        playerErrorCode
+    ) {
+        if (!isPlaying || hasStartedPlaying || playerErrorCode != null) return@LaunchedEffect
+        val watchdogMs = if (!useStandardYoutubeHost) 8_500L else 10_000L
+        delay(watchdogMs)
+        if (isPlaying && !hasStartedPlaying && playerErrorCode == null) {
+            if (!useStandardYoutubeHost) {
+                Log.w("HirayaYouTube", "YouTube embed startup stalled after ${watchdogMs}ms on nocookie host; switching to standard host (videoId=$safeVideoId)")
+                isPlayerBridgeReady = false
+                playerState = -1
+                useStandardYoutubeHost = true
+            } else {
+                Log.w("HirayaYouTube", "YouTube embed startup timed out after ${watchdogMs}ms (videoId=$safeVideoId)")
+                playerErrorCode = -2
+                connectionManager.updateYouTubePlaybackState(
+                    state = com.example.core.YouTubeServiceState.PROVIDER_ERROR,
+                    errorReason = "playback_startup_timeout"
+                )
+            }
+        }
+    }
+
     val latestOnReady = androidx.compose.runtime.rememberUpdatedState {
         mainHandler.post { isPlayerBridgeReady = true }
     }
@@ -4184,8 +4243,26 @@ private fun YouTubeWatchTogetherCard(
                 playerState = st
             }
             if (st == 1) {
-                if (!hasStartedPlaying) hasStartedPlaying = true
+                if (!hasStartedPlaying) {
+                    hasStartedPlaying = true
+                    val startupMs = ((System.nanoTime() - playbackAttemptStartNs) / 1_000_000L).coerceAtLeast(0L)
+                    connectionManager.updateYouTubePlaybackState(
+                        state = com.example.core.YouTubeServiceState.PLAYBACK_READY,
+                        startupMs = startupMs
+                    )
+                    com.example.core.PerformanceMetricTracker.record(
+                        category = "YOUTUBE",
+                        name = "playback_first_frame",
+                        durationMs = startupMs,
+                        detail = "host=${if (useStandardYoutubeHost) "standard" else "nocookie"}",
+                        context = context
+                    )
+                }
                 if (playerErrorCode != null) playerErrorCode = null
+            } else if (st == 3 && !hasStartedPlaying && playerErrorCode == null) {
+                connectionManager.updateYouTubePlaybackState(
+                    state = com.example.core.YouTubeServiceState.PLAYBACK_LOADING
+                )
             }
             if (dragSeekFraction == null && canManage) {
                 val clamped = pos.coerceAtLeast(0f)
@@ -4212,7 +4289,7 @@ private fun YouTubeWatchTogetherCard(
     }
     val latestOnError = androidx.compose.runtime.rememberUpdatedState { code: Int ->
         mainHandler.post {
-            if (!useStandardYoutubeHost && code in setOf(150, 152, 153, -1)) {
+            if (!useStandardYoutubeHost && code in setOf(150, 152, 153, -1, -3)) {
                 Log.w("HirayaYouTube", "Retrying YouTube embed with standard host after error $code (videoId=$safeVideoId)")
                 playerErrorCode = null
                 hasStartedPlaying = false
@@ -4221,6 +4298,10 @@ private fun YouTubeWatchTogetherCard(
                 useStandardYoutubeHost = true
             } else {
                 playerErrorCode = code
+                connectionManager.updateYouTubePlaybackState(
+                    state = com.example.core.YouTubeServiceState.PROVIDER_ERROR,
+                    errorReason = "player_error_$code"
+                )
             }
         }
     }
@@ -4253,7 +4334,8 @@ private fun YouTubeWatchTogetherCard(
             .background(Color.Black)
             .clipToBounds()
     ) {
-        key(safeVideoId, webViewInstanceKey, useStandardYoutubeHost) {
+        // Reuse the warmed Chromium WebView + YT.Player across video switches via window.hirayaLoadVideo()
+        key(webViewInstanceKey, useStandardYoutubeHost) {
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
@@ -4329,11 +4411,17 @@ private fun YouTubeWatchTogetherCard(
                                 error: WebResourceError?
                             ) {
                                 super.onReceivedError(view, request, error)
-                                if (request?.isForMainFrame == true) {
+                                val urlStr = request?.url?.toString().orEmpty()
+                                val isCriticalEmbed = request?.isForMainFrame == true ||
+                                    urlStr.contains("/iframe_api", ignoreCase = true) ||
+                                    urlStr.contains("youtube-nocookie.com/embed/", ignoreCase = true) ||
+                                    urlStr.contains("youtube.com/embed/", ignoreCase = true)
+                                if (isCriticalEmbed) {
                                     Log.e(
                                         "HirayaYouTube",
-                                        "WebView main frame error ${error?.errorCode}: ${error?.description} (${request.url})"
+                                        "WebView embed error ${error?.errorCode}: ${error?.description} (${request?.url})"
                                     )
+                                    latestOnError.value.invoke(-3)
                                 }
                             }
 
@@ -4437,6 +4525,8 @@ private fun YouTubeWatchTogetherCard(
                                 101, 150, 152, 153 -> "This video cannot be embedded here. Try another video."
                                 2, 5, 100 -> "This video is unavailable or cannot be played."
                                 -1 -> "Video player interrupted. Reload to continue."
+                                -2 -> "Video is taking too long to start. Reload or try another video."
+                                -3 -> "Unable to reach YouTube player. Check connection or reload."
                                 else -> "Unable to load video (error $playerErrorCode)."
                             },
                             color = Color.White,

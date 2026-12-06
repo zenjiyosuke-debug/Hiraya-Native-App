@@ -614,6 +614,18 @@ object StartupDiagnostics {
         appendTraceLineSync(ctx, formatTraceLine("STAGE_7_BACKEND", msg, nowEpoch))
     }
 
+    fun recordPerformanceMetric(
+        category: String,
+        summary: String,
+        context: Context? = null
+    ) {
+        val ctx = context?.applicationContext ?: appContextRef ?: return
+        val cleanCategory = sanitizeDiagnosticText(category, maxLength = 24).ifBlank { "PERF" }
+        val cleanSummary = sanitizeDiagnosticText(summary, maxLength = 200)
+        if (cleanSummary.isBlank()) return
+        enqueueTrace(ctx, formatTraceLine("PERF_$cleanCategory", cleanSummary, System.currentTimeMillis()))
+    }
+
     fun recordMemoryTrim(level: Int, isLowMemory: Boolean = false, context: Context? = null) {
         val ctx = context?.applicationContext ?: appContextRef ?: return
         val nowEpoch = System.currentTimeMillis()

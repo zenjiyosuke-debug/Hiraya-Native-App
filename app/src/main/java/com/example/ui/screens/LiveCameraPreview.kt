@@ -648,13 +648,22 @@ fun LiveCameraPreviewSurface(
     val lifecycleOwner = LocalLifecycleOwner.current
     var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     val latestCameraEnabled = androidx.compose.runtime.rememberUpdatedState(cameraEnabled)
+    val latestUseFrontCamera = androidx.compose.runtime.rememberUpdatedState(useFrontCamera)
+    val lastLensRef = remember { booleanArrayOf(useFrontCamera) }
     var isStreamLive by remember(useFrontCamera, cameraEnabled, hasCameraPermission) { mutableStateOf(false) }
     val cachedBridgeFrame = remember(snapshotKey, useFrontCamera, cameraEnabled) {
-        if (cameraEnabled) {
-            CameraFrameSnapshotCache.getForParticipant(snapshotKey, fallbackToLocal = true)
-        } else {
+        val lensChanged = lastLensRef[0] != useFrontCamera
+        if (!cameraEnabled || lensChanged) {
+            if (lensChanged) {
+                CameraFrameSnapshotCache.clearLocal(snapshotKey.takeIf { it != CameraFrameSnapshotCache.LOCAL_KEY })
+            }
             null
+        } else {
+            CameraFrameSnapshotCache.getForParticipant(snapshotKey, fallbackToLocal = true)
         }
+    }
+    androidx.compose.runtime.SideEffect {
+        lastLensRef[0] = useFrontCamera
     }
     val beautyRenderEffect = rememberBeautyComposeRenderEffect(filterId = filterId, beautyAdjust = beautyAdjust)
 
@@ -677,6 +686,17 @@ fun LiveCameraPreviewSurface(
             .background(Color(0xFF0E081D))
     ) {
         if (cameraEnabled && hasCameraPermission) {
+            val targetScaleX = CameraPipelineConfig.cameraXPreviewScaleX(useFrontCamera)
+            val previewModifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .let { base ->
+                    if (beautyRenderEffect != null) {
+                        base.graphicsLayer { renderEffect = beautyRenderEffect }
+                    } else {
+                        base
+                    }
+                }
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
@@ -689,18 +709,37 @@ fun LiveCameraPreviewSurface(
                         clipToOutline = true
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                        // Apply un-mirror transform directly on PreviewView (not Compose graphicsLayer)
+                        // so OEM hardware composers honor horizontal flip reliably for front cameras.
+                        scaleX = targetScaleX
+                        addOnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+                            val w = (right - left).coerceAtLeast(0)
+                            val h = (bottom - top).coerceAtLeast(0)
+                            if (w > 0 && h > 0) {
+                                v.pivotX = w * 0.5f
+                                v.pivotY = h * 0.5f
+                            }
+                            val expectedScale = CameraPipelineConfig.cameraXPreviewScaleX(latestUseFrontCamera.value)
+                            if (v.scaleX != expectedScale) {
+                                v.scaleX = expectedScale
+                            }
+                        }
                         previewViewRef = this
                     }
                 },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .graphicsLayer {
-                        // Cancel CameraX PreviewView's built-in front-camera mirror so the host
-                        // sees the exact non-mirrored view sent to viewers.
-                        scaleX = if (CameraPipelineConfig.shouldUnmirrorCameraXPreview(useFrontCamera)) -1f else 1f
-                        renderEffect = beautyRenderEffect
+                update = { view ->
+                    if (view.width > 0 && view.height > 0) {
+                        view.pivotX = view.width * 0.5f
+                        view.pivotY = view.height * 0.5f
                     }
+                    if (view.scaleX != targetScaleX) {
+                        view.scaleX = targetScaleX
+                    }
+                    if (previewViewRef !== view) {
+                        previewViewRef = view
+                    }
+                },
+                modifier = previewModifier
             )
 
             val networkState = LocalNetworkAppState.current
@@ -711,13 +750,34 @@ fun LiveCameraPreviewSurface(
                 var boundPreview: Preview? = null
                 var cameraProvider: ProcessCameraProvider? = null
                 var disposed = false
+                val bindStartedNs = System.nanoTime()
+                var recordedFirstFrame = false
                 val captureFpsTracker = VideoFpsSampleTracker()
                 val streamObserver = Observer<PreviewView.StreamState> { state ->
                     if (!disposed && state == PreviewView.StreamState.STREAMING) {
+                        if (view != null) {
+                            if (view.width > 0 && view.height > 0) {
+                                view.pivotX = view.width * 0.5f
+                                view.pivotY = view.height * 0.5f
+                            }
+                            view.scaleX = CameraPipelineConfig.cameraXPreviewScaleX(useFrontCamera)
+                        }
+                        if (!recordedFirstFrame) {
+                            recordedFirstFrame = true
+                            val elapsedMs = ((System.nanoTime() - bindStartedNs) / 1_000_000L).coerceAtLeast(0L)
+                            com.example.core.PerformanceMetricTracker.record(
+                                category = "CAMERA",
+                                name = "camerax_first_frame",
+                                durationMs = elapsedMs,
+                                detail = "lens=${if (useFrontCamera) "front" else "back"}",
+                                context = context
+                            )
+                        }
                         isStreamLive = true
                     }
                 }
                 if (view != null) {
+                    view.scaleX = CameraPipelineConfig.cameraXPreviewScaleX(useFrontCamera)
                     runCatching { view.previewStreamState.observeForever(streamObserver) }
                     val future = ProcessCameraProvider.getInstance(context)
                     future.addListener({
@@ -856,7 +916,7 @@ fun LiveCameraPreviewSurface(
                     CameraPipelineConfig.recordCaptureFps(0)
                     if (view != null) {
                         runCatching { view.previewStreamState.removeObserver(streamObserver) }
-                        if (latestCameraEnabled.value) {
+                        if (latestCameraEnabled.value && latestUseFrontCamera.value == useFrontCamera) {
                             runCatching {
                                 CameraFrameSnapshotCache.putBitmap(
                                     key = snapshotKey,

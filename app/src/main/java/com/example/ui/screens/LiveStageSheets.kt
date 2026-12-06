@@ -3283,9 +3283,26 @@ internal fun LiveYouTubeSearchSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val thumbWidthPx = remember(density) { with(density) { 88.dp.roundToPx() }.coerceAtLeast(1) }
+    val thumbHeightPx = remember(density) { with(density) { 52.dp.roundToPx() }.coerceAtLeast(1) }
+    val connectionManager = remember(context) { com.example.core.AppContainer.getOrCreate(context).connectionManager }
+    val latestOnSearch = androidx.compose.runtime.rememberUpdatedState(onSearch)
+    var userEditedQuery by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         HirayaYouTubeWarmer.prewarm(context.applicationContext)
     }
+
+    // Debounced search-as-you-type without delaying local typing or wiping visible results.
+    LaunchedEffect(youtubeQuery, userEditedQuery) {
+        if (!userEditedQuery) return@LaunchedEffect
+        val trimmed = youtubeQuery.trim()
+        if (trimmed.length < 2) return@LaunchedEffect
+        kotlinx.coroutines.delay(360L)
+        latestOnSearch.value.invoke(trimmed)
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = Color.White,
@@ -3321,7 +3338,10 @@ internal fun LiveYouTubeSearchSheet(
             ) {
                 OutlinedTextField(
                     value = youtubeQuery,
-                    onValueChange = onQueryChange,
+                    onValueChange = { updated ->
+                        userEditedQuery = true
+                        onQueryChange(updated)
+                    },
                     placeholder = {
                         Text(
                             "Search music videos, karaoke, OPM...",
@@ -3366,15 +3386,42 @@ internal fun LiveYouTubeSearchSheet(
                     border = BorderStroke(1.dp, HirayaCrimson.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = youtubeError,
-                        style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF991B1B)),
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = youtubeError,
+                            style = MaterialTheme.typography.bodySmall.copy(color = Color(0xFF991B1B)),
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (youtubeQuery.trim().length >= 2) {
+                            TextButton(
+                                onClick = { onSearch(youtubeQuery) },
+                                modifier = Modifier.testTag("youtube_search_retry_button")
+                            ) {
+                                Text("Retry", color = HirayaCrimson, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
 
-            if (isSearchingYoutube) {
+            if (isSearchingYoutube && youtubeResults.isNotEmpty()) {
+                LinearProgressIndicator(
+                    color = HirayaViolet,
+                    trackColor = HirayaViolet.copy(alpha = 0.16f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+            }
+
+            if (isSearchingYoutube && youtubeResults.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().padding(18.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = HirayaViolet)
                 }
@@ -3389,6 +3436,61 @@ internal fun LiveYouTubeSearchSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(youtubeResults, key = { it.videoId }) { item ->
+                        val thumbRequest = remember(item.videoId, item.thumbnailUrl, thumbWidthPx, thumbHeightPx) {
+                            val normalizedUrl = com.example.data.repository.normalizeYouTubeThumbnailUrl(
+                                rawUrl = item.thumbnailUrl,
+                                videoId = item.videoId
+                            )
+                            val cacheKey = "yt_thumb_${item.videoId}_mq"
+                            var startedNs = 0L
+                            coil.request.ImageRequest.Builder(context)
+                                .data(normalizedUrl)
+                                .size(thumbWidthPx, thumbHeightPx)
+                                .memoryCacheKey(cacheKey)
+                                .diskCacheKey(cacheKey)
+                                .allowRgb565(true)
+                                .crossfade(false)
+                                .listener(
+                                    onStart = {
+                                        startedNs = System.nanoTime()
+                                        connectionManager.onYouTubeThumbnailStarted()
+                                    },
+                                    onCancel = {
+                                        if (startedNs > 0L) {
+                                            connectionManager.onYouTubeThumbnailFinished(0L, succeeded = false)
+                                            startedNs = 0L
+                                        }
+                                    },
+                                    onSuccess = { _, result ->
+                                        val elapsedMs = if (startedNs > 0L) {
+                                            ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                                        } else 0L
+                                        startedNs = 0L
+                                        val isNetwork = result.dataSource == coil.decode.DataSource.NETWORK
+                                        connectionManager.onYouTubeThumbnailFinished(
+                                            latencyMs = if (isNetwork) elapsedMs else 0L,
+                                            succeeded = true
+                                        )
+                                        if (isNetwork && elapsedMs >= 600L) {
+                                            com.example.core.PerformanceMetricTracker.record(
+                                                category = "YOUTUBE",
+                                                name = "thumbnail",
+                                                durationMs = elapsedMs,
+                                                detail = "src=net",
+                                                persistToTrace = false
+                                            )
+                                        }
+                                    },
+                                    onError = { _, _ ->
+                                        val elapsedMs = if (startedNs > 0L) {
+                                            ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
+                                        } else 0L
+                                        startedNs = 0L
+                                        connectionManager.onYouTubeThumbnailFinished(elapsedMs, succeeded = false)
+                                    }
+                                )
+                                .build()
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3402,15 +3504,20 @@ internal fun LiveYouTubeSearchSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                AsyncImage(
-                                    model = item.thumbnailUrl,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .width(88.dp)
                                         .height(52.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                )
+                                        .background(Color(0xFF0F172A))
+                                ) {
+                                    AsyncImage(
+                                        model = thumbRequest,
+                                        contentDescription = item.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         item.title,

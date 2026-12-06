@@ -258,11 +258,23 @@ class RealtimeOptimizationAndCameraTest {
         assertEquals(AppConnectionState.SERVER_UNAVAILABLE, manager.currentSnapshot.overallState)
         assertFalse(manager.currentSnapshot.apiHealth.isAvailable)
 
-        // Successful API call restores CONNECTED and tracks rolling average latency
+        // Single isolated slow sample after recovery restores CONNECTED without false slow warning
         now += 500L
         manager.recordApiSuccess(latencyMs = 2_200L, httpStatus = 200)
         assertEquals(AppConnectionState.CONNECTED, manager.currentSnapshot.overallState)
+        assertFalse(manager.currentSnapshot.isServerSlow)
+
+        // Sustained consecutive slow core responses (>= 2.4s) trigger isServerSlow; fast response clears it
+        now += 500L
+        manager.recordApiSuccess(latencyMs = 2_600L, httpStatus = 200)
+        now += 500L
+        manager.recordApiSuccess(latencyMs = 2_700L, httpStatus = 200)
+        now += 500L
+        manager.recordApiSuccess(latencyMs = 2_800L, httpStatus = 200)
         assertTrue(manager.currentSnapshot.isServerSlow)
+        now += 500L
+        manager.recordApiSuccess(latencyMs = 350L, httpStatus = 200)
+        assertFalse(manager.currentSnapshot.isServerSlow)
 
         // Initial LiveKit connect vs reconnect attempt
         manager.updateLiveKitState(LiveKitStatus.CONNECTING, VoiceConnectionState.INITIALIZING, reconnectAttempt = 0)

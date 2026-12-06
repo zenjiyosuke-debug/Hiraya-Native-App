@@ -1028,6 +1028,7 @@ private fun AuthenticatedAppShell(
                                     if (!isLocalGuestSession && !isOfflineContentHidden) {
                                         NetworkGraceStatusBanner(
                                             networkState = networkState,
+                                            onRefreshStaleStates = viewModel::refreshStaleConnectionStates,
                                             modifier = Modifier
                                                 .align(Alignment.CenterHorizontally)
                                                 .padding(
@@ -1172,6 +1173,11 @@ private fun AuthenticatedAppShell(
                         }
                     }
                     if (isOfflineContentHidden) return@LaunchedEffect
+                    // Host just created & confirmed this room moments ago; avoid an immediate
+                    // redundant server round-trip during initial Go Live transition.
+                    if (args.isFreshBroadcast && retryNonce == 0 && room != null && room.isActive) {
+                        return@LaunchedEffect
+                    }
                     val initialRes = viewModel.refreshRoomFromServer(args.roomId)
                     val initialRoom = initialRes.getOrNull()
                     if (initialRes.isSuccess && (initialRoom == null || !initialRoom.isActive)) {
@@ -1783,6 +1789,7 @@ private fun AuthenticatedAppShell(
                     NetworkGraceStatusBanner(
                         networkState = networkState,
                         showWeakConnectionPill = isOnLiveStage,
+                        onRefreshStaleStates = viewModel::refreshStaleConnectionStates,
                         modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }

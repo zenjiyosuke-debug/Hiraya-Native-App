@@ -43,6 +43,7 @@
     <string name="network_weak_connection_pill">Weak connection</string>
     <string name="network_server_unavailable_pill">Server unavailable · Retrying…</string>
     <string name="network_slow_server_pill">Slow server response…</string>
+    <string name="network_livekit_degraded_pill">Unstable stream quality</string>
     <string name="network_action_blocked_offline">No internet connection. Please check your internet and try again.</string>
     <string name="network_gift_blocked_weak">Weak connection. Please check your internet and try again.</string>
     <string name="gift_pending_reconcile_title">Gift confirmation pending</string>

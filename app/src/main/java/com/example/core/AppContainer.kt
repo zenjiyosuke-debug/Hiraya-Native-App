@@ -51,6 +51,22 @@ class AppContainer(context: Context) {
                 maxRequestsPerHost = 16
             }
         )
+        .eventListenerFactory(
+            HirayaHttpEventListenerFactory { sample ->
+                connectionManager.recordHttpTimingSample(sample)
+                if (sample.bucket == ApiServiceBucket.CORE_BACKEND &&
+                    (sample.totalMs >= 1_200L || !sample.succeeded)
+                ) {
+                    PerformanceMetricTracker.record(
+                        category = "HTTP",
+                        name = sample.path,
+                        durationMs = sample.totalMs,
+                        detail = "dns=${sample.dnsMs}ms conn=${sample.connectMs}ms tls=${sample.tlsMs}ms ttfb=${sample.ttfbMs}ms status=${sample.httpStatus ?: 0} ok=${sample.succeeded}",
+                        context = appContext
+                    )
+                }
+            }
+        )
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -95,14 +111,16 @@ class AppContainer(context: Context) {
         auth = auth,
         httpClient = sharedHttpClient,
         onApiTelemetry = { event ->
+            val bucket = ServiceBucketClassifier.classifyBackendPath(event.path)
             if (event.succeeded) {
                 connectionManager.recordApiSuccess(
                     latencyMs = event.latencyMs,
-                    httpStatus = event.httpStatus
+                    httpStatus = event.httpStatus,
+                    serviceBucket = bucket
                 )
             } else {
                 val cat = event.failureCategory
-                if (cat == BackendFailureCategory.NETWORK) {
+                if (bucket == ApiServiceBucket.CORE_BACKEND && cat == BackendFailureCategory.NETWORK) {
                     networkMonitor.reportObservedNetworkFailure()
                 }
                 connectionManager.recordApiFailure(
@@ -111,7 +129,8 @@ class AppContainer(context: Context) {
                     isServerError = cat == BackendFailureCategory.SERVER_5XX,
                     isTimeout = cat == BackendFailureCategory.TIMEOUT,
                     isTransportError = cat == BackendFailureCategory.NETWORK,
-                    reason = event.reason
+                    reason = event.reason,
+                    serviceBucket = bucket
                 )
             }
         }
@@ -125,19 +144,18 @@ class AppContainer(context: Context) {
             if (event.succeeded) {
                 connectionManager.recordApiSuccess(
                     latencyMs = event.latencyMs,
-                    httpStatus = event.httpStatus
+                    httpStatus = event.httpStatus,
+                    serviceBucket = ApiServiceBucket.FIRESTORE_REST
                 )
             } else {
-                if (event.isTransportError) {
-                    networkMonitor.reportObservedNetworkFailure()
-                }
                 connectionManager.recordApiFailure(
                     latencyMs = event.latencyMs,
                     httpStatus = event.httpStatus,
                     isServerError = event.isServerError,
                     isTimeout = event.isTimeout,
                     isTransportError = event.isTransportError,
-                    reason = event.reason
+                    reason = event.reason,
+                    serviceBucket = ApiServiceBucket.FIRESTORE_REST
                 )
             }
         }
@@ -175,7 +193,8 @@ class AppContainer(context: Context) {
             firestore = firestore,
             backendBridge = backendBridge,
             restClient = firestoreRestClient,
-            networkStateProvider = { networkMonitor.currentState }
+            networkStateProvider = { networkMonitor.currentState },
+            connectionManager = connectionManager
         )
     }
     val economyRepository: EconomyRepository by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {

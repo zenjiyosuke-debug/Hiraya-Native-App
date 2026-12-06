@@ -183,9 +183,19 @@ class BackendBridgeClient(
     val isConfigured: Boolean
         get() = baseUrl.isNotBlank()
 
-    private suspend fun executeCancellable(request: Request): Response =
+    internal suspend fun executeCancellable(
+        request: Request,
+        readTimeoutMs: Long? = null
+    ): Response =
         suspendCancellableCoroutine { cont ->
-            val call = httpClient.newCall(request)
+            val client = if (readTimeoutMs != null && readTimeoutMs > 0L) {
+                httpClient.newBuilder()
+                    .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build()
+            } else {
+                httpClient
+            }
+            val call = client.newCall(request)
             cont.invokeOnCancellation { runCatching { call.cancel() } }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -204,11 +214,20 @@ class BackendBridgeClient(
 
     suspend fun warmUpDns() {
         val targetBase = baseUrl
+        val livekitUrl = SecretsConfig.livekitUrl
         withContext(Dispatchers.IO) {
             coroutineScope {
                 val hosts = buildList {
                     if (targetBase.isNotBlank()) {
                         runCatching { URI(targetBase).host }.getOrNull()
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { add(it) }
+                    }
+                    if (livekitUrl.isNotBlank()) {
+                        val normalizedLk = livekitUrl.trim()
+                            .replaceFirst("wss://", "https://", ignoreCase = true)
+                            .replaceFirst("ws://", "http://", ignoreCase = true)
+                        runCatching { URI(normalizedLk).host }.getOrNull()
                             ?.takeIf { it.isNotBlank() }
                             ?.let { add(it) }
                     }
@@ -218,13 +237,23 @@ class BackendBridgeClient(
                     add("s.ytimg.com")
                     add("i.ytimg.com")
                     add("www.googleapis.com")
-                }
+                }.distinct()
                 hosts.forEach { host ->
                     launch {
                         runCatching { InetAddress.getAllByName(host) }
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Pre-warms the cached Firebase ID token before Go Live / LiveKit join so the first authenticated
+     * call does not block waiting on an initial token IPC fetch.
+     */
+    suspend fun warmUpAuthToken() {
+        withContext(Dispatchers.IO) {
+            runCatching { resolveAuthToken(requireAuth = false) }
         }
     }
 
@@ -307,7 +336,11 @@ class BackendBridgeClient(
         return Result.success(token)
     }
 
-    suspend fun getRaw(path: String, requireAuth: Boolean = true): Result<String> {
+    suspend fun getRaw(
+        path: String,
+        requireAuth: Boolean = true,
+        readTimeoutMs: Long? = null
+    ): Result<String> {
         val cleanPath = path.substringBefore('?').ifBlank { "/" }
         val targetBase = baseUrl
         if (targetBase.isBlank()) {
@@ -348,7 +381,7 @@ class BackendBridgeClient(
                         tokenRes.getOrNull()?.takeIf { it.isNotBlank() }?.let { tok ->
                             builder.addHeader("Authorization", "Bearer $tok")
                         }
-                        executeCancellable(builder.build()).use { resp ->
+                        executeCancellable(builder.build(), readTimeoutMs = readTimeoutMs).use { resp ->
                             val raw = resp.body?.string().orEmpty()
                             val latencyMs = ((System.nanoTime() - startedNs) / 1_000_000L).coerceAtLeast(0L)
                             if (!resp.isSuccessful) {
@@ -423,9 +456,13 @@ class BackendBridgeClient(
         }
     }
 
-    suspend fun getJson(path: String, requireAuth: Boolean = true): Result<JSONObject> {
+    suspend fun getJson(
+        path: String,
+        requireAuth: Boolean = true,
+        readTimeoutMs: Long? = null
+    ): Result<JSONObject> {
         val cleanPath = path.substringBefore('?').ifBlank { "/" }
-        return getRaw(path, requireAuth).mapCatching { raw ->
+        return getRaw(path, requireAuth, readTimeoutMs = readTimeoutMs).mapCatching { raw ->
             parseJsonPayload(raw, cleanPath)
         }
     }

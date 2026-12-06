@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -632,8 +633,45 @@ fun NetworkGraceStatusBanner(
     modifier: Modifier = Modifier,
     showWeakConnectionPill: Boolean = false,
     connectionSnapshot: RealtimeConnectionSnapshot = LocalRealtimeConnectionSnapshot.current,
+    onRefreshStaleStates: (() -> Unit)? = null,
     testTag: String = "network_grace_banner"
 ) {
+    // One-shot staleness decay so an aged slow-server or degraded-LiveKit pill never remains
+    // pinned while idle inside a Live Room with zero synthetic polling traffic.
+    val slowRefMs = maxOf(
+        connectionSnapshot.apiHealth.lastUpdatedAtMs,
+        connectionSnapshot.apiHealth.slowSinceAtMs
+    )
+    LaunchedEffect(connectionSnapshot.isServerSlow, slowRefMs, onRefreshStaleStates) {
+        if (!connectionSnapshot.isServerSlow || onRefreshStaleStates == null || slowRefMs <= 0L) {
+            return@LaunchedEffect
+        }
+        val elapsed = (System.currentTimeMillis() - slowRefMs).coerceAtLeast(0L)
+        val remaining = com.example.core.RealtimeConnectionManager.SLOW_SERVER_STALE_WINDOW_MS - elapsed
+        if (remaining > 0L) {
+            kotlinx.coroutines.delay(remaining + 250L)
+        }
+        onRefreshStaleStates()
+    }
+    val lkRefMs = connectionSnapshot.liveKitHealth.lastUpdatedAtMs
+    LaunchedEffect(connectionSnapshot.isLiveKitDegraded, lkRefMs, onRefreshStaleStates) {
+        if (!connectionSnapshot.isLiveKitDegraded || onRefreshStaleStates == null || lkRefMs <= 0L) {
+            return@LaunchedEffect
+        }
+        val elapsed = (System.currentTimeMillis() - lkRefMs).coerceAtLeast(0L)
+        val remaining = com.example.core.RealtimeConnectionManager.LIVEKIT_DEGRADED_STALE_WINDOW_MS - elapsed
+        if (remaining > 0L) {
+            kotlinx.coroutines.delay(remaining + 250L)
+        }
+        onRefreshStaleStates()
+    }
+
+    val nowMs = System.currentTimeMillis()
+    val isServerSlowFresh = connectionSnapshot.isServerSlow &&
+        (slowRefMs <= 0L || (nowMs - slowRefMs) < com.example.core.RealtimeConnectionManager.SLOW_SERVER_STALE_WINDOW_MS)
+    val isLiveKitDegradedFresh = connectionSnapshot.isLiveKitDegraded &&
+        (lkRefMs <= 0L || (nowMs - lkRefMs) < com.example.core.RealtimeConnectionManager.LIVEKIT_DEGRADED_STALE_WINDOW_MS)
+
     val label: String? = when {
         networkState.phase == NetworkPhase.CONNECTION_LOST_GRACE_PERIOD ->
             stringResource(R.string.network_grace_connection_lost_pill)
@@ -645,7 +683,9 @@ fun NetworkGraceStatusBanner(
             stringResource(R.string.network_server_unavailable_pill)
         showWeakConnectionPill && networkState.phase == NetworkPhase.WEAK_CONNECTION ->
             stringResource(R.string.network_weak_connection_pill)
-        showWeakConnectionPill && networkState.hasInternetAccess && connectionSnapshot.isServerSlow ->
+        showWeakConnectionPill && networkState.hasInternetAccess && isLiveKitDegradedFresh ->
+            stringResource(R.string.network_livekit_degraded_pill)
+        showWeakConnectionPill && networkState.hasInternetAccess && isServerSlowFresh ->
             stringResource(R.string.network_slow_server_pill)
         else -> null
     }
